@@ -9,10 +9,13 @@ public sealed class CapabilityEvaluatorTests
 {
     private static readonly CapabilityManifest Manifest = CapabilityManifest.Load();
 
-    [Fact]
-    public void 隔離環境使用清單記錄的映像()
+    [Theory]
+    [InlineData("deploy/compose.lab.yaml")]
+    [InlineData("deploy/compose.ntfy.yaml")]
+    [InlineData("tests/contract/migration/nextcuex.compose.yaml")]
+    public void 所有ntfy容器都使用清單記錄的映像(string path)
     {
-        var compose = File.ReadAllText(Path.Combine(NtfyLab.Root, "deploy/compose.lab.yaml"));
+        var compose = File.ReadAllText(Path.Combine(LabBase.Root, path));
 
         Assert.Contains($"image: {Manifest.Baseline.Image}@{Manifest.Baseline.Digest}\n", compose);
     }
@@ -165,7 +168,7 @@ public sealed class CapabilityEvaluatorTests
 
         // backend 於 P3 建立後自動納入檢查；測試環境本身的 docker 呼叫集中在 Lab。
         var sources = new[] { "tests/contract/Compatibility", "backend" }
-            .Select(d => Path.Combine(NtfyLab.Root, d)).Where(Directory.Exists)
+            .Select(d => Path.Combine(LabBase.Root, d)).Where(Directory.Exists)
             .SelectMany(d => Directory.EnumerateFiles(d, "*.cs", SearchOption.AllDirectories));
         Assert.All(sources, path => Assert.DoesNotMatch(@"System\.Diagnostics\.Process|ProcessStartInfo|Process\.Start|docker\.sock", File.ReadAllText(path)));
     }

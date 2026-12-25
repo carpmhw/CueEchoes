@@ -1,0 +1,42 @@
+# 模擬 NextCueX 現有的 Compose 專案，供遷移演練使用。ntfy 的設定照抄 NextCueX deploy/compose.yaml，
+# 兩邊不一致時演練結果就不可信；app 只保留對 ntfy 的連線方式，以 ntfy 內建的發布指令代替真正的服務。
+services:
+  app:
+    image: binwiederhier/ntfy:v2.39.0@sha256:0d9454429e6ae94723076da75068319e9ad6a9a0d1a4cf73004ba9f21a48e16d
+    entrypoint: ["sleep", "infinity"]
+    init: true
+    read_only: true
+
+  ntfy:
+    image: binwiederhier/ntfy:v2.39.0@sha256:0d9454429e6ae94723076da75068319e9ad6a9a0d1a4cf73004ba9f21a48e16d
+    command: serve
+    environment:
+      NTFY_LISTEN_HTTP: ":80"
+      NTFY_AUTH_FILE: /var/lib/ntfy/user.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+      NTFY_CACHE_DURATION: 72h
+      NTFY_WEB_ROOT: disable
+      NTFY_BEHIND_PROXY: "true"
+    ports:
+      - "127.0.0.1:${NTFY_PORT:?由測試程式產生}:80"
+    volumes:
+      - ntfy:/var/lib/ntfy
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-Y", "off", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1/v1/health"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+
+volumes:
+  ntfy:

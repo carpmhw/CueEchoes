@@ -1,0 +1,60 @@
+# 共用 ntfy，獨立於任何發送端啟停。服務設定與 NextCueX 原本的 ntfy 相同，切換後既有網址與憑證不變。
+# 從既有部署搬過來前必須先還原資料，直接啟動只會得到沒有任何帳號的新實例。
+name: shared-ntfy
+
+services:
+  ntfy:
+    # 同時固定標籤與 digest。升級前先以 tests/contract 驗證新版本。
+    image: binwiederhier/ntfy:v2.39.0@sha256:0d9454429e6ae94723076da75068319e9ad6a9a0d1a4cf73004ba9f21a48e16d
+    command: serve
+    environment:
+      NTFY_LISTEN_HTTP: ":80"
+      NTFY_AUTH_FILE: /var/lib/ntfy/user.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+      # 手機離線期間的通知保留三天，恢復連線後補收。
+      NTFY_CACHE_DURATION: 72h
+      NTFY_WEB_ROOT: disable
+      # 經通道連入時以原始位址計算登入失敗次數，避免外人的失敗嘗試連帶封鎖手機。
+      NTFY_BEHIND_PROXY: "true"
+    ports:
+      # 預設只有本機可連。通道在另一台主機時才改 NTFY_BIND，區域網路的裝置也會連得到此埠。
+      - "${NTFY_BIND:-127.0.0.1}:${NTFY_PORT:-5183}:80"
+    volumes:
+      - data:/var/lib/ntfy
+    networks:
+      - default
+      - notify
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-Y", "off", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1/v1/health"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      # 啟動期間密集探測，讓 up --wait 不必等滿一個週期。
+      start_period: 30s
+      start_interval: 2s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  # 發布主機埠需要一般網路。
+  default:
+  # 同主機的容器加入此網路後，以 http://ntfy 發送。設為 internal，加入者不會因此多出對外連線。
+  notify:
+    name: ${NTFY_NETWORK:-shared-ntfy}
+    internal: true
+
+volumes:
+  # 隨專案命名，不可指定固定名稱或 external，否則演練與正式環境會共用資料。
+  data:
