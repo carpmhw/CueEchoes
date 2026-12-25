@@ -9,6 +9,7 @@ const links = [
   { to: '/', label: '總覽' },
   { to: '/accounts', label: '帳號' },
   { to: '/topics', label: '主題與規則' },
+  { to: '/audit', label: '操作紀錄' },
   { to: '/settings', label: '設定' },
 ]
 const problem = ref('')

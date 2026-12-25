@@ -147,7 +147,9 @@ async function restore(topic: TopicNote) {
 
   <section v-if="access" aria-labelledby="rules-heading">
     <h2 id="rules-heading" class="text-lg font-bold">ntfy 的權限規則</h2>
-    <p class="mb-3">含有 * 的是萬用規則，會套用到所有符合的主題，數量不等於主題數。</p>
+    <p class="mb-3">
+      含有 * 的是萬用規則，會套用到所有符合的主題，數量不等於主題數。要修改單一主題的規則，請到<RouterLink to="/accounts" class="text-primary underline underline-offset-4">帳號</RouterLink>展開該帳號。
+    </p>
     <ReadingNotice :reading="access" />
     <template v-if="access.lastValue">
       <p class="mb-3">沒有任何規則符合時：<strong>{{ describePermission(access.lastValue.defaultAccess) }}</strong></p>

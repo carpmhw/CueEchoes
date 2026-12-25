@@ -19,6 +19,7 @@ dotnet bin/Release/net10.0/CueEchoes.Api.dll --environment Production \
     --contentroot "$PWD" \
     --Database:Path="$work/data/admin.db" --Admin:PasswordFile="$work/admin-password" \
     --Ntfy:Url="http://127.0.0.1:$E2E_NTFY_PORT" --Ntfy:TokenFile="$work/ntfy-token" \
+    --Writes:CreateUser=true --Writes:ResetPassword=true --Writes:DeleteUser=true --Writes:SetAccess=true --Writes:RemoveAccess=true \
     --Kestrel:Endpoints:Https:Url="https://127.0.0.1:$E2E_PORT" \
     --Kestrel:Endpoints:Https:Certificate:Path="$work/cert.pem" \
     --Kestrel:Endpoints:Https:Certificate:KeyPath="$work/key.pem" &

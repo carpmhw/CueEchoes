@@ -8,6 +8,15 @@ import { session } from '@/session'
 export function resetApp() {
   document.head.innerHTML = '<meta name="color-scheme" content="light dark">'
   document.body.innerHTML = ''
+  // jsdom 沒有實作對話框，只補上開關與初始焦點；焦點限制與返回由瀏覽器測試驗證。
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true
+    this.querySelector<HTMLElement>('[autofocus]')?.focus()
+  }
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false
+    this.dispatchEvent(new Event('close'))
+  }
   Object.assign(session, { loaded: false, authenticated: false, expired: false })
 }
 

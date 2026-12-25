@@ -4,6 +4,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     readonly retryAfter = 0,
+    /** 後台寫給使用者看的說明，只有後台自己拒絕的請求才有。 */
+    readonly detail = '',
   ) {
     super(`${status} ${code}`)
   }
@@ -16,14 +18,16 @@ export async function send<T>(method: string, path: string, antiforgeryToken: st
   if (body !== undefined) headers['Content-Type'] = 'application/json'
 
   let response: Response
+  let text: string
   try {
     response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+    // 內容傳到一半也可能斷線，和沒有連上一樣處理。
+    text = await response.text()
   } catch {
     throw new ApiError(0, 'network')
   }
 
   // 前方的代理可能插入自己的網頁；內容不是 JSON 時，成功的狀態碼也不能當成後台的回應。
-  const text = await response.text()
   let content
   try {
     content = text ? JSON.parse(text) : undefined
@@ -31,7 +35,7 @@ export async function send<T>(method: string, path: string, antiforgeryToken: st
     throw new ApiError(response.status, 'invalid-response')
   }
   if (response.ok) return content as T
-  throw new ApiError(response.status, content?.code ?? 'unknown', Number(response.headers.get('Retry-After') ?? 0))
+  throw new ApiError(response.status, content?.code ?? 'unknown', Number(response.headers.get('Retry-After') ?? 0), content?.code ? content.title : '')
 }
 
 /** 轉成使用者看得懂的說明與下一步。 */
@@ -43,5 +47,6 @@ export function describeError(error: unknown): string {
   if (error.code === 'antiforgery') return '頁面閒置過久，剛才的操作沒有執行，請再試一次。'
   if (error.code === 'invalid-topic') return '主題名稱或說明不符合規則，沒有儲存。'
   if (error.code === 'invalid-response') return '收到的不是管理後台的回應，請確認網路或代理設定後再試。'
+  if (error.detail) return error.detail
   return `後台發生錯誤（${error.status}），請稍後再試。`
 }

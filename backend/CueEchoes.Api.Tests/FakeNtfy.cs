@@ -32,6 +32,9 @@ public sealed class FakeNtfy : IAsyncDisposable
     /// <summary>收到的請求路徑與 Authorization 標頭。</summary>
     public ConcurrentQueue<(string Path, string? Authorization)> Requests { get; } = [];
 
+    /// <summary>收到的變更，格式為「方法 路徑 內容」。</summary>
+    public ConcurrentQueue<string> Writes { get; } = [];
+
     /// <summary>回應方式，預設為正常的 v2.39.0。</summary>
     public Func<HttpContext, Task> Respond { get; set; } = RespondNormally;
 
@@ -48,10 +51,12 @@ public sealed class FakeNtfy : IAsyncDisposable
                 listen.UseHttps(SelfSigned());
         }));
         var fake = new FakeNtfy(builder.Build());
-        fake.app.Run(context =>
+        fake.app.Run(async context =>
         {
             fake.Requests.Enqueue((context.Request.Path, context.Request.Headers.Authorization));
-            return fake.Respond(context);
+            if (context.Request.Method != "GET")
+                fake.Writes.Enqueue($"{context.Request.Method} {context.Request.Path} {await new StreamReader(context.Request.Body).ReadToEndAsync()}");
+            await fake.Respond(context);
         });
         await fake.app.StartAsync();
         return fake;
@@ -60,6 +65,7 @@ public sealed class FakeNtfy : IAsyncDisposable
     /// <summary>依路徑回應實測版本的格式。</summary>
     public static Task RespondNormally(HttpContext context) => context.Response.WriteAsync(context.Request.Path.Value switch
     {
+        _ when context.Request.Method != "GET" => """{"success":true}""",
         "/v1/health" => """{"healthy":true,"role":"active"}""",
         "/v1/version" => """{"version":"2.39.0","commit":"052c966","date":""}""",
         "/v1/users" => Users,
@@ -89,6 +95,18 @@ public sealed class StubNtfyClient : INtfyAdminClient
 
     public int Calls { get; private set; }
 
+    /// <summary>收到的變更，不含密碼。</summary>
+    public List<string> Writes { get; } = [];
+
+    /// <summary>變更的回應。</summary>
+    public ProbeResult WriteReply { get; set; } = Reply(200, """{"success":true}""");
+
+    /// <summary>變更是否真的生效，與回應分開指定才能模擬「逾時但其實已完成」。</summary>
+    public bool Applies { get; set; } = true;
+
+    /// <summary>收到變更之後、回應之前發生的事。</summary>
+    public Action OnWrite { get; set; } = () => { };
+
     /// <summary>建立有回應的結果。</summary>
     public static ProbeResult Reply(int status, string? body) => new(status, body is null ? null : JsonNode.Parse(body));
 
@@ -106,5 +124,47 @@ public sealed class StubNtfyClient : INtfyAdminClient
     {
         Calls++;
         return Task.FromResult(Users);
+    }
+
+    /// <inheritdoc />
+    public Task<ProbeResult> CreateUserAsync(string username, string password) => WriteAsync($"create {username}", users =>
+        users.Add(new JsonObject { ["username"] = username, ["role"] = "user" }));
+
+    /// <inheritdoc />
+    public Task<ProbeResult> ChangePasswordAsync(string username, string password) => WriteAsync($"password {username}", _ => { });
+
+    /// <inheritdoc />
+    public Task<ProbeResult> DeleteUserAsync(string username) => WriteAsync($"delete {username}", users => users.Remove(Find(users, username)));
+
+    /// <inheritdoc />
+    public Task<ProbeResult> SetAccessAsync(string username, string topic, string permission) => WriteAsync($"set {username} {topic} {permission}", users =>
+    {
+        var user = Find(users, username);
+        user["grants"] = new JsonArray([.. Others(user, topic), new JsonObject { ["topic"] = topic, ["permission"] = permission }]);
+    });
+
+    /// <inheritdoc />
+    public Task<ProbeResult> RemoveAccessAsync(string username, string topic) => WriteAsync($"remove {username} {topic}", users =>
+        Find(users, username)["grants"] = new JsonArray([.. Others(Find(users, username), topic)]));
+
+    /// <summary>尋找一個帳號。</summary>
+    private static JsonNode Find(JsonArray users, string username) => users.Single(u => (string?)u!["username"] == username)!;
+
+    /// <summary>該帳號在其他主題的規則。</summary>
+    private static IEnumerable<JsonNode?> Others(JsonNode user, string topic) =>
+        (user["grants"]?.AsArray() ?? []).Where(g => (string?)g!["topic"] != topic).Select(g => g!.DeepClone());
+
+    /// <summary>記錄變更，並依設定決定是否反映在帳號清單。</summary>
+    private Task<ProbeResult> WriteAsync(string description, Action<JsonArray> apply)
+    {
+        Writes.Add(description);
+        if (Applies)
+        {
+            var users = Users.Body!.DeepClone().AsArray();
+            apply(users);
+            Users = new ProbeResult(200, users);
+        }
+        OnWrite();
+        return Task.FromResult(WriteReply);
     }
 }

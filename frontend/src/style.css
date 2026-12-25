@@ -59,6 +59,8 @@
 
   html {
     accent-color: var(--primary);
+    /* 以鍵盤移到畫面外的欄位時多捲一點，焦點框才不會被視窗邊緣裁掉。 */
+    scroll-padding-block: 1rem;
   }
 
   body {

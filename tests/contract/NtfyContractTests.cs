@@ -225,6 +225,26 @@ public sealed partial class NtfyContractTests(LabFixture fixture) : IClassFixtur
         Assert.Equal("200", (await SendAsync(lab.Admin, "DELETE", "/v1/users/access", new { username = name, topic })).Result);
     }
 
+    [Theory]
+    [InlineData(1, "write-only", "deny-all", "200", "403/40301")]
+    [InlineData(1, "read-only", "deny-all", "403/40301", "200")]
+    [InlineData(1, "read-write", "write-only", "200", "200")]
+    [InlineData(1, "deny-all", "read-only", "403/40301", "403/40301")]
+    [InlineData(1, "deny-all", "write-only", "200", "403/40301")]
+    [InlineData(2, "read-write", "deny-all", "403/40301", "403/40301")]
+    [InlineData(0, "read-write", "deny-all", "200", "200")]
+    public async Task 精確規則不一定優先於萬用規則(int removed, string wildcard, string exact, string publish, string subscribe)
+    {
+        // 上游先比較樣式長度，相同時採用可以寫入的那一條，寫入權限也相同時採用萬用規則。後台在設定前依同一順序提醒。
+        var (name, password) = await CreateUserAsync();
+        var topic = NewName();
+        await SetAccessAsync(name, topic, exact);
+        await SetAccessAsync(name, topic[..^removed] + "*", wildcard);
+
+        Assert.Equal(publish, (await PublishAsync(lab.Login(name, password), topic)).Result);
+        Assert.Equal(subscribe, (await SendAsync(lab.Login(name, password), "GET", $"/{topic}/json?poll=1")).Result);
+    }
+
     [Fact]
     public async Task 移除規則時省略Topic會清空該帳號所有規則()
     {

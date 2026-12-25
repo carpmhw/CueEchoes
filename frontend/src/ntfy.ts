@@ -1,6 +1,6 @@
 /** 後端對每項讀取的分類，名稱與 ReadState 相同。 */
 export type ReadState =
-  | 'ok' | 'notConfigured' | 'missingToken' | 'unreachable' | 'timeout' | 'insecureConnection' | 'redirected'
+  | 'ok' | 'notConfigured' | 'missingToken' | 'unreachable' | 'timeout' | 'interrupted' | 'insecureConnection' | 'redirected'
   | 'unauthorized' | 'throttled' | 'upstreamError' | 'malformed' | 'unhealthy' | 'unverified' | 'notProbed'
 
 /** state 不是 ok 或 unverified 時，lastValue 是舊資料；從未成功則為 null，不可當成零或空清單。 */
@@ -25,6 +25,8 @@ export interface NtfyUser {
   username: string
   role: string
   provisioned: boolean
+  /** 帳號與其規則的指紋，修改時送回，後台才知道畫面是否仍是現況。 */
+  version: string
 }
 
 export interface AccessRule {
@@ -60,6 +62,7 @@ export const advice: Record<ReadState, string> = {
   missingToken: '確認 Ntfy:TokenFile 指定的檔案存在且後台可以讀取，內容只有一枚以 tk_ 開頭的管理員 Token。',
   unreachable: '確認 ntfy 正在執行，而且後台所在的主機連得到它。',
   timeout: 'ntfy 可能忙碌或網路不穩，稍後再重新整理。',
+  interrupted: '確認 ntfy 沒有重新啟動，並檢查前方的代理，稍後再重新整理。',
   insecureConnection: '確認該埠提供 HTTPS，並檢查憑證是否過期、簽發者是否受信任、主機名稱是否相符。後台不提供略過驗證的選項。',
   redirected: '把 Ntfy:Url 改成 ntfy 的最終位址，後台不會跟著轉往其他位置。',
   unauthorized: '確認 Token 屬於管理員帳號且沒有被撤銷。更換 Token 檔後不必重新啟動；被拒絕的 Token 每分鐘只會再試一次，避免 ntfy 封鎖這台主機。',
@@ -71,7 +74,8 @@ export const advice: Record<ReadState, string> = {
   notProbed: '',
 }
 
-const permissions: Record<string, string> = {
+/** 可以設定的權限，依此順序顯示。 */
+export const permissions: Record<string, string> = {
   'read-write': '讀寫',
   'read-only': '唯讀',
   'write-only': '唯寫',

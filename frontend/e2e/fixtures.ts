@@ -51,12 +51,13 @@ export async function expectFocusVisible(page: Page) {
     const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
     return {
       element: element.outerHTML.slice(0, 80),
+      position: `${box.top}~${box.bottom} / ${innerHeight}，${box.left}~${box.right} / ${document.documentElement.clientWidth}`,
       outlined: style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 2,
       inside: box.x >= 0 && box.y >= 0 && box.right <= document.documentElement.clientWidth && box.bottom <= innerHeight,
       uncovered: hit !== null && (element.contains(hit) || hit.contains(element)),
     }
   })
-  expect(focus, focus.element).toMatchObject({ outlined: true, inside: true, uncovered: true })
+  expect(focus, `${focus.element} ${focus.position}`).toMatchObject({ outlined: true, inside: true, uncovered: true })
 }
 
 /** 沒有橫向捲動（行動裝置模式的 innerWidth 會隨內容變寬，不能當基準），並通過 WCAG A／AA 自動檢查（含文字對比）。 */

@@ -39,8 +39,8 @@ public sealed class ReadonlyOverviewTests : IAsyncLifetime
 
         Assert.All([now.Health.State, now.Version.State, now.Users.State, now.Access.State], state => Assert.Equal(ReadState.Ok, state));
         Assert.Equal(
-            [new(NtfyLab.AdminName, "admin", false), new(NtfyLab.ManagedName, "user", true), new(NtfyLab.UserName, "user", false)],
-            now.Users.LastValue!.OrderBy(u => u.Username, StringComparer.Ordinal));
+            [(NtfyLab.AdminName, "admin", false), (NtfyLab.ManagedName, "user", true), (NtfyLab.UserName, "user", false)],
+            now.Users.LastValue!.OrderBy(u => u.Username, StringComparer.Ordinal).Select(u => (u.Username, u.Role, u.Provisioned)));
         Assert.Equal("deny-all", now.Access.LastValue!.DefaultAccess);
         Assert.Equal(
             [

@@ -18,9 +18,9 @@ function healthy() {
       { id: 'users.role', title: '變更角色', kind: 'write', enabled: false, reason: '上游只允許經本機管理。', manual: 'cli-角色' },
     ] as Capability[],
     '/api/users': fresh<NtfyUser[]>([
-      { username: 'boss', role: 'admin', provisioned: false },
-      { username: 'nas', role: 'user', provisioned: true },
-      { username: 'ups', role: 'user', provisioned: false },
+      { username: 'boss', role: 'admin', provisioned: false, version: 'boss-1' },
+      { username: 'nas', role: 'user', provisioned: true, version: 'nas-1' },
+      { username: 'ups', role: 'user', provisioned: false, version: 'ups-1' },
     ]),
     '/api/acl': fresh<AccessList>({
       defaultAccess: 'deny-all',
@@ -30,6 +30,7 @@ function healthy() {
         { username: '*', topic: 'up*', permission: 'write-only', provisioned: false },
       ],
     }),
+    '/api/audit?unresolved=false': { entries: [] as unknown[], next: null as number | null },
     '/api/topics': [{ name: 'todo', description: '待辦提醒' }] as TopicNote[],
   }
 }
@@ -45,11 +46,17 @@ export function useFakeServer({ authenticated = false } = {}) {
     limited: false,
     /** 登出成功後隨即斷線。 */
     dropAfterSignOut: false,
+    /** 拒絕權杖後隨即斷線。 */
+    dropAfterRejection: false,
     /** 前方的代理以 200 回傳自己的網頁。 */
     intercepted: false,
     /** 尚未完成的請求；指定 holdPath 時只影響該路徑，登入狀態不受影響。 */
     hold: undefined as Promise<void> | undefined,
     holdPath: '',
+    /** 帳號與規則變更的回應；函式可以直接丟出例外來模擬斷線。 */
+    reply: (): Response => Response.json({ outcome: 'succeeded', trackingId: 'ABC123', message: '變更已生效，並已重新讀取確認。', auditSaved: true }),
+    /** 收到的變更內容。 */
+    changes: [] as { call: string; body: unknown }[],
     /** 儲存主題說明時失敗。 */
     rejectSave: false,
     generation: 1,
@@ -67,7 +74,10 @@ export function useFakeServer({ authenticated = false } = {}) {
       return Response.json({ authenticated: server.authenticated, antiforgeryToken: `token-${server.generation}` })
     if (call === 'POST /api/session' && server.limited) return problem(429, undefined, { 'Retry-After': '42' })
     if (call !== 'POST /api/session' && !server.authenticated) return problem(401)
-    if (init.method !== 'GET' && new Headers(init.headers).get('X-CSRF-TOKEN') !== `token-${server.generation}`) return problem(400, 'antiforgery')
+    if (init.method !== 'GET' && new Headers(init.headers).get('X-CSRF-TOKEN') !== `token-${server.generation}`) {
+      server.offline = server.dropAfterRejection
+      return problem(400, 'antiforgery')
+    }
     if (call === 'POST /api/session' && JSON.parse(init.body as string).password !== 'right password') return problem(401, 'invalid-password')
     if (path === '/api/session') {
       server.authenticated = init.method === 'POST'
@@ -76,7 +86,9 @@ export function useFakeServer({ authenticated = false } = {}) {
       return new Response(null, { status: 204 })
     }
     // 內容在收到請求時就決定，之後才放行的回應會是舊資料。
-    const content = server.content[path as keyof typeof server.content] ?? { ok: true }
+    const content = path === '/api/accounts'
+      ? { users: server.content['/api/users'], access: server.content['/api/acl'], capabilities: server.content['/api/capabilities'] }
+      : server.content[path as keyof typeof server.content] ?? { ok: true }
     if (server.holdPath ? path === server.holdPath : true) await server.hold
     if (path.startsWith('/api/topics/')) {
       if (init.method === 'PUT' && server.rejectSave) return problem(500)
@@ -85,7 +97,15 @@ export function useFakeServer({ authenticated = false } = {}) {
       if (init.method === 'PUT') server.content['/api/topics'].push({ name, ...JSON.parse(init.body as string) })
       return new Response(null, { status: 204 })
     }
+    if (init.method !== 'GET' && /^\/api\/(users|acl)/.test(path)) {
+      server.changes.push({ call, body: JSON.parse(init.body as string) })
+      return server.reply()
+    }
     return Response.json(content)
   })
   return server
 }
+
+/** 部署開放的寫入操作。 */
+export const writes: Capability[] = ['users.create', 'users.password', 'users.delete', 'acl.set', 'acl.remove']
+  .map((id) => ({ id, title: id, kind: 'write', enabled: true, reason: null, manual: null }))

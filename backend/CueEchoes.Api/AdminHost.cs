@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
+using CueEchoes.Api.Audit;
 using CueEchoes.Api.Identity;
 using CueEchoes.Api.Ntfy;
 using CueEchoes.Api.Topics;
@@ -22,7 +23,8 @@ public static class AdminHost
     {
         var builder = WebApplication.CreateBuilder(args);
         var services = builder.Services;
-        services.AddDbContext<AdminDbContext>(options => options.UseSqlite($"Data Source={builder.Configuration["Database:Path"]}"));
+        // 資料庫被其他程式鎖定時預設等 30 秒，期間所有變更都會排隊，因此縮短。
+        services.AddDbContextFactory<AdminDbContext>(options => options.UseSqlite($"Data Source={builder.Configuration["Database:Path"]};Default Timeout=5"));
         services.AddIdentityCore<IdentityUser>(options =>
             {
                 // 以長度取代字元種類規則，方便使用密碼管理員或較長的句子。
@@ -77,6 +79,9 @@ public static class AdminHost
         services.AddSingleton(CapabilityManifest.Load());
         services.AddSingleton<INtfyAdminClient, NtfyAdminClient>();
         services.AddSingleton<NtfyObserver>();
+        services.AddSingleton<WriteSwitches>();
+        services.AddSingleton<AuditLog>();
+        services.AddSingleton<ChangeService>();
         services.AddProblemDetails();
         // 缺少欄位或傳入 null 時在解析階段就回 400，端點不必逐一檢查。
         services.ConfigureHttpJsonOptions(options =>
@@ -92,6 +97,9 @@ public static class AdminHost
     public static WebApplication Build(WebApplicationBuilder builder)
     {
         var app = builder.Build();
+        // 提早建立，寫入開關或保留天數的設定值有誤時直接無法啟動。
+        app.Services.GetRequiredService<WriteSwitches>();
+        app.Services.GetRequiredService<AuditLog>();
         app.UseExceptionHandler();
         app.Use((context, next) =>
         {
@@ -115,6 +123,8 @@ public static class AdminHost
         app.Use(RequireAntiforgeryAsync);
         app.MapSessionEndpoints();
         app.MapOverviewEndpoints();
+        app.MapChangeEndpoints();
+        app.MapAuditEndpoints();
         app.MapTopicEndpoints();
         app.MapFallback("/api/{**path}", () => Results.NotFound());
         app.MapFallbackToFile("index.html", webApp).AllowAnonymous();

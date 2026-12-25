@@ -23,8 +23,8 @@ test('瀏覽器只連到後台，拿不到管理 Token', async ({ page, ntfy, ba
   page.on('response', (response) => bodies.push(response.text().then((text) => JSON.stringify(response.headers()) + text)))
 
   await page.goto('/')
-  await refreshUntil(page, '唯讀管理可用')
-  for (const name of ['帳號', '主題與規則', '設定']) {
+  await refreshUntil(page, '可以查看與修改')
+  for (const name of ['帳號', '主題與規則', '操作紀錄', '設定']) {
     await page.getByRole('link', { name, exact: true }).first().click()
     await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
     await page.waitForLoadState('networkidle')
@@ -41,7 +41,7 @@ test('瀏覽器只連到後台，拿不到管理 Token', async ({ page, ntfy, ba
 
 test('規則不完整與離線時降級，恢復後回到正常', async ({ page, ntfy }, info) => {
   await page.goto('/')
-  await refreshUntil(page, '唯讀管理可用')
+  await refreshUntil(page, '可以查看與修改')
   await expectAccessible(page)
   await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-總覽-正常.png`, fullPage: true })
 

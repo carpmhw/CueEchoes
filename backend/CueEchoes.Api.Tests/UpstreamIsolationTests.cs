@@ -135,7 +135,7 @@ public sealed class UpstreamIsolationTests : IDisposable
         await client.GetVersionAsync();
         Assert.Equal(2, ntfy.Requests.Count);
 
-        File.WriteAllText(tokenFile, "tk_replacement");
+        File.WriteAllText(tokenFile, "tk_replacement_abcdefghijklmnopq");
         Assert.Equal(200, (await client.GetUsersAsync()).Status);
     }
 
@@ -143,6 +143,7 @@ public sealed class UpstreamIsolationTests : IDisposable
     [InlineData("")]
     [InlineData("my-admin-password")]
     [InlineData("tk_first\ntk_second")]
+    [InlineData("tk_tooshort")]
     public async Task Token檔內容不正確時不送出(string content)
     {
         await using var ntfy = await FakeNtfy.StartAsync();
@@ -217,6 +218,71 @@ public sealed class UpstreamIsolationTests : IDisposable
 
         Assert.Contains("Ntfy:Url", problem);
         Assert.DoesNotContain("hunter2", problem);
+    }
+
+    [Fact]
+    public async Task 每項變更只送往固定路徑且各送一次()
+    {
+        await using var ntfy = await FakeNtfy.StartAsync();
+        using var client = Connect(ntfy.Url);
+
+        await client.CreateUserAsync("ups", "new-password");
+        await client.ChangePasswordAsync("ups", "new-password");
+        await client.SetAccessAsync("ups", "todo", "read-only");
+        await client.RemoveAccessAsync("ups", "todo");
+        await client.DeleteUserAsync("ups");
+
+        Assert.Equal(
+            [
+                """POST /v1/users {"username":"ups","password":"new-password"}""",
+                """PUT /v1/users {"username":"ups","password":"new-password"}""",
+                """PUT /v1/users/access {"username":"ups","topic":"todo","permission":"read-only"}""",
+                """DELETE /v1/users/access {"username":"ups","topic":"todo"}""",
+                """DELETE /v1/users {"username":"ups"}""",
+            ],
+            ntfy.Writes);
+        Assert.All(ntfy.Requests, r => Assert.Equal($"Bearer {Token}", r.Authorization));
+    }
+
+    [Fact]
+    public async Task 移除規則時主題空白不會送出()
+    {
+        await using var ntfy = await FakeNtfy.StartAsync();
+        using var client = Connect(ntfy.Url);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => client.RemoveAccessAsync("ups", ""));
+
+        Assert.Empty(ntfy.Requests);
+    }
+
+    [Fact]
+    public async Task 連線中途中斷時不會自動重送變更()
+    {
+        await using var ntfy = await FakeNtfy.StartAsync();
+        using var client = Connect(ntfy.Url);
+        ntfy.Respond = context => { context.Abort(); return Task.CompletedTask; };
+
+        // .NET 只會重送沒有內容的請求，因此逐項確認每種變更都帶有內容。
+        foreach (var send in new Func<Task<ProbeResult>>[]
+        {
+            () => client.CreateUserAsync("ups", "new-password"), () => client.ChangePasswordAsync("ups", "new-password"), () => client.DeleteUserAsync("ups"),
+            () => client.SetAccessAsync("ups", "todo", "read-only"), () => client.RemoveAccessAsync("ups", "todo"),
+        })
+            Assert.Equal(ReadState.Interrupted, Judge("users.delete", await send()));
+
+        Assert.Equal(5, ntfy.Writes.Count);
+    }
+
+    [Fact]
+    public async Task 變更被拒絕不代表Token失效()
+    {
+        await using var ntfy = await FakeNtfy.StartAsync();
+        using var client = Connect(ntfy.Url);
+        ntfy.Respond = context => { context.Response.StatusCode = 403; return Task.CompletedTask; };
+        await client.DeleteUserAsync("boss");
+        ntfy.Respond = FakeNtfy.RespondNormally;
+
+        Assert.Equal(200, (await client.GetUsersAsync()).Status);
     }
 
     /// <summary>以指定位址建立用戶端。</summary>

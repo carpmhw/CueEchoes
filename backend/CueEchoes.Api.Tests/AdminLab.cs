@@ -52,6 +52,8 @@ public sealed class AdminLab : IAsyncDisposable
     /// <summary>所有層級的日誌，用來確認沒有寫出密碼。</summary>
     public FakeLog Log { get; } = new();
 
+    private string DatabasePath => Path.Combine(directory, "data", "admin.db");
+
     private string WebRoot => Path.Combine(directory, "wwwroot");
 
     /// <summary>啟動後台並傳回拒絕啟動的原因；重複呼叫代表以同一份資料重新啟動。</summary>
@@ -60,7 +62,7 @@ public sealed class AdminLab : IAsyncDisposable
         if (app is not null)
             await app.DisposeAsync();
         var builder = AdminHost.CreateBuilder([
-            $"--webroot={WebRoot}", $"--Database:Path={Path.Combine(directory, "data", "admin.db")}", $"--Admin:PasswordFile={PasswordFile}",
+            $"--webroot={WebRoot}", $"--Database:Path={DatabasePath}", $"--Admin:PasswordFile={PasswordFile}",
             // 設定檔平常只留警告，這裡全部打開才檢查得到詳細層級的外洩。
             "--Logging:LogLevel:Default=Trace", "--Logging:LogLevel:Microsoft.AspNetCore=Trace", "--Logging:LogLevel:Microsoft.EntityFrameworkCore=Trace",
             .. Settings.Select(s => $"--{s.Key}={s.Value}")]);
@@ -97,6 +99,35 @@ public sealed class AdminLab : IAsyncDisposable
         Assert.Equal(HttpStatusCode.NoContent, (await browser.LoginAsync(Password)).StatusCode);
         return browser;
     }
+
+    /// <summary>直接修改後台資料庫，用來模擬儲存失敗。</summary>
+    public void ExecuteSql(string sql)
+    {
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={DatabasePath}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>佔住資料庫的寫入權，模擬備份或其他程式鎖定；釋放後恢復。</summary>
+    public IDisposable LockDatabase()
+    {
+        var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={DatabasePath};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "BEGIN IMMEDIATE";
+        command.ExecuteNonQuery();
+        return connection;
+    }
+
+    /// <summary>資料庫目錄所有檔案的內容，含尚未合併的交易紀錄，用來確認沒有存入密碼。</summary>
+    public string ReadDatabase() => string.Concat(Directory.GetFiles(Path.GetDirectoryName(DatabasePath)!).Select(file =>
+    {
+        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var reader = new StreamReader(stream, System.Text.Encoding.Latin1);
+        return reader.ReadToEnd();
+    }));
 
     /// <summary>停止後台並刪除暫存資料。</summary>
     public async ValueTask DisposeAsync()

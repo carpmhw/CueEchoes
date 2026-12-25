@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace CueEchoes.Api.Ntfy;
 
-/// <summary>後台唯一的上游出口。只提供固定的唯讀查詢，不接受呼叫端指定路徑，避免變成通用轉發。</summary>
+/// <summary>後台唯一的上游出口。每項操作各有固定路徑，不接受呼叫端指定路徑，避免變成通用轉發。</summary>
 public interface INtfyAdminClient
 {
     /// <summary>健康狀態，不需要憑證。</summary>
@@ -16,6 +16,21 @@ public interface INtfyAdminClient
 
     /// <summary>所有帳號及其權限規則。</summary>
     Task<ProbeResult> GetUsersAsync();
+
+    /// <summary>建立一般帳號；同名帳號已存在時上游會拒絕。</summary>
+    Task<ProbeResult> CreateUserAsync(string username, string password);
+
+    /// <summary>重設密碼。帳號不存在時上游會直接建立，呼叫前必須確認帳號存在。</summary>
+    Task<ProbeResult> ChangePasswordAsync(string username, string password);
+
+    /// <summary>刪除帳號，連同它的規則與 Token。</summary>
+    Task<ProbeResult> DeleteUserAsync(string username);
+
+    /// <summary>新增或覆寫一條規則。</summary>
+    Task<ProbeResult> SetAccessAsync(string username, string topic, string permission);
+
+    /// <summary>移除一條規則。</summary>
+    Task<ProbeResult> RemoveAccessAsync(string username, string topic);
 }
 
 /// <summary>
@@ -52,13 +67,36 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
             : "Ntfy:Url 只能是 http 或 https 的主機與埠號，不可包含帳號密碼、路徑或參數。";
 
     /// <inheritdoc />
-    public Task<ProbeResult> GetHealthAsync() => SendAsync("/v1/health", token: null);
+    public Task<ProbeResult> GetHealthAsync() => SendAsync(HttpMethod.Get, "/v1/health", null, token: null);
 
     /// <inheritdoc />
-    public Task<ProbeResult> GetVersionAsync() => SendAsManagerAsync("/v1/version");
+    public Task<ProbeResult> GetVersionAsync() => SendAsManagerAsync(HttpMethod.Get, "/v1/version");
 
     /// <inheritdoc />
-    public Task<ProbeResult> GetUsersAsync() => SendAsManagerAsync("/v1/users");
+    public Task<ProbeResult> GetUsersAsync() => SendAsManagerAsync(HttpMethod.Get, "/v1/users");
+
+    /// <inheritdoc />
+    public Task<ProbeResult> CreateUserAsync(string username, string password) =>
+        SendAsManagerAsync(HttpMethod.Post, "/v1/users", new { username, password });
+
+    /// <inheritdoc />
+    public Task<ProbeResult> ChangePasswordAsync(string username, string password) =>
+        SendAsManagerAsync(HttpMethod.Put, "/v1/users", new { username, password });
+
+    /// <inheritdoc />
+    public Task<ProbeResult> DeleteUserAsync(string username) => SendAsManagerAsync(HttpMethod.Delete, "/v1/users", new { username });
+
+    /// <inheritdoc />
+    public Task<ProbeResult> SetAccessAsync(string username, string topic, string permission) =>
+        SendAsManagerAsync(HttpMethod.Put, "/v1/users/access", new { username, topic, permission });
+
+    /// <inheritdoc />
+    public Task<ProbeResult> RemoveAccessAsync(string username, string topic)
+    {
+        // 主題空白時上游會清空該帳號的所有規則，後果無法復原，因此在最後一關再擋一次。
+        ArgumentException.ThrowIfNullOrEmpty(topic);
+        return SendAsManagerAsync(HttpMethod.Delete, "/v1/users/access", new { username, topic });
+    }
 
     /// <summary>釋放連線。</summary>
     public void Dispose() => http.Dispose();
@@ -66,7 +104,7 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
     /// <summary>
     /// 附上管理 Token。每次重新讀取檔案，更換 Token 後不必重新啟動；剛被拒絕的同一枚 Token 暫停送出，直接回報上次結果。
     /// </summary>
-    private async Task<ProbeResult> SendAsManagerAsync(string path)
+    private async Task<ProbeResult> SendAsManagerAsync(HttpMethod method, string path, object? body = null)
     {
         if (configuration["Ntfy:TokenFile"] is not { Length: > 0 } tokenFile)
             return new ProbeResult(null, null, ReadState.MissingToken);
@@ -85,17 +123,21 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
         if (rejection is { } last && last.Token == token && time.GetUtcNow() < last.RetryAt)
             return last.Result;
 
-        var result = await SendAsync(path, token);
-        rejection = result.Status is 401 or 403 or 429 ? (token, result, time.GetUtcNow() + RejectionPause) : null;
+        var result = await SendAsync(method, path, body, token);
+        // 403 不在此列：有效的 Token 要求修改管理員時也會得到 403，不代表憑證有問題。
+        rejection = result.Status is 401 or 429 ? (token, result, time.GetUtcNow() + RejectionPause) : null;
         return result;
     }
 
-    /// <summary>送出一次請求並分類失敗原因，不重試。</summary>
-    private async Task<ProbeResult> SendAsync(string path, string? token)
+    /// <summary>
+    /// 送出一次請求並分類失敗原因，不重試。變更一定要有內容：連線中斷時 .NET 會自行重送沒有內容的請求，
+    /// 而且沒有關閉的選項，變更就可能執行好幾次。
+    /// </summary>
+    private async Task<ProbeResult> SendAsync(HttpMethod method, string path, object? body, string? token)
     {
         if (string.IsNullOrEmpty(origin))
             return new ProbeResult(null, null, ReadState.NotConfigured);
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(new Uri(origin), path));
+        using var request = new HttpRequestMessage(method, new Uri(new Uri(origin), path)) { Content = body is null ? null : JsonContent.Create(body) };
         if (token is not null)
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         try
@@ -109,9 +151,13 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
         }
         catch (HttpRequestException error)
         {
-            return new ProbeResult(null, null, error.HttpRequestError == HttpRequestError.SecureConnectionError
-                ? ReadState.InsecureConnection
-                : ReadState.Unreachable);
+            // 前兩種在送出內容之前就失敗；其餘無法得知上游是否已經收到，變更時必須視為結果未知。
+            return new ProbeResult(null, null, error.HttpRequestError switch
+            {
+                HttpRequestError.SecureConnectionError => ReadState.InsecureConnection,
+                HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError => ReadState.Unreachable,
+                _ => ReadState.Interrupted,
+            });
         }
     }
 
@@ -131,6 +177,6 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
         }
     }
 
-    [GeneratedRegex("^tk_[a-z0-9]+$")]
+    [GeneratedRegex("^tk_[-_A-Za-z0-9]{29}$")]
     private static partial Regex TokenPattern();
 }

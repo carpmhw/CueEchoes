@@ -57,7 +57,14 @@ async function sendWithToken<T>(method: string, path: string, body?: unknown): P
   try {
     return await send<T>(method, path, antiforgeryToken, body)
   } catch (error) {
-    if (error instanceof ApiError && error.code === 'antiforgery') await refreshSession()
+    if (error instanceof ApiError && error.code === 'antiforgery') {
+      try {
+        await refreshSession()
+      } catch (refreshError) {
+        // 換不到新權杖時下次操作會再試。仍回報原本的錯誤，它才說明了這次操作確定沒有執行。
+        if (!(refreshError instanceof ApiError)) throw refreshError
+      }
+    }
     throw error
   }
 }

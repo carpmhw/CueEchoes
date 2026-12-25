@@ -15,9 +15,11 @@ const { data, problem, pending, reload } = useFetched(async () => {
   return { status, capabilities }
 })
 
-/** 先回答「現在能做什麼」。只有帳號與規則都完整時才算唯讀管理可用。 */
+/** 先回答「現在能做什麼」。只有帳號與規則都完整時才算可用，能否修改另外由部署設定決定。 */
 const summary = computed(() => {
   const { manageable, health } = data.value!.status
+  const writable = data.value!.capabilities.some((capability) => capability.kind === 'write' && capability.enabled)
+  if (manageable && writable) return { tone: 'good', title: '可以查看與修改', text: '帳號與權限規則都已完整取得。能修改的項目列在下方。' } as const
   if (manageable) return { tone: 'good', title: '唯讀管理可用', text: '帳號與權限規則都已完整取得。' } as const
   if (health.state === 'notConfigured') return { tone: 'warning', title: '尚未連接 ntfy', text: '後台可以登入，但還沒有指定要管理的 ntfy。' } as const
   if (health.state === 'ok' || health.state === 'unhealthy')
@@ -75,8 +77,8 @@ function isCurrent(reading: Reading<unknown>) {
     </dl>
     <p v-if="data.status.upstream" class="mt-3 text-muted-foreground wrap-anywhere">管理的 ntfy：<span translate="no">{{ data.status.upstream }}</span></p>
 
-    <h2 class="mt-9 text-lg font-bold">ntfy 支援的操作</h2>
-    <p class="mb-3">依這次連線的檢查結果。後台目前只提供查詢，管理操作會在後續版本加入。</p>
+    <h2 class="mt-9 text-lg font-bold">可以使用的操作</h2>
+    <p class="mb-3">依這次連線的檢查結果與部署設定。修改類的操作預設停用，要逐項開放。</p>
     <CapabilityGroup title="查詢" :capabilities="data.capabilities.filter((capability) => capability.kind === 'read')" />
     <CapabilityGroup title="管理" :capabilities="data.capabilities.filter((capability) => capability.kind === 'write')" />
   </template>

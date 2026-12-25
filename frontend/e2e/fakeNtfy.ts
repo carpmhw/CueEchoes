@@ -15,10 +15,14 @@ export async function startFakeNtfy() {
     /** 中斷所有連線，後台看起來就是連不上。 */
     offline: false,
     users: users as unknown,
+    /** 收到變更後不處理也不回應，後台會等到逾時。 */
+    silent: false,
+    /** 收到的變更，格式為「方法 路徑」。 */
+    writes: [] as string[],
     requests: [] as { path: string; authorization?: string; userAgent?: string }[],
     /** 還原成正常狀態，供下一項測試使用。 */
     reset() {
-      Object.assign(ntfy, { healthy: true, offline: false, users, requests: [] })
+      Object.assign(ntfy, { healthy: true, offline: false, silent: false, users, writes: [], requests: [] })
     },
     /** 結束監聽；後台會保留連線，因此主動切斷。 */
     stop: () => new Promise<void>((resolve) => {
@@ -26,9 +30,26 @@ export async function startFakeNtfy() {
       server.closeAllConnections()
     }),
   }
-  const server = createServer((request, response) => {
+  /** 套用變更並反映在帳號清單，行為與實測版本相同。 */
+  function apply(call: string, { username, topic, permission }: { username: string; topic?: string; permission?: string }) {
+    const list = structuredClone(ntfy.users) as { username: string; role: string; grants?: { topic: string; permission: string }[] }[]
+    const user = list.find((item) => item.username === username)
+    if (call === 'POST /v1/users') list.unshift({ username, role: 'user' })
+    if (call.endsWith('/access')) user!.grants = [...(user!.grants ?? []).filter((grant) => grant.topic !== topic), ...(call.startsWith('PUT') ? [{ topic: topic!, permission: permission! }] : [])]
+    ntfy.users = call === 'DELETE /v1/users' ? list.filter((item) => item !== user) : list
+  }
+
+  const server = createServer(async (request, response) => {
     if (ntfy.offline) return void request.socket.destroy()
     ntfy.requests.push({ path: request.url!, authorization: request.headers.authorization, userAgent: request.headers['user-agent'] })
+    if (request.method !== 'GET') {
+      const call = `${request.method} ${request.url}`
+      ntfy.writes.push(call)
+      if (ntfy.silent) return
+      apply(call, JSON.parse(Buffer.concat(await request.toArray()).toString()))
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      return void response.end('{"success":true}')
+    }
     const content: Record<string, unknown> = {
       '/v1/health': { healthy: ntfy.healthy },
       '/v1/version': { version: '2.39.0', commit: '052c966', date: '' },
