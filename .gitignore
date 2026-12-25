@@ -1,0 +1,64 @@
+# .NET 建置與測試輸出（global.json 與 packages.lock.json 須納入版控）
+[Bb]in/
+[Oo]bj/
+TestResults/
+*.trx
+*.binlog
+coverage*.xml
+
+# 前端相依套件與建置輸出（套件管理器鎖檔須納入版控）
+node_modules/
+dist/
+coverage/
+.vite/
+*.tsbuildinfo
+*.local
+
+# Playwright 測試輸出與登入狀態
+test-results/
+playwright-report/
+blob-report/
+playwright/.auth/
+
+# 執行期資料：SQLite、Data Protection 金鑰與備份
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.sqlite
+*.sqlite3
+key-*.xml
+/data/
+/backups/
+/deploy/data/
+/deploy/backups/
+
+# 憑證與本機設定（範例檔只放假值）
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+*.pfx
+appsettings.Local.json
+
+# 紀錄與暫存原型
+*.log
+/artifacts/
+
+# 編輯器與作業系統
+.vs/
+.idea/
+*.user
+*.suo
+*.swp
+.DS_Store
+Thumbs.db
+
+# AI 代理工作區與規劃文件（僅供本機使用，不納入版控）
+.opencode/
+.superpowers/
+.agents/
+openspec
+docs
