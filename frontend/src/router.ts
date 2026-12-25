@@ -1,0 +1,57 @@
+import { until } from '@vueuse/core'
+import { nextTick, watch } from 'vue'
+import { createRouter, type RouterHistory } from 'vue-router'
+import AdminLayout from './layouts/AdminLayout.vue'
+import HomePage from './pages/HomePage.vue'
+import LoginPage from './pages/LoginPage.vue'
+import SettingsPage from './pages/SettingsPage.vue'
+import { session } from './session'
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    title?: string
+  }
+}
+
+/** 建立路由。除登入頁外都需要登入；這只決定顯示哪一頁，真正的權限由後端檢查。 */
+export function createAppRouter(history: RouterHistory) {
+  const router = createRouter({
+    history,
+    routes: [
+      { path: '/login', name: 'login', component: LoginPage, meta: { title: '登入' } },
+      {
+        path: '/',
+        component: AdminLayout,
+        children: [
+          { path: '', component: HomePage, meta: { title: '總覽' } },
+          { path: 'settings', component: SettingsPage, meta: { title: '設定' } },
+        ],
+      },
+      { path: '/:path(.*)*', redirect: '/' },
+    ],
+  })
+
+  router.beforeEach(async (to) => {
+    // 尚未確認登入狀態前先停在原處，由 App 顯示載入或連線失敗。
+    await until(() => session.loaded).toBe(true)
+    if (to.name === 'login') return session.authenticated ? '/' : true
+    return session.authenticated || { name: 'login', query: to.path === '/' ? {} : { redirect: to.fullPath } }
+  })
+
+  router.afterEach(async (to, from) => {
+    document.title = `${to.meta.title} | CueEchoes`
+    // 首次開啟時由瀏覽器決定焦點；登入頁會自行把焦點放在密碼欄。
+    if (from.matched.length === 0 || to.name === 'login') return
+    await nextTick()
+    document.querySelector('h1')?.focus()
+  })
+
+  watch(() => session.authenticated, (authenticated) => {
+    const current = router.currentRoute.value
+    if (authenticated || current.name === 'login' || current.matched.length === 0) return
+    // 只有被動結束才帶著原頁面，主動登出後重新登入從總覽開始。
+    void router.push({ name: 'login', query: session.expired && current.path !== '/' ? { redirect: current.fullPath } : {} })
+  })
+
+  return router
+}

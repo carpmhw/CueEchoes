@@ -1,0 +1,63 @@
+import { reactive } from 'vue'
+import { ApiError, send } from './api'
+
+interface SessionState {
+  authenticated: boolean
+  antiforgeryToken: string
+}
+
+/** 目前的登入狀態。expired 用來區分被動結束與主動登出。 */
+export const session = reactive({ loaded: false, authenticated: false, expired: false })
+
+// 只留在記憶體，不寫入瀏覽器儲存空間。
+let antiforgeryToken = ''
+
+/** 向後台確認登入狀態並取得屬於目前身分的防偽權杖。 */
+export async function refreshSession() {
+  const state = await send<SessionState>('GET', '/api/session', '')
+  antiforgeryToken = state.antiforgeryToken
+  Object.assign(session, { loaded: true, authenticated: state.authenticated })
+}
+
+/** 以密碼登入。防偽權杖綁定身分，登入後要重新取得。 */
+export async function signIn(password: string) {
+  await sendWithToken('POST', '/api/session', { password })
+  session.expired = false
+  await refreshSession()
+}
+
+/** 登出。工作階段早已失效時結果相同，視為完成。 */
+export async function signOut() {
+  try {
+    await sendWithToken('DELETE', '/api/session')
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 401)) throw error
+  }
+  Object.assign(session, { authenticated: false, expired: false })
+  try {
+    await refreshSession()
+  } catch (error) {
+    // 已經登出，只是還沒取得新權杖；下次登入時會再換新，不可回報成登出失敗。
+    if (!(error instanceof ApiError)) throw error
+  }
+}
+
+/** 登入後所有功能共用的請求方式。收到 401 代表工作階段已結束，由路由帶回登入頁。 */
+export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  try {
+    return await sendWithToken<T>(method, path, body)
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) Object.assign(session, { authenticated: false, expired: true })
+    throw error
+  }
+}
+
+/** 權杖失效時先換新再回報錯誤。不自動重送，變更是否再次執行由使用者決定。 */
+async function sendWithToken<T>(method: string, path: string, body?: unknown): Promise<T> {
+  try {
+    return await send<T>(method, path, antiforgeryToken, body)
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 'antiforgery') await refreshSession()
+    throw error
+  }
+}

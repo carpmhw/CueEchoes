@@ -11,6 +11,7 @@ node_modules/
 dist/
 coverage/
 .vite/
+/backend/CueEchoes.Api/wwwroot/
 *.tsbuildinfo
 *.local
 
@@ -29,6 +30,7 @@ playwright/.auth/
 *.sqlite3
 key-*.xml
 /data/
+/backend/CueEchoes.Api/data/
 /backups/
 /deploy/data/
 /deploy/backups/

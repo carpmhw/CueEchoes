@@ -1,0 +1,141 @@
+using System.Threading.RateLimiting;
+using CueEchoes.Api.Identity;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+
+namespace CueEchoes.Api;
+
+/// <summary>組裝管理後台。與 Program 分開，測試才能以同一套設定啟動並替換時間來源。</summary>
+public static class AdminHost
+{
+    /// <summary>
+    /// 註冊服務。未標示授權的端點一律要求登入，日後新增端點時即使忘記設定也不會公開。
+    /// </summary>
+    public static WebApplicationBuilder CreateBuilder(string[] args)
+    {
+        var builder = WebApplication.CreateBuilder(args);
+        var services = builder.Services;
+        services.AddDbContext<AdminDbContext>(options => options.UseSqlite($"Data Source={builder.Configuration["Database:Path"]}"));
+        services.AddIdentityCore<IdentityUser>(options =>
+            {
+                // 以長度取代字元種類規則，方便使用密碼管理員或較長的句子。
+                options.Password = new PasswordOptions
+                {
+                    RequiredLength = AdminAccount.MinimumPasswordLength,
+                    RequireDigit = false,
+                    RequireLowercase = false,
+                    RequireNonAlphanumeric = false,
+                    RequireUppercase = false,
+                };
+            })
+            .AddEntityFrameworkStores<AdminDbContext>()
+            .AddSignInManager();
+
+        services.AddSingleton<SessionStore>();
+        services.AddAuthentication(IdentityConstants.ApplicationScheme).AddCookie(IdentityConstants.ApplicationScheme);
+        services.AddOptions<CookieAuthenticationOptions>(IdentityConstants.ApplicationScheme).Configure<SessionStore>((options, sessions) =>
+        {
+            options.Cookie.Name = "__Host-cueechoes";
+            options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+            options.Cookie.SameSite = SameSiteMode.Strict;
+            options.ExpireTimeSpan = TimeSpan.FromMinutes(30);
+            options.SessionStore = sessions;
+            // 框架預設要過了一半期限才展延，會讓剛操作完的人提早登出；每次操作都重新計時才是閒置 30 分鐘。
+            options.Events.OnCheckSlidingExpiration = context => { context.ShouldRenew = true; return Task.CompletedTask; };
+            // 頁面由前端切換，API 只回狀態碼，不重新導向。
+            options.Events.OnRedirectToLogin = context => { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return Task.CompletedTask; };
+            options.Events.OnRedirectToAccessDenied = context => { context.Response.StatusCode = StatusCodes.Status403Forbidden; return Task.CompletedTask; };
+        });
+        services.AddAuthorizationBuilder().SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+        services.AddAntiforgery(options =>
+        {
+            options.HeaderName = "X-CSRF-TOKEN";
+            options.Cookie.Name = "__Host-cueechoes-csrf";
+            options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+        });
+        services.AddRateLimiter(options =>
+        {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.OnRejected = (context, _) =>
+            {
+                if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var wait))
+                    context.HttpContext.Response.Headers.RetryAfter = Math.Ceiling(wait.TotalSeconds).ToString();
+                return ValueTask.CompletedTask;
+            };
+            // 依來源位址計次而不鎖帳號，避免他人故意輸錯密碼讓唯一的管理員無法登入。
+            options.AddPolicy(SessionEndpoints.LoginLimit, context => RateLimitPartition.GetFixedWindowLimiter(
+                context.Connection.RemoteIpAddress,
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1) }));
+        });
+        services.AddProblemDetails();
+        // 缺少欄位或傳入 null 時在解析階段就回 400，端點不必逐一檢查。
+        services.ConfigureHttpJsonOptions(options =>
+        {
+            options.SerializerOptions.RespectNullableAnnotations = true;
+            options.SerializerOptions.RespectRequiredConstructorParameters = true;
+        });
+        return builder;
+    }
+
+    /// <summary>設定請求處理順序：先限流與驗證身分，再檢查防偽權杖，最後才執行操作。</summary>
+    public static WebApplication Build(WebApplicationBuilder builder)
+    {
+        var app = builder.Build();
+        app.UseExceptionHandler();
+        app.Use((context, next) =>
+        {
+            var headers = context.Response.Headers;
+            headers.ContentSecurityPolicy = "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+            headers.XContentTypeOptions = "nosniff";
+            headers["Referrer-Policy"] = "same-origin";
+            return next(context);
+        });
+        var webApp = new StaticFileOptions
+        {
+            // assets 的檔名含內容雜湊，可以長期快取；其餘檔案更新版本後必須重新確認。
+            OnPrepareResponse = context => context.Context.Response.Headers.CacheControl =
+                context.Context.Request.Path.StartsWithSegments("/assets") ? "public, max-age=31536000, immutable" : "no-cache",
+        };
+        app.UseStaticFiles(webApp);
+        app.UseRouting();
+        app.UseRateLimiter();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.Use(RequireAntiforgeryAsync);
+        app.MapSessionEndpoints();
+        app.MapFallback("/api/{**path}", () => Results.NotFound());
+        app.MapFallbackToFile("index.html", webApp).AllowAnonymous();
+        return app;
+    }
+
+    /// <summary>更新資料庫結構並確保管理員存在，傳回無法啟動的原因。</summary>
+    public static async Task<string?> InitializeAsync(this WebApplication app)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(app.Configuration["Database:Path"]!))!);
+        await using var scope = app.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<AdminDbContext>().Database.MigrateAsync();
+        return await AdminAccount.EnsureCreatedAsync(
+            scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>(), app.Configuration["Admin:PasswordFile"], app.Logger);
+    }
+
+    /// <summary>
+    /// 所有會變更資料的方法都檢查防偽權杖，登入也包含在內。
+    /// 放在共用流程而不是逐一設定，新增端點時才不會遺漏。
+    /// </summary>
+    private static async Task RequireAntiforgeryAsync(HttpContext context, RequestDelegate next)
+    {
+        var method = context.Request.Method;
+        if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method)
+            || await context.RequestServices.GetRequiredService<IAntiforgery>().IsRequestValidAsync(context))
+        {
+            await next(context);
+            return;
+        }
+        await Results.Problem(
+            statusCode: StatusCodes.Status400BadRequest, title: "防偽權杖缺少或已失效。",
+            extensions: new Dictionary<string, object?> { ["code"] = "antiforgery" }).ExecuteAsync(context);
+    }
+}

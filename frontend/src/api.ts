@@ -1,0 +1,46 @@
+/** 後台拒絕或無法處理的請求。status 為 0 代表根本沒有連上後台。 */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    readonly retryAfter = 0,
+  ) {
+    super(`${status} ${code}`)
+  }
+}
+
+/** 送出同源請求。只負責傳輸與錯誤轉換，登入狀態由 session 處理。 */
+export async function send<T>(method: string, path: string, antiforgeryToken: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {}
+  if (method !== 'GET') headers['X-CSRF-TOKEN'] = antiforgeryToken
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+
+  let response: Response
+  try {
+    response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+  } catch {
+    throw new ApiError(0, 'network')
+  }
+
+  // 前方的代理可能插入自己的網頁；內容不是 JSON 時，成功的狀態碼也不能當成後台的回應。
+  const text = await response.text()
+  let content
+  try {
+    content = text ? JSON.parse(text) : undefined
+  } catch {
+    throw new ApiError(response.status, 'invalid-response')
+  }
+  if (response.ok) return content as T
+  throw new ApiError(response.status, content?.code ?? 'unknown', Number(response.headers.get('Retry-After') ?? 0))
+}
+
+/** 轉成使用者看得懂的說明與下一步。 */
+export function describeError(error: unknown): string {
+  if (!(error instanceof ApiError)) throw error
+  if (error.status === 0) return '連不上管理後台，請確認網路後再試。'
+  if (error.status === 429) return `嘗試次數過多，請在 ${error.retryAfter} 秒後再試。`
+  if (error.code === 'invalid-password') return '密碼不正確。'
+  if (error.code === 'antiforgery') return '頁面閒置過久，剛才的操作沒有執行，請再試一次。'
+  if (error.code === 'invalid-response') return '收到的不是管理後台的回應，請確認網路或代理設定後再試。'
+  return `後台發生錯誤（${error.status}），請稍後再試。`
+}
