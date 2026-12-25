@@ -19,7 +19,8 @@ public sealed partial class MaskedRecorder(Func<string, string> protect, HttpMes
     /// <summary>送出請求並記錄結構。即時訂閱的回應不會結束，因此只記錄狀態碼，不讀取內容。</summary>
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        var sent = request.Content is null ? null : JsonNode.Parse(await request.Content.ReadAsStringAsync(cancellationToken));
+        // 純文字發布沒有欄位可記錄，仍會留下方法、路徑與狀態碼。
+        var sent = request.Content?.Headers.ContentType?.MediaType != "application/json" ? null : JsonNode.Parse(await request.Content.ReadAsStringAsync(cancellationToken));
         var response = await base.SendAsync(request, cancellationToken);
         var streaming = request.RequestUri!.AbsolutePath.EndsWith("/json") && response.IsSuccessStatusCode;
         var received = streaming ? null : JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken));

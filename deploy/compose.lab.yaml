@@ -20,7 +20,7 @@ services:
       NTFY_AUTH_TOKENS: "${LAB_AUTH_TOKENS:?由測試程式產生}"
       # 所有測試都來自同一位址，放寬請求上限以免限流干擾權限判讀；正式環境維持預設。
       NTFY_VISITOR_REQUEST_LIMIT_BURST: "5000"
-      NTFY_VISITOR_AUTH_FAILURE_LIMIT_BURST: "1000"
+      # 登入失敗上限沒有對應的設定，固定為每個位址 30 次；同一實例的測試不可累積過多無效憑證的請求。
     ports:
       # 只綁回環；未指定 LAB_PORT 時由 Docker 挑選空閒埠。
       - "127.0.0.1:${LAB_PORT:-}:80"

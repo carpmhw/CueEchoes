@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 
 namespace CueEchoes.ContractTests.Lab;
 
@@ -31,7 +32,7 @@ public sealed class NtfyLab : LabBase
     /// 建立實例並以官方 CLI 準備帳號。位址檢查排在所有動作之前，因此外部或正式網址不會觸發任何連線。
     /// </summary>
     /// <param name="address">指定發布位址；未指定時使用隨機埠。</param>
-    public static async Task<NtfyLab> StartAsync(string? address)
+    public static async Task<NtfyLab> StartAsync(string? address = null)
     {
         var requested = address is null ? null : LabTarget.Parse(address);
         var lab = new NtfyLab();
@@ -71,12 +72,21 @@ public sealed class NtfyLab : LabBase
         return password;
     }
 
+    /// <summary>以官方 CLI 建立不到期的 Token。同一帳號的標籤不可重複，才能從清單認出這一枚。</summary>
+    public async Task<string> AddTokenByCliAsync(string username, string label)
+    {
+        await RunCliAsync("token", "add", $"--label={label}", username);
+        // 建立時的訊息寫到標準錯誤，改從清單取得。
+        var match = Regex.Match(await RunCliAsync("token", "list", username), $@"(tk_\w+) \({Regex.Escape(label)}\)");
+        return Protect(match.Groups[1].Value);
+    }
+
     /// <summary>在當次容器內執行官方 CLI，用於準備資料及驗證人工指引，不供後台使用。</summary>
     public Task<string> RunCliAsync(params string[] arguments) =>
         ComposeAsync(["exec", "-T", "-e", "NTFY_PASSWORD", "ntfy", "ntfy", .. arguments]);
 
     /// <summary>檢查外洩並寫出請求紀錄。</summary>
-    public async Task SaveReportAsync() => await SaveReportAsync(await ComposeAsync("logs", "--no-color", "ntfy"), "requests.jsonl");
+    public async Task SaveReportAsync(string fileName = "requests.jsonl") => await SaveReportAsync(await ComposeAsync("logs", "--no-color", "ntfy"), fileName);
 
     /// <summary>只刪除本次專案名稱下的容器、網路與資料卷。</summary>
     public override async ValueTask DisposeAsync() => await ComposeAsync("down", "-v", "--remove-orphans", "--timeout", "5");
