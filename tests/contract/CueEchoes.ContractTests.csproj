@@ -15,7 +15,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
-    <None Update="capabilities/*.json" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../../backend/CueEchoes.Api/CueEchoes.Api.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

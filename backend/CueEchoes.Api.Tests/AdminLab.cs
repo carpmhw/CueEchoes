@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using CueEchoes.Api.Ntfy;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 using Microsoft.AspNetCore.TestHost;
@@ -33,6 +34,12 @@ public sealed class AdminLab : IAsyncDisposable
 
     public FakeTimeProvider Time { get; } = new(DateTimeOffset.UtcNow);
 
+    /// <summary>上游替身；未指定時使用真正的用戶端。</summary>
+    public INtfyAdminClient? Ntfy { get; init; }
+
+    /// <summary>額外的部署設定。預設沒有指定 ntfy，測試不會意外連到外部。</summary>
+    public Dictionary<string, string> Settings { get; } = new() { ["Ntfy:Url"] = "" };
+
     /// <summary>探測端點實際執行的次數，也就是會送往上游的操作數。</summary>
     public int Operations { get; private set; }
 
@@ -55,9 +62,12 @@ public sealed class AdminLab : IAsyncDisposable
         var builder = AdminHost.CreateBuilder([
             $"--webroot={WebRoot}", $"--Database:Path={Path.Combine(directory, "data", "admin.db")}", $"--Admin:PasswordFile={PasswordFile}",
             // 設定檔平常只留警告，這裡全部打開才檢查得到詳細層級的外洩。
-            "--Logging:LogLevel:Default=Trace", "--Logging:LogLevel:Microsoft.AspNetCore=Trace", "--Logging:LogLevel:Microsoft.EntityFrameworkCore=Trace"]);
+            "--Logging:LogLevel:Default=Trace", "--Logging:LogLevel:Microsoft.AspNetCore=Trace", "--Logging:LogLevel:Microsoft.EntityFrameworkCore=Trace",
+            .. Settings.Select(s => $"--{s.Key}={s.Value}")]);
         builder.WebHost.UseTestServer();
         builder.Services.AddSingleton<TimeProvider>(Time);
+        if (Ntfy is not null)
+            builder.Services.AddSingleton(Ntfy);
         builder.Logging.ClearProviders().AddProvider(Log);
         app = AdminHost.Build(builder);
         app.MapGet("/api/probe", () => ++Operations);

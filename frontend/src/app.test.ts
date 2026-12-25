@@ -1,34 +1,9 @@
-import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, expect, test } from 'vitest'
-import { createMemoryHistory } from 'vue-router'
-import App from './App.vue'
-import { createAppRouter } from './router'
-import { request, session } from './session'
+import { request } from './session'
 import { useFakeServer } from './testing/fakeServer'
+import { open, resetApp, settle } from './testing/openApp'
 
-beforeEach(() => {
-  document.head.innerHTML = '<meta name="color-scheme" content="light dark">'
-  document.body.innerHTML = ''
-  Object.assign(session, { loaded: false, authenticated: false, expired: false })
-})
-
-/** 以指定路徑開啟整個應用程式，掛到文件上才能檢查焦點。 */
-async function open(path: string) {
-  const history = createMemoryHistory()
-  history.replace(path)
-  const router = createAppRouter(history)
-  const app = mount(App, { attachTo: document.body, global: { plugins: [router] } })
-  await settle()
-  return { app, router }
-}
-
-/** 等待請求、導覽與焦點移動完成；導覽會載入分開打包的頁面，需要多等幾輪。 */
-async function settle() {
-  for (let i = 0; i < 10; i++) {
-    await flushPromises()
-    await new Promise((resolve) => setTimeout(resolve))
-  }
-}
+beforeEach(resetApp)
 
 test('未登入開啟內頁會先到登入頁，登入後回到原本的頁面', async () => {
   useFakeServer()

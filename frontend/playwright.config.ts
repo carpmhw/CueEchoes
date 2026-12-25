@@ -1,9 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { defineConfig, devices } from '@playwright/test'
 
-// 設定檔會在每個 worker 重新載入，沿用主程序產生的密碼才會與伺服器一致。
+// 設定檔會在每個 worker 重新載入，沿用主程序產生的密碼與 Token 才會與伺服器一致。
 process.env.E2E_PASSWORD ??= randomBytes(16).toString('hex')
+process.env.E2E_TOKEN ??= `tk_${randomBytes(15).toString('hex').slice(1)}`
 const port = process.env.E2E_PORT ?? '8788'
+process.env.E2E_NTFY_PORT ??= String(Number(port) + 1)
 
 /** 以建置後的前端與真正的後端執行，每次都從空白資料庫與隨機密碼開始。 */
 export default defineConfig({
@@ -32,7 +34,7 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 120_000,
     gracefulShutdown: { signal: 'SIGTERM', timeout: 5000 },
-    // 密碼由子程序繼承；寫在這裡會被 JSON 報告原樣輸出。
+    // 密碼與 Token 由子程序繼承；寫在這裡會被 JSON 報告原樣輸出。
     env: { E2E_PORT: port },
   },
 })

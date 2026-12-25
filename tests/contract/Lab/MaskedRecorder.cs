@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using CueEchoes.ContractTests.Compatibility;
+using CueEchoes.Api.Ntfy;
 
 namespace CueEchoes.ContractTests.Lab;
 

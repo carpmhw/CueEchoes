@@ -1,7 +1,7 @@
 using System.Reflection;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using CueEchoes.ContractTests.Compatibility;
+using CueEchoes.Api.Ntfy;
 using CueEchoes.ContractTests.Lab;
 using Xunit.Abstractions;
 using Xunit.Sdk;

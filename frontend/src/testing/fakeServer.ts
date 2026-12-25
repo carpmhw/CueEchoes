@@ -1,4 +1,38 @@
 import { vi } from 'vitest'
+import type { AccessList, Capability, NtfyUser, Reading, Status, TopicNote } from '@/ntfy'
+
+const at = '2026-12-25T06:03:00Z'
+
+/** 剛成功取得的資料。 */
+export const fresh = <T>(value: T): Reading<T> => ({ state: 'ok', reason: null, lastValue: value, lastSuccessAt: at })
+
+/** 正常連線時各端點的內容，測試再改壞其中一項。 */
+function healthy() {
+  return {
+    '/api/status': {
+      observedAt: at, upstream: 'http://ntfy', manageable: true,
+      health: fresh(true), version: fresh('2.39.0'), users: fresh(3), rules: fresh(3),
+    } as Status,
+    '/api/capabilities': [
+      { id: 'users.list', title: '帳號清單', kind: 'read', enabled: true, reason: null, manual: null },
+      { id: 'users.role', title: '變更角色', kind: 'write', enabled: false, reason: '上游只允許經本機管理。', manual: 'cli-角色' },
+    ] as Capability[],
+    '/api/users': fresh<NtfyUser[]>([
+      { username: 'boss', role: 'admin', provisioned: false },
+      { username: 'nas', role: 'user', provisioned: true },
+      { username: 'ups', role: 'user', provisioned: false },
+    ]),
+    '/api/acl': fresh<AccessList>({
+      defaultAccess: 'deny-all',
+      rules: [
+        { username: 'nas', topic: 'nas_*', permission: 'write-only', provisioned: true },
+        { username: 'nas', topic: 'todo', permission: 'read-write', provisioned: false },
+        { username: '*', topic: 'up*', permission: 'write-only', provisioned: false },
+      ],
+    }),
+    '/api/topics': [{ name: 'todo', description: '待辦提醒' }] as TopicNote[],
+  }
+}
 
 /**
  * 依後端契約回應的替身，狀態碼與欄位對應 SessionEndpoints 與防偽檢查。
@@ -13,8 +47,14 @@ export function useFakeServer({ authenticated = false } = {}) {
     dropAfterSignOut: false,
     /** 前方的代理以 200 回傳自己的網頁。 */
     intercepted: false,
+    /** 尚未完成的請求；指定 holdPath 時只影響該路徑，登入狀態不受影響。 */
+    hold: undefined as Promise<void> | undefined,
+    holdPath: '',
+    /** 儲存主題說明時失敗。 */
+    rejectSave: false,
     generation: 1,
     calls: [] as string[],
+    content: healthy(),
   }
   const problem = (status: number, code?: string, headers = {}) => new Response(code ? JSON.stringify({ code }) : null, { status, headers })
 
@@ -35,7 +75,17 @@ export function useFakeServer({ authenticated = false } = {}) {
       if (init.method === 'DELETE') server.offline = server.dropAfterSignOut
       return new Response(null, { status: 204 })
     }
-    return Response.json({ ok: true })
+    // 內容在收到請求時就決定，之後才放行的回應會是舊資料。
+    const content = server.content[path as keyof typeof server.content] ?? { ok: true }
+    if (server.holdPath ? path === server.holdPath : true) await server.hold
+    if (path.startsWith('/api/topics/')) {
+      if (init.method === 'PUT' && server.rejectSave) return problem(500)
+      const name = decodeURIComponent(path.slice('/api/topics/'.length))
+      server.content['/api/topics'] = server.content['/api/topics'].filter((topic) => topic.name !== name)
+      if (init.method === 'PUT') server.content['/api/topics'].push({ name, ...JSON.parse(init.body as string) })
+      return new Response(null, { status: 204 })
+    }
+    return Response.json(content)
   })
   return server
 }

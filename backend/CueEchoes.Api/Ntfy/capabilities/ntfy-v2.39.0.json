@@ -8,7 +8,7 @@
   },
   "operations": [
     {
-      "id": "health.read", "kind": "read", "method": "GET", "path": "/v1/health", "request": [],
+      "id": "health.read", "title": "健康狀態", "kind": "read", "method": "GET", "path": "/v1/health", "request": [],
       "access": { "anonymous": "200", "user": "200", "admin": "200" },
       "response": [
         { "path": "healthy", "type": "boolean", "presence": "every" }
@@ -16,7 +16,7 @@
       "status": "supported", "requires": ["health.read"]
     },
     {
-      "id": "version.read", "kind": "read", "method": "GET", "path": "/v1/version", "request": [],
+      "id": "version.read", "title": "版本", "kind": "read", "method": "GET", "path": "/v1/version", "request": [],
       "access": { "anonymous": "401/40101", "user": "401/40101", "admin": "200" },
       "response": [
         { "path": "version", "type": "string", "presence": "every" },
@@ -25,7 +25,7 @@
       "status": "supported", "requires": ["version.read"]
     },
     {
-      "id": "users.list", "kind": "read", "method": "GET", "path": "/v1/users", "request": [],
+      "id": "users.list", "title": "帳號清單", "kind": "read", "method": "GET", "path": "/v1/users", "request": [],
       "access": { "anonymous": "401/40101", "user": "401/40101", "admin": "200" },
       "response": [
         { "path": "[].username", "type": "string", "presence": "every" },
@@ -36,7 +36,7 @@
       "status": "supported", "requires": ["users.list"]
     },
     {
-      "id": "users.create", "kind": "write", "method": "POST", "path": "/v1/users", "request": ["username", "password"],
+      "id": "users.create", "title": "建立一般帳號", "kind": "write", "method": "POST", "path": "/v1/users", "request": ["username", "password"],
       "access": { "anonymous": "401/40101", "user": "401/40101", "admin": "200" },
       "response": [
         { "path": "success", "type": "boolean", "presence": "every" }
@@ -44,7 +44,7 @@
       "status": "supported", "requires": ["users.list"]
     },
     {
-      "id": "users.password", "kind": "write", "method": "PUT", "path": "/v1/users", "request": ["username", "password"],
+      "id": "users.password", "title": "重設密碼", "kind": "write", "method": "PUT", "path": "/v1/users", "request": ["username", "password"],
       "access": { "anonymous": "401/40101", "user": "401/40101", "admin": "200" },
       "response": [
         { "path": "success", "type": "boolean", "presence": "every" }
@@ -52,14 +52,14 @@
       "status": "supported", "requires": ["users.list"]
     },
     {
-      "id": "users.role", "kind": "write", "method": "PUT", "path": "/v1/users", "request": ["username", "role"],
+      "id": "users.role", "title": "變更角色", "kind": "write", "method": "PUT", "path": "/v1/users", "request": ["username", "role"],
       "access": { "anonymous": "401/40101", "user": "401/40101", "admin": "403/40302" },
       "response": [],
       "status": "unsupported", "reason": "上游只允許經本機管理 socket 或 CLI 變更角色，網路 API 一律拒絕。",
       "manual": "cli-角色", "requires": ["users.list"]
     },
     {
-      "id": "users.delete", "kind": "write", "method": "DELETE", "path": "/v1/users", "request": ["username"],
+      "id": "users.delete", "title": "刪除帳號", "kind": "write", "method": "DELETE", "path": "/v1/users", "request": ["username"],
       "access": { "anonymous": "401/40101", "user": "401/40101", "admin": "200" },
       "response": [
         { "path": "success", "type": "boolean", "presence": "every" }
@@ -67,9 +67,10 @@
       "status": "supported", "requires": ["users.list"]
     },
     {
-      "id": "acl.list", "kind": "read", "method": "GET", "path": "/v1/users", "request": [],
+      "id": "acl.list", "title": "權限規則清單", "kind": "read", "method": "GET", "path": "/v1/users", "request": [],
       "access": { "anonymous": "401/40101", "user": "401/40101", "admin": "200" },
       "response": [
+        { "path": "[].username", "type": "string", "presence": "every" },
         { "path": "[].default_access", "type": "string", "presence": "some" },
         { "path": "[].grants", "type": "array", "presence": "optional" },
         { "path": "[].grants[].topic", "type": "string", "presence": "every" },
@@ -79,7 +80,7 @@
       "status": "supported", "requires": ["acl.list"]
     },
     {
-      "id": "acl.set", "kind": "write", "method": "PUT", "path": "/v1/users/access", "request": ["username", "topic", "permission"],
+      "id": "acl.set", "title": "新增或更新規則", "kind": "write", "method": "PUT", "path": "/v1/users/access", "request": ["username", "topic", "permission"],
       "access": { "anonymous": "401/40101", "user": "401/40101", "admin": "200" },
       "response": [
         { "path": "success", "type": "boolean", "presence": "every" }
@@ -87,7 +88,7 @@
       "status": "supported", "requires": ["acl.list"]
     },
     {
-      "id": "acl.remove", "kind": "write", "method": "DELETE", "path": "/v1/users/access", "request": ["username", "topic"],
+      "id": "acl.remove", "title": "移除規則", "kind": "write", "method": "DELETE", "path": "/v1/users/access", "request": ["username", "topic"],
       "access": { "anonymous": "401/40101", "user": "401/40101", "admin": "200" },
       "response": [
         { "path": "success", "type": "boolean", "presence": "every" }
@@ -95,7 +96,7 @@
       "status": "supported", "requires": ["acl.list"]
     },
     {
-      "id": "tokens.others.list", "kind": "read", "method": "GET", "path": "/v1/users/tokens?username={username}", "request": [],
+      "id": "tokens.others.list", "title": "列出他人 Token", "kind": "read", "method": "GET", "path": "/v1/users/tokens?username={username}", "request": [],
       "access": { "anonymous": "401/40101", "user": "401/40101", "admin": "200" },
       "response": [
         { "path": "[].username", "type": "string", "presence": "every" },
@@ -106,7 +107,7 @@
       "status": "supported", "requires": ["tokens.others.list"]
     },
     {
-      "id": "tokens.others.create", "kind": "write", "method": "POST", "path": "/v1/users/tokens", "request": ["username", "label"],
+      "id": "tokens.others.create", "title": "為他人建立 Token", "kind": "write", "method": "POST", "path": "/v1/users/tokens", "request": ["username", "label"],
       "access": { "anonymous": "401/40101", "user": "401/40101", "admin": "200" },
       "response": [
         { "path": "username", "type": "string", "presence": "every" },
@@ -116,7 +117,7 @@
       "status": "supported", "requires": ["tokens.others.list"]
     },
     {
-      "id": "tokens.others.create-expiring", "kind": "write", "method": "POST", "path": "/v1/users/tokens", "request": ["username", "expires"],
+      "id": "tokens.others.create-expiring", "title": "為他人建立有期限的 Token", "kind": "write", "method": "POST", "path": "/v1/users/tokens", "request": ["username", "expires"],
       "access": { "anonymous": "401/40101", "user": "401/40101", "admin": "200" },
       "response": [
         { "path": "username", "type": "string", "presence": "every" },
@@ -126,14 +127,14 @@
       "status": "supported", "requires": ["tokens.others.list"]
     },
     {
-      "id": "tokens.others.change-expiry", "kind": "write", "method": "PATCH", "path": "/v1/users/tokens", "request": ["username", "token", "expires"],
+      "id": "tokens.others.change-expiry", "title": "修改他人 Token 的到期時間", "kind": "write", "method": "PATCH", "path": "/v1/users/tokens", "request": ["username", "token", "expires"],
       "access": { "anonymous": "404/40401", "user": "404/40401", "admin": "404/40401" },
       "response": [],
       "status": "unsupported", "reason": "上游沒有修改他人既有 Token 到期時間的路由，需建立新 Token 後撤銷舊的。",
       "manual": "cli-token", "requires": ["tokens.others.list"]
     },
     {
-      "id": "tokens.others.revoke", "kind": "write", "method": "DELETE", "path": "/v1/users/tokens", "request": ["username", "token"],
+      "id": "tokens.others.revoke", "title": "撤銷他人 Token", "kind": "write", "method": "DELETE", "path": "/v1/users/tokens", "request": ["username", "token"],
       "access": { "anonymous": "401/40101", "user": "401/40101", "admin": "200" },
       "response": [
         { "path": "success", "type": "boolean", "presence": "every" }
@@ -141,7 +142,7 @@
       "status": "supported", "requires": ["tokens.others.list"]
     },
     {
-      "id": "tokens.self.list", "kind": "read", "method": "GET", "path": "/v1/account", "request": [],
+      "id": "tokens.self.list", "title": "個人帳號資料", "kind": "read", "method": "GET", "path": "/v1/account", "request": [],
       "access": { "anonymous": "200", "user": "200", "admin": "200" },
       "response": [
         { "path": "username", "type": "string", "presence": "every" },
@@ -151,7 +152,7 @@
       "status": "supported", "requires": ["tokens.self.list"]
     },
     {
-      "id": "tokens.self.create", "kind": "write", "method": "POST", "path": "/v1/account/token", "request": ["label"],
+      "id": "tokens.self.create", "title": "建立個人 Token", "kind": "write", "method": "POST", "path": "/v1/account/token", "request": ["label"],
       "access": { "anonymous": "401/40101", "user": "200", "admin": "200" },
       "response": [
         { "path": "token", "type": "string", "presence": "every" },
@@ -160,7 +161,7 @@
       "status": "supported", "requires": ["tokens.self.list"]
     },
     {
-      "id": "tokens.self.change-expiry", "kind": "write", "method": "PATCH", "path": "/v1/account/token", "request": ["token", "expires"],
+      "id": "tokens.self.change-expiry", "title": "修改個人 Token 的到期時間", "kind": "write", "method": "PATCH", "path": "/v1/account/token", "request": ["token", "expires"],
       "access": { "anonymous": "401/40101", "user": "200", "admin": "200" },
       "response": [
         { "path": "token", "type": "string", "presence": "every" },
@@ -169,7 +170,7 @@
       "status": "supported", "requires": ["tokens.self.list"]
     },
     {
-      "id": "tokens.self.revoke", "kind": "write", "method": "DELETE", "path": "/v1/account/token", "request": ["X-Token"],
+      "id": "tokens.self.revoke", "title": "撤銷個人 Token", "kind": "write", "method": "DELETE", "path": "/v1/account/token", "request": ["X-Token"],
       "access": { "anonymous": "401/40101", "user": "200", "admin": "200" },
       "response": [
         { "path": "success", "type": "boolean", "presence": "every" }
@@ -177,7 +178,7 @@
       "status": "supported", "requires": ["tokens.self.list"]
     },
     {
-      "id": "message.publish", "kind": "write", "method": "POST", "path": "/", "request": ["topic", "message"],
+      "id": "message.publish", "title": "發布", "kind": "write", "method": "POST", "path": "/", "request": ["topic", "message"],
       "access": { "anonymous": "403/40301", "user": "403/40301", "admin": "200" },
       "response": [
         { "path": "id", "type": "string", "presence": "every" },
@@ -189,7 +190,7 @@
       "status": "supported", "requires": ["health.read"]
     },
     {
-      "id": "message.subscribe", "kind": "read", "method": "GET", "path": "/{topic}/json?poll=1", "request": [],
+      "id": "message.subscribe", "title": "訂閱", "kind": "read", "method": "GET", "path": "/{topic}/json?poll=1", "request": [],
       "access": { "anonymous": "403/40301", "user": "403/40301", "admin": "200" },
       "response": [
         { "path": "[].id", "type": "string", "presence": "every" },

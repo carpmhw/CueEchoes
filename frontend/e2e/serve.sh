@@ -9,7 +9,8 @@ trap '[ -z "$server" ] || { kill "$server" 2> /dev/null || true; wait "$server" 
 trap 'exit 0' TERM INT
 
 printf '%s\n' "$E2E_PASSWORD" > "$work/admin-password"
-unset E2E_PASSWORD
+printf '%s\n' "$E2E_TOKEN" > "$work/ntfy-token"
+unset E2E_PASSWORD E2E_TOKEN
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
     -keyout "$work/key.pem" -out "$work/cert.pem" 2> /dev/null
 dotnet build --configuration Release --verbosity quiet
@@ -17,6 +18,7 @@ dotnet build --configuration Release --verbosity quiet
 dotnet bin/Release/net10.0/CueEchoes.Api.dll --environment Production \
     --contentroot "$PWD" \
     --Database:Path="$work/data/admin.db" --Admin:PasswordFile="$work/admin-password" \
+    --Ntfy:Url="http://127.0.0.1:$E2E_NTFY_PORT" --Ntfy:TokenFile="$work/ntfy-token" \
     --Kestrel:Endpoints:Https:Url="https://127.0.0.1:$E2E_PORT" \
     --Kestrel:Endpoints:Https:Certificate:Path="$work/cert.pem" \
     --Kestrel:Endpoints:Https:Certificate:KeyPath="$work/key.pem" &

@@ -1,5 +1,9 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using CueEchoes.Api.Identity;
+using CueEchoes.Api.Ntfy;
+using CueEchoes.Api.Topics;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
@@ -70,12 +74,16 @@ public static class AdminHost
                 context.Connection.RemoteIpAddress,
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1) }));
         });
+        services.AddSingleton(CapabilityManifest.Load());
+        services.AddSingleton<INtfyAdminClient, NtfyAdminClient>();
+        services.AddSingleton<NtfyObserver>();
         services.AddProblemDetails();
         // 缺少欄位或傳入 null 時在解析階段就回 400，端點不必逐一檢查。
         services.ConfigureHttpJsonOptions(options =>
         {
             options.SerializerOptions.RespectNullableAnnotations = true;
             options.SerializerOptions.RespectRequiredConstructorParameters = true;
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
         });
         return builder;
     }
@@ -106,6 +114,8 @@ public static class AdminHost
         app.UseAuthorization();
         app.Use(RequireAntiforgeryAsync);
         app.MapSessionEndpoints();
+        app.MapOverviewEndpoints();
+        app.MapTopicEndpoints();
         app.MapFallback("/api/{**path}", () => Results.NotFound());
         app.MapFallbackToFile("index.html", webApp).AllowAnonymous();
         return app;
@@ -114,6 +124,8 @@ public static class AdminHost
     /// <summary>更新資料庫結構並確保管理員存在，傳回無法啟動的原因。</summary>
     public static async Task<string?> InitializeAsync(this WebApplication app)
     {
+        if (NtfyAdminClient.DescribeInvalidUrl(app.Configuration["Ntfy:Url"]) is { } problem)
+            return problem;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(app.Configuration["Database:Path"]!))!);
         await using var scope = app.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<AdminDbContext>().Database.MigrateAsync();

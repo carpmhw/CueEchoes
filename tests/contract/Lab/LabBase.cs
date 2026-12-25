@@ -4,7 +4,7 @@ using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
-using CueEchoes.ContractTests.Compatibility;
+using CueEchoes.Api.Ntfy;
 
 namespace CueEchoes.ContractTests.Lab;
 

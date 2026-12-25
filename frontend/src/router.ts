@@ -2,9 +2,11 @@ import { until } from '@vueuse/core'
 import { nextTick, watch } from 'vue'
 import { createRouter, type RouterHistory } from 'vue-router'
 import AdminLayout from './layouts/AdminLayout.vue'
+import AccountsPage from './pages/AccountsPage.vue'
 import HomePage from './pages/HomePage.vue'
 import LoginPage from './pages/LoginPage.vue'
 import SettingsPage from './pages/SettingsPage.vue'
+import TopicsPage from './pages/TopicsPage.vue'
 import { session } from './session'
 
 declare module 'vue-router' {
@@ -24,6 +26,8 @@ export function createAppRouter(history: RouterHistory) {
         component: AdminLayout,
         children: [
           { path: '', component: HomePage, meta: { title: '總覽' } },
+          { path: 'accounts', component: AccountsPage, meta: { title: '帳號' } },
+          { path: 'topics', component: TopicsPage, meta: { title: '主題與規則' } },
           { path: 'settings', component: SettingsPage, meta: { title: '設定' } },
         ],
       },

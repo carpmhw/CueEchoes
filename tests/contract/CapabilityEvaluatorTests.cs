@@ -1,5 +1,5 @@
 using System.Text.Json.Nodes;
-using CueEchoes.ContractTests.Compatibility;
+using CueEchoes.Api.Ntfy;
 using CueEchoes.ContractTests.Lab;
 
 namespace CueEchoes.ContractTests;
@@ -66,9 +66,9 @@ public sealed class CapabilityEvaluatorTests
     }
 
     [Theory]
-    [InlineData("""[{"name":"lab","role":"user"},{"username":"*","role":"anonymous","default_access":"deny-all"}]""", "username")]
-    [InlineData("""[{"username":"lab","role":1},{"username":"*","role":"anonymous","default_access":"deny-all"}]""", "role")]
-    public void 帳號結構變動只停用帳號操作(string body, string field)
+    [InlineData("""[{"name":"lab","role":"user"},{"username":"*","role":"anonymous","default_access":"deny-all"}]""", "username", false)]
+    [InlineData("""[{"username":"lab","role":1},{"username":"*","role":"anonymous","default_access":"deny-all"}]""", "role", true)]
+    public void 帳號結構變動停用帳號操作_無法辨識帳號時規則也停用(string body, string field, bool rulesUsable)
     {
         var probes = Healthy();
         probes["users.list"] = probes["acl.list"] = Probe(200, body);
@@ -78,7 +78,7 @@ public sealed class CapabilityEvaluatorTests
         AssertDisabled(result["users.create"]);
         AssertDisabled(result["users.delete"]);
         Assert.Contains(field, result["users.list"].Reason);
-        Assert.True(result["acl.set"].Enabled);
+        Assert.Equal(rulesUsable, result["acl.set"].Enabled);
         Assert.True(result["tokens.others.create"].Enabled);
         Assert.True(result["message.publish"].Enabled);
     }
@@ -166,10 +166,8 @@ public sealed class CapabilityEvaluatorTests
         // 清單會交給後台與前端，只能指向文件，不能夾帶可執行的指令。
         Assert.All(Manifest.Operations.Where(o => o.Manual is not null), o => Assert.Matches(@"^cli-[\p{L}-]+$", o.Manual));
 
-        // backend 於 P3 建立後自動納入檢查；測試環境本身的 docker 呼叫集中在 Lab。
-        var sources = new[] { "tests/contract/Compatibility", "backend" }
-            .Select(d => Path.Combine(LabBase.Root, d)).Where(Directory.Exists)
-            .SelectMany(d => Directory.EnumerateFiles(d, "*.cs", SearchOption.AllDirectories));
+        // 測試環境本身的 docker 呼叫集中在 Lab。
+        var sources = Directory.EnumerateFiles(Path.Combine(LabBase.Root, "backend"), "*.cs", SearchOption.AllDirectories);
         Assert.All(sources, path => Assert.DoesNotMatch(@"System\.Diagnostics\.Process|ProcessStartInfo|Process\.Start|docker\.sock", File.ReadAllText(path)));
     }
 
