@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { manuals, manualVersion } from '@/manuals'
 import type { Capability } from '@/ntfy'
+import ManualSteps from './ManualSteps.vue'
 import StateMark from './StateMark.vue'
 
 const props = defineProps<{ title: string; capabilities: Capability[] }>()
@@ -20,12 +20,7 @@ const available = computed(() => props.capabilities.filter((capability) => capab
         <div class="min-w-0">
           <p>{{ capability.title }}<span class="sr-only">：{{ capability.enabled ? '可用' : '停用' }}</span></p>
           <p v-if="capability.reason" class="text-muted-foreground">{{ capability.reason }}</p>
-          <details v-if="capability.manual && manuals[capability.manual]">
-            <summary class="w-fit cursor-pointer text-primary underline underline-offset-4 pointer-coarse:py-2">改用指令操作（ntfy {{ manualVersion }}）</summary>
-            <p class="mt-2">在執行 ntfy 的主機上操作，後台不會執行這些指令。</p>
-            <pre class="my-2 rounded-md border bg-card p-3 text-sm whitespace-pre-wrap wrap-anywhere" translate="no"><code>{{ manuals[capability.manual]!.commands }}</code></pre>
-            <p>{{ manuals[capability.manual]!.note }}</p>
-          </details>
+          <ManualSteps :anchor="capability.manual" />
         </div>
       </li>
     </ul>

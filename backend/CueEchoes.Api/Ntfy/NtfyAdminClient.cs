@@ -31,6 +31,15 @@ public interface INtfyAdminClient
 
     /// <summary>移除一條規則。</summary>
     Task<ProbeResult> RemoveAccessAsync(string username, string topic);
+
+    /// <summary>一個帳號的所有 Token。回應含完整明文，呼叫端不可保存或記錄。</summary>
+    Task<ProbeResult> GetTokensAsync(string username);
+
+    /// <summary>建立 Token，回應含明文。expires 為 null 時不到期。</summary>
+    Task<ProbeResult> CreateTokenAsync(string username, string label, DateTimeOffset? expires);
+
+    /// <summary>撤銷一枚 Token，必須提供明文。</summary>
+    Task<ProbeResult> RevokeTokenAsync(string username, string token);
 }
 
 /// <summary>
@@ -97,6 +106,18 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
         ArgumentException.ThrowIfNullOrEmpty(topic);
         return SendAsManagerAsync(HttpMethod.Delete, "/v1/users/access", new { username, topic });
     }
+
+    /// <inheritdoc />
+    public Task<ProbeResult> GetTokensAsync(string username) =>
+        SendAsManagerAsync(HttpMethod.Get, $"/v1/users/tokens?username={Uri.EscapeDataString(username)}");
+
+    /// <inheritdoc />
+    public Task<ProbeResult> CreateTokenAsync(string username, string label, DateTimeOffset? expires) =>
+        SendAsManagerAsync(HttpMethod.Post, "/v1/users/tokens", new { username, label, expires = expires?.ToUnixTimeSeconds() ?? 0 });
+
+    /// <inheritdoc />
+    public Task<ProbeResult> RevokeTokenAsync(string username, string token) =>
+        SendAsManagerAsync(HttpMethod.Delete, "/v1/users/tokens", new { username, token });
 
     /// <summary>釋放連線。</summary>
     public void Dispose() => http.Dispose();
@@ -177,6 +198,7 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
         }
     }
 
-    [GeneratedRegex("^tk_[-_A-Za-z0-9]{29}$")]
-    private static partial Regex TokenPattern();
+    /// <summary>ntfy 的 Token 格式。</summary>
+    [GeneratedRegex(@"\Atk_[-_A-Za-z0-9]{29}\z")]
+    internal static partial Regex TokenPattern();
 }

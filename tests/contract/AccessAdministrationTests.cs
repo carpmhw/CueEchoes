@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -20,6 +21,7 @@ namespace CueEchoes.ContractTests;
 public sealed class AccessAdministrationTests : IAsyncLifetime
 {
     private readonly string directory = Directory.CreateTempSubdirectory("cueechoes-contract-").FullName;
+    private readonly CapturedLog log = new();
     private NtfyLab lab = null!;
     private WebApplication app = null!;
     private HttpClient browser = null!;
@@ -34,8 +36,9 @@ public sealed class AccessAdministrationTests : IAsyncLifetime
         var builder = AdminHost.CreateBuilder([
             $"--Database:Path={Path.Combine(directory, "data", "admin.db")}", $"--Admin:PasswordFile={Path.Combine(directory, "password")}",
             $"--Ntfy:Url={lab.Origin}", $"--Ntfy:TokenFile={Path.Combine(directory, "token")}",
-            "--Writes:CreateUser=true", "--Writes:ResetPassword=true", "--Writes:DeleteUser=true", "--Writes:SetAccess=true", "--Writes:RemoveAccess=true"]);
-        builder.Logging.ClearProviders();
+            "--Writes:CreateUser=true", "--Writes:ResetPassword=true", "--Writes:DeleteUser=true", "--Writes:SetAccess=true", "--Writes:RemoveAccess=true",
+            "--Writes:CreateToken=true", "--Writes:RevokeToken=true"]);
+        builder.Logging.ClearProviders().AddProvider(log).AddFilter<CapturedLog>(null, LogLevel.Trace);
         using var key = RSA.Create(2048);
         var certificate = new CertificateRequest("CN=127.0.0.1", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
             .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
@@ -109,12 +112,58 @@ public sealed class AccessAdministrationTests : IAsyncLifetime
         Assert.Equal(changed, await ReadUsersAsync());
     }
 
-    /// <summary>送出變更，核對結果；被拒絕時核對原因代碼。</summary>
-    private async Task ExpectAsync(string expected, string method, string path, object body)
+    [Fact]
+    public async Task 建立兩枚Token後撤銷其中一枚_另一枚仍可發布()
     {
-        using var request = new HttpRequestMessage(new HttpMethod(method), path) { Content = JsonContent.Create(body) };
+        const string name = "grafana-test";
+        const string topic = "lab-alerts";
+        await ExpectAsync("succeeded", "POST", "/api/users", new { username = name, password = lab.NewPassword() });
+        await ExpectAsync("succeeded", "PUT", "/api/acl", new { username = name, topic, permission = "write-only", version = await GetVersionAsync(name) });
+        var version = await GetVersionAsync(name);
+        var retired = (string)(await ExpectAsync("succeeded", "POST", $"/api/users/{name}/tokens", new { label = "舊的", expiresInDays = (int?)null, version }))["secret"]!;
+        var kept = (string)(await ExpectAsync("succeeded", "POST", $"/api/users/{name}/tokens", new { label = "新的", expiresInDays = 30, version }))["secret"]!;
+        // 建立連線時會登記明文，之後的日誌與報告檢查才涵蓋得到。
+        var (retiredClient, keptClient) = (lab.WithToken(retired), lab.WithToken(kept));
+        Assert.Equal("200", (await PublishAsync(retiredClient, topic)).Result);
+        Assert.Equal("200", (await PublishAsync(keptClient, topic)).Result);
+
+        var text = await browser.GetStringAsync($"/api/users/{name}/tokens");
+        Assert.False(text.Contains(retired) || text.Contains(kept), "清單含有明文。");
+        var tokens = JsonNode.Parse(text)!["tokens"]!["lastValue"]!.AsArray();
+        Assert.Null(tokens.Single(t => (string?)t!["label"] == "舊的")!["expiresAt"]);
+        Assert.InRange((DateTimeOffset)tokens.Single(t => (string?)t!["label"] == "新的")!["expiresAt"]!, DateTimeOffset.UtcNow.AddDays(29.9), DateTimeOffset.UtcNow.AddDays(30));
+
+        await ExpectAsync("succeeded", "DELETE", $"/api/users/{name}/tokens/{tokens.Single(t => (string?)t!["label"] == "舊的")!["id"]}");
+
+        Assert.Equal("401/40101", (await PublishAsync(retiredClient, topic)).Result);
+        Assert.Equal("200", (await PublishAsync(keptClient, topic)).Result);
+        var audit = await browser.GetStringAsync("/api/audit");
+        Assert.False(audit.Contains(retired) || audit.Contains(kept), "稽核含有明文。");
+        // 先確認有收到建立 Token 的請求日誌，否則沒有明文並不代表安全。
+        Assert.True(log.Text.Contains($"/api/users/{name}/tokens"), "沒有收到請求日誌。");
+        Assert.False(log.Text.Contains(retired) || log.Text.Contains(kept), "後台日誌含有明文。");
+        await lab.SaveReportAsync("tokens.jsonl");
+    }
+
+    [Fact]
+    public async Task 管理員與設定檔帳號的Token不能從後台變更()
+    {
+        await ExpectAsync("operation-disabled", "POST", $"/api/users/{NtfyLab.AdminName}/tokens", new { label = "x", expiresInDays = 1, version = "x" });
+        await ExpectAsync("protected", "POST", $"/api/users/{NtfyLab.ManagedName}/tokens", new { label = "x", expiresInDays = 1, version = await GetVersionAsync(NtfyLab.ManagedName) });
+        var managed = (await browser.GetFromJsonAsync<JsonNode>($"/api/users/{NtfyLab.ManagedName}/tokens"))!["tokens"]!["lastValue"]!.AsArray();
+        Assert.True((bool)Assert.Single(managed)!["provisioned"]!);
+        await ExpectAsync("protected", "DELETE", $"/api/users/{NtfyLab.ManagedName}/tokens/{managed[0]!["id"]}");
+
+        Assert.Equal("200", (await SendAsync(lab.WithToken(lab.ManagedToken), "GET", "/v1/account")).Result);
+    }
+
+    /// <summary>送出變更，核對結果並傳回內容；被拒絕時核對原因代碼。</summary>
+    private async Task<JsonNode> ExpectAsync(string expected, string method, string path, object? body = null)
+    {
+        using var request = new HttpRequestMessage(new HttpMethod(method), path) { Content = body is null ? null : JsonContent.Create(body) };
         var response = (await (await browser.SendAsync(request)).Content.ReadFromJsonAsync<JsonNode>())!;
         Assert.Equal(expected, (string?)(response["outcome"] ?? response["code"]));
+        return response;
     }
 
     /// <summary>取得畫面會看到的帳號版本。先等共用時間過去，避免讀到變更前的內容。</summary>
@@ -133,5 +182,31 @@ public sealed class AccessAdministrationTests : IAsyncLifetime
         var token = (string)(await browser.GetFromJsonAsync<JsonNode>("/api/session"))!["antiforgeryToken"]!;
         browser.DefaultRequestHeaders.Remove("X-CSRF-TOKEN");
         browser.DefaultRequestHeaders.Add("X-CSRF-TOKEN", token);
+    }
+}
+
+/// <summary>收集後台所有層級的日誌，包含連線元件的內容。</summary>
+internal sealed class CapturedLog : ILoggerProvider, ILogger
+{
+    private readonly ConcurrentQueue<string> lines = [];
+
+    public string Text => string.Join('\n', lines);
+
+    /// <summary>所有類別共用同一份紀錄。</summary>
+    public ILogger CreateLogger(string categoryName) => this;
+
+    /// <summary>不區分範圍。</summary>
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+    /// <summary>不在這裡篩選。</summary>
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    /// <summary>連同例外內容一起保存。</summary>
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+        lines.Enqueue($"{formatter(state, exception)} {exception}");
+
+    /// <summary>沒有需要釋放的資源。</summary>
+    public void Dispose()
+    {
     }
 }

@@ -238,12 +238,12 @@ test('等待期間重複送出只會執行一次', async () => {
 test('操作紀錄顯示對象與結果，可以接續讀取', async () => {
   const server = useFakeServer({ authenticated: true })
   const entry = (id: number, outcome: string, more = {}) => ({
-    id, trackingId: `T${id}`, actor: 'admin', action: 'users.password', username: 'ups', topic: null, permission: null,
+    id, trackingId: `T${id}`, actor: 'admin', action: 'users.password', username: 'ups', topic: null, permission: null, token: null,
     startedAt: '2026-12-25T06:03:00+00:00', completedAt: null, outcome, ...more,
   })
   Object.assign(server.content, {
     '/api/audit?unresolved=false': { entries: [entry(9, 'succeeded', { action: 'acl.set', topic: 'todo', permission: 'deny-all' })], next: 9 },
-    '/api/audit?unresolved=false&before=9': { entries: [entry(8, 'failed')], next: null },
+    '/api/audit?unresolved=false&before=9': { entries: [entry(8, 'failed', { action: 'tokens.others.revoke', token: 'tk_…wxyz nas-backup' })], next: null },
     '/api/audit?unresolved=true': { entries: [entry(7, 'pending'), entry(6, 'unknown')], next: null },
   })
   const { app } = await open('/audit')
@@ -252,7 +252,7 @@ test('操作紀錄顯示對象與結果，可以接續讀取', async () => {
   expect(rows()[0]).toMatch(/設定規則 ?ups ?todo：拒絕 ?成功 ?12\/25 14:03:00/)
   await press(app, '顯示更早的紀錄')
   expect(rows()).toHaveLength(2)
-  expect(rows()[1]).toContain('失敗，沒有執行')
+  expect(rows()[1]).toMatch(/撤銷 Token ?ups ?tk_…wxyz nas-backup ?失敗，沒有執行/)
   expect(app.text()).not.toContain('顯示更早的紀錄')
 
   await app.get('input[name=unresolved]').setValue(true)
@@ -265,7 +265,7 @@ test('操作紀錄顯示對象與結果，可以接續讀取', async () => {
 test('切換篩選後讀取失敗時，不會把原本的紀錄說成需要核對', async () => {
   const server = useFakeServer({ authenticated: true })
   server.content['/api/audit?unresolved=false'].entries = [{
-    id: 1, trackingId: 'T1', actor: 'admin', action: 'users.delete', username: 'ups', topic: null, permission: null,
+    id: 1, trackingId: 'T1', actor: 'admin', action: 'users.delete', username: 'ups', topic: null, permission: null, token: null,
     startedAt: '2026-12-25T06:03:00+00:00', completedAt: null, outcome: 'succeeded',
   }]
   const { app } = await open('/audit')

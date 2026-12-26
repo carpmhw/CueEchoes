@@ -16,6 +16,7 @@ interface AuditEntry {
   username: string
   topic: string | null
   permission: string | null
+  token: string | null
   startedAt: string
   completedAt: string | null
   outcome: 'pending' | 'succeeded' | 'failed' | 'unknown'
@@ -28,6 +29,7 @@ interface AuditPage {
 
 const actions: Record<string, string> = {
   'users.create': '建立帳號', 'users.password': '重設密碼', 'users.delete': '刪除帳號', 'acl.set': '設定規則', 'acl.remove': '移除規則',
+  'tokens.others.create': '建立不到期的 Token', 'tokens.others.create-expiring': '建立會到期的 Token', 'tokens.others.revoke': '撤銷 Token',
 }
 const outcomes = {
   succeeded: { tone: 'good', label: '成功' },
@@ -87,6 +89,7 @@ async function loadMore() {
           <p v-if="entry.topic" class="wrap-anywhere">
             <span class="font-mono" translate="no">{{ entry.topic }}</span><template v-if="entry.permission">：{{ describePermission(entry.permission) }}</template>
           </p>
+          <p v-if="entry.token" class="wrap-anywhere">{{ entry.token }}</p>
           <p class="flex items-center gap-2">
             <StateMark :tone="outcomes[entry.outcome].tone" />
             {{ outcomes[entry.outcome].label }}

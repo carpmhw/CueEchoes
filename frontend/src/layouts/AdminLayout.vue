@@ -49,7 +49,8 @@ async function leave() {
     </header>
     <main id="content" tabindex="-1" class="w-full max-w-3xl px-4 py-6 outline-none md:px-10 md:py-9">
       <p v-if="problem" role="alert" class="mb-4 text-destructive">{{ problem }}</p>
-      <RouterView />
+      <!-- 換成另一個帳號時重新建立頁面，不沿用前一個帳號的資料。 -->
+      <RouterView :key="$route.path" />
     </main>
   </div>
 </template>

@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useFetched } from '@/fetched'
-import { describePermission, describeRole, formatTime, type AccessList, type Capability, type NtfyUser, type Reading } from '@/ntfy'
+import { describePermission, describeProtection, describeRole, formatTime, type AccessList, type Capability, type NtfyUser, type Reading } from '@/ntfy'
 import { request } from '@/session'
 
 const { data, problem, pending, reload } = useFetched(async () => {
@@ -44,13 +44,6 @@ function finish(outcome: ChangeResult) {
   void reload()
 }
 
-/** 不能從後台修改的原因；可以修改時為空字串。後台會再檢查一次，這裡只是不顯示無效的按鈕。 */
-function describeProtection(account: NtfyUser) {
-  if (account.role === 'admin') return '管理員帳號受保護，不能從後台修改。'
-  if (account.role !== 'user') return '無法判別這個帳號的角色，因此不能從後台修改。'
-  if (account.provisioned) return '這個帳號由 ntfy 的設定檔維護，請修改設定檔。'
-  return ''
-}
 const writable = computed(() => ['users.create', 'users.password', 'users.delete', 'acl.set', 'acl.remove'].some((id) => data.value!.enabled.has(id)))
 const filtered = computed(() => query.value.trim() !== '' || role.value !== '')
 </script>
@@ -118,6 +111,9 @@ const filtered = computed(() => query.value.trim() !== '' || role.value !== '')
                   </dd>
                 </template>
               </dl>
+              <p v-if="account.role === 'user'" class="mt-3">
+                <RouterLink :to="{ name: 'tokens', params: { username: account.username } }" class="text-primary underline underline-offset-4 pointer-coarse:inline-block pointer-coarse:py-2">查看 {{ account.username }} 的 Token</RouterLink>
+              </p>
               <template v-if="writable">
                 <p v-if="describeProtection(account)" class="mt-3 text-muted-foreground">{{ describeProtection(account) }}</p>
                 <div v-else class="mt-4 flex flex-wrap gap-2">

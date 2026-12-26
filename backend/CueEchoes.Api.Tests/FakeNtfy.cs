@@ -53,7 +53,7 @@ public sealed class FakeNtfy : IAsyncDisposable
         var fake = new FakeNtfy(builder.Build());
         fake.app.Run(async context =>
         {
-            fake.Requests.Enqueue((context.Request.Path, context.Request.Headers.Authorization));
+            fake.Requests.Enqueue((context.Request.Path + context.Request.QueryString, context.Request.Headers.Authorization));
             if (context.Request.Method != "GET")
                 fake.Writes.Enqueue($"{context.Request.Method} {context.Request.Path} {await new StreamReader(context.Request.Body).ReadToEndAsync()}");
             await fake.Respond(context);
@@ -69,6 +69,7 @@ public sealed class FakeNtfy : IAsyncDisposable
         "/v1/health" => """{"healthy":true,"role":"active"}""",
         "/v1/version" => """{"version":"2.39.0","commit":"052c966","date":""}""",
         "/v1/users" => Users,
+        "/v1/users/tokens" => "[]",
         _ => throw new InvalidOperationException("後台呼叫了預期外的路徑。"),
     });
 
@@ -95,6 +96,15 @@ public sealed class StubNtfyClient : INtfyAdminClient
 
     public int Calls { get; private set; }
 
+    /// <summary>依序查詢過 Token 的帳號。</summary>
+    public List<string> TokenQueries { get; } = [];
+
+    /// <summary>建立 Token 時改用的回應，null 時正常回應。</summary>
+    public string? CreatedBody { get; set; }
+
+    /// <summary>不論帳號都回傳同一份 Token 清單。</summary>
+    public ProbeResult Tokens { get; set; } = Reply(200, "[]");
+
     /// <summary>收到的變更，不含密碼。</summary>
     public List<string> Writes { get; } = [];
 
@@ -111,7 +121,7 @@ public sealed class StubNtfyClient : INtfyAdminClient
     public static ProbeResult Reply(int status, string? body) => new(status, body is null ? null : JsonNode.Parse(body));
 
     /// <summary>三項都得不到回應。</summary>
-    public void Disconnect() => Health = Version = Users = new ProbeResult(null, null);
+    public void Disconnect() => Health = Version = Users = Tokens = new ProbeResult(null, null);
 
     /// <inheritdoc />
     public Task<ProbeResult> GetHealthAsync() => Task.FromResult(Health);
@@ -146,6 +156,34 @@ public sealed class StubNtfyClient : INtfyAdminClient
     /// <inheritdoc />
     public Task<ProbeResult> RemoveAccessAsync(string username, string topic) => WriteAsync($"remove {username} {topic}", users =>
         Find(users, username)["grants"] = new JsonArray([.. Others(Find(users, username), topic)]));
+
+    /// <inheritdoc />
+    public Task<ProbeResult> GetTokensAsync(string username)
+    {
+        TokenQueries.Add(username);
+        return Task.FromResult(Tokens);
+    }
+
+    /// <summary>成功時回應含明文，與上游相同。</summary>
+    public async Task<ProbeResult> CreateTokenAsync(string username, string label, DateTimeOffset? expires)
+    {
+        var token = NewToken(label, expires?.ToUnixTimeSeconds() ?? 0);
+        token["username"] = username;
+        var reply = await WriteAsync($"token {username} {label} {expires?.ToUnixTimeSeconds() ?? 0}", _ =>
+            Tokens = Reply(200, new JsonArray([.. Tokens.Body!.AsArray().Select(t => t!.DeepClone()), token.DeepClone()]).ToJsonString()));
+        return reply.Status == 200 && reply.Body is JsonObject ? CreatedBody is null ? new ProbeResult(200, token) : Reply(200, CreatedBody) : reply;
+    }
+
+    /// <summary>記錄收到的明文，用來確認指定的是正確的一枚。</summary>
+    public Task<ProbeResult> RevokeTokenAsync(string username, string token) => WriteAsync($"revoke {username} {token}", _ =>
+        Tokens = Reply(200, new JsonArray([.. Tokens.Body!.AsArray().Where(t => (string?)t!["token"] != token).Select(t => t!.DeepClone())]).ToJsonString()));
+
+    /// <summary>格式與上游相同的隨機 Token。</summary>
+    public static JsonObject NewToken(string label, long expires = 0) => new()
+    {
+        ["username"] = "ups", ["token"] = "tk_" + RandomNumberGenerator.GetString("abcdefghijklmnopqrstuvwxyz0123456789", 29),
+        ["label"] = label, ["expires"] = expires, ["last_access"] = 1766640000,
+    };
 
     /// <summary>尋找一個帳號。</summary>
     private static JsonNode Find(JsonArray users, string username) => users.Single(u => (string?)u!["username"] == username)!;

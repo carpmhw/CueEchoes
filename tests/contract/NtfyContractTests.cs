@@ -322,6 +322,57 @@ public sealed partial class NtfyContractTests(LabFixture fixture) : IClassFixtur
     }
 
     [Fact]
+    public async Task 超過六十枚時會先刪除不到期的Token()
+    {
+        // 上游依到期時間保留最晚的 60 枚，而不到期記為 0，反而最先被刪。後台必須在達到上限前拒絕建立。
+        var (name, _) = await CreateUserAsync();
+        var permanent = await CreateTokenAsync(name);
+        var expires = DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds();
+        for (var i = 0; i < 59; i++)
+            Assert.Equal("200", (await SendAsync(lab.Admin, "POST", "/v1/users/tokens", new { username = name, expires })).Result);
+        Assert.Equal("200", (await SendAsync(lab.WithToken(permanent), "GET", "/v1/account")).Result);
+
+        Assert.Equal("200", (await SendAsync(lab.Admin, "POST", "/v1/users/tokens", new { username = name, expires })).Result);
+
+        Assert.Equal("401/40101", (await SendAsync(lab.WithToken(permanent), "GET", "/v1/account")).Result);
+        Assert.Equal(60, (await SendAsync(lab.Admin, "GET", $"/v1/users/tokens?username={name}")).Body!.AsArray().Count);
+    }
+
+    [Fact]
+    public async Task 刪除帳號後已連線的訂閱立即中斷()
+    {
+        var (name, password) = await CreateUserAsync();
+        var topic = NewName();
+        await SetAccessAsync(name, topic, "read-only");
+        using var stream = new StreamReader(await lab.Login(name, password).GetStreamAsync($"/{topic}/json"));
+        Assert.Contains("\"open\"", await stream.ReadLineAsync());
+
+        Assert.Equal("200", (await SendAsync(lab.Admin, "DELETE", "/v1/users", new { username = name })).Result);
+
+        // 與撤銷 Token 不同，連線由 ntfy 主動結束。
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Assert.Null(await stream.ReadLineAsync(timeout.Token));
+    }
+
+    [Fact]
+    public async Task 撤銷Token後已連線的訂閱仍會收到訊息()
+    {
+        var (name, _) = await CreateUserAsync();
+        var topic = NewName();
+        await SetAccessAsync(name, topic, "read-only");
+        var token = await CreateTokenAsync(name);
+        using var stream = new StreamReader(await lab.WithToken(token).GetStreamAsync($"/{topic}/json"));
+        Assert.Contains("\"open\"", await stream.ReadLineAsync());
+
+        await SendAsync(lab.Admin, "DELETE", "/v1/users/tokens", new { username = name, token });
+        await PublishAsync(lab.Admin, topic, "after-revoke");
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Assert.Equal("after-revoke", (string?)JsonNode.Parse((await stream.ReadLineAsync(timeout.Token))!)!["message"]);
+        Assert.Equal("401/40101", (await SendAsync(lab.WithToken(token), "GET", $"/{topic}/json?poll=1")).Result);
+    }
+
+    [Fact]
     [Trait("Operation", "tokens.others.change-expiry")]
     public async Task 無法修改他人既有Token的到期時間()
     {

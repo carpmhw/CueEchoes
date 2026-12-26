@@ -7,12 +7,23 @@ public sealed record Refusal(int Status, string Code, string Message);
 
 /// <summary>
 /// 一項要送往上游的變更。Check 以最新資料判斷能否執行；Applied 從讀回的資料判斷是否生效，無法讀回的操作（目前只有重設密碼）為 null。
+/// Observe 是重讀的方式，只有 Token 操作需要另外查詢。Verify 說明結果未知時如何核對，Secret 取得回應中的明文。
 /// </summary>
 public sealed record Change(
-    string Operation, AuditTarget Target, Func<Observation, Refusal?> Check, Func<Task<ProbeResult>> Send, Func<Observation, bool>? Applied);
+    string Operation, Func<Observation, AuditTarget> Target, Func<Observation, Refusal?> Check, Func<Task<ProbeResult>> Send, Func<Observation, bool>? Applied)
+{
+    public Func<NtfyObserver, Task<Observation>> Observe { get; init; } = ntfy => ntfy.ObserveAsync(fresh: true);
 
-/// <summary>已送出的變更結果。AuditSaved 為 false 時結果沒有存入稽核，需要自行記下追蹤碼。</summary>
-public sealed record ChangeResult(AuditOutcome Outcome, string TrackingId, string Message, bool AuditSaved);
+    public Func<string> Verify { get; init; } = () => "";
+
+    public Func<string?> Secret { get; init; } = () => null;
+}
+
+/// <summary>
+/// 已送出的變更結果。AuditSaved 為 false 時結果沒有存入稽核，需要自行記下追蹤碼。
+/// Secret 是剛建立的 Token 明文，只在這次回應出現；即使讀回失敗也要交出，否則沒有其他方式取得。
+/// </summary>
+public sealed record ChangeResult(AuditOutcome Outcome, string TrackingId, string Message, bool AuditSaved, string? Secret);
 
 /// <summary>
 /// 所有寫入共用的流程：重讀、檢查、記錄、送出一次、讀回核對、更新結果。端點只描述各自的條件，不能繞過其中任何一步。
@@ -31,7 +42,7 @@ public sealed class ChangeService(NtfyObserver ntfy, WriteSwitches switches, Cap
         await gate.WaitAsync();
         try
         {
-            var before = await ntfy.ObserveAsync(fresh: true);
+            var before = await change.Observe(ntfy);
             var capability = switches.Apply(before.Capabilities).Single(c => c.Id == change.Operation);
             if (!capability.Enabled)
                 return Refuse(new Refusal(StatusCodes.Status403Forbidden, "operation-disabled", capability.Reason!));
@@ -40,13 +51,13 @@ public sealed class ChangeService(NtfyObserver ntfy, WriteSwitches switches, Cap
                 return Refuse(new Refusal(StatusCodes.Status403Forbidden, "operation-disabled", $"無法確認帳號是否受保護。{before.Users.Reason}"));
             if (change.Check(before) is { } refusal)
                 return Refuse(refusal);
-            if (await audit.BeginAsync(actor, change.Operation, change.Target) is not { } entry)
+            if (await audit.BeginAsync(actor, change.Operation, change.Target(before)) is not { } entry)
                 return Refuse(new Refusal(StatusCodes.Status503ServiceUnavailable, "audit-unavailable", "無法寫入稽核紀錄，因此沒有送出變更。請檢查後台的資料庫。"));
 
             var reply = await change.Send();
             var (outcome, message) = await ResolveAsync(change, reply);
             var saved = await audit.CompleteAsync(entry, outcome);
-            return Results.Ok(new ChangeResult(outcome, entry.TrackingId, message, saved));
+            return Results.Ok(new ChangeResult(outcome, entry.TrackingId, message, saved, change.Secret()));
         }
         finally
         {
@@ -76,11 +87,11 @@ public sealed class ChangeService(NtfyObserver ntfy, WriteSwitches switches, Cap
         if (change.Applied is null)
             return response.State == ReadState.Ok
                 ? (AuditOutcome.Succeeded, "ntfy 已接受這項變更。")
-                : (AuditOutcome.Unknown, $"無法確認是否生效。{response.Reason}這項內容不能讀回，請用新密碼登入 ntfy 確認。");
+                : (AuditOutcome.Unknown, $"無法確認是否生效。{response.Reason}{change.Verify()}");
 
-        var after = await ntfy.ObserveAsync(fresh: true);
+        var after = await change.Observe(ntfy);
         return after.Users.State == ReadState.Ok && after.Access.State == ReadState.Ok && change.Applied(after)
             ? (AuditOutcome.Succeeded, "變更已生效，並已重新讀取確認。")
-            : (AuditOutcome.Unknown, $"無法確認是否生效。{response.Reason}");
+            : (AuditOutcome.Unknown, $"無法確認是否生效。{response.Reason}{change.Verify()}");
     }
 }

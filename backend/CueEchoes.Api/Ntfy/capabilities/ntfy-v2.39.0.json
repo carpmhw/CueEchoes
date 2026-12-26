@@ -102,9 +102,11 @@
         { "path": "[].username", "type": "string", "presence": "every" },
         { "path": "[].token", "type": "string", "presence": "every" },
         { "path": "[].expires", "type": "number", "presence": "every" },
-        { "path": "[].label", "type": "string", "presence": "optional" }
+        { "path": "[].label", "type": "string", "presence": "optional" },
+        { "path": "[].last_access", "type": "number", "presence": "optional" },
+        { "path": "[].provisioned", "type": "boolean", "presence": "optional" }
       ],
-      "status": "supported", "requires": ["tokens.others.list"]
+      "status": "supported", "manual": "cli-token", "requires": ["tokens.others.list"]
     },
     {
       "id": "tokens.others.create", "title": "為他人建立 Token", "kind": "write", "method": "POST", "path": "/v1/users/tokens", "request": ["username", "label"],
@@ -114,7 +116,7 @@
         { "path": "token", "type": "string", "presence": "every" },
         { "path": "expires", "type": "number", "presence": "every" }
       ],
-      "status": "supported", "requires": ["tokens.others.list"]
+      "status": "supported", "manual": "cli-token", "requires": ["tokens.others.list"]
     },
     {
       "id": "tokens.others.create-expiring", "title": "為他人建立有期限的 Token", "kind": "write", "method": "POST", "path": "/v1/users/tokens", "request": ["username", "expires"],
@@ -124,7 +126,7 @@
         { "path": "token", "type": "string", "presence": "every" },
         { "path": "expires", "type": "number", "presence": "every" }
       ],
-      "status": "supported", "requires": ["tokens.others.list"]
+      "status": "supported", "manual": "cli-token", "requires": ["tokens.others.list"]
     },
     {
       "id": "tokens.others.change-expiry", "title": "修改他人 Token 的到期時間", "kind": "write", "method": "PATCH", "path": "/v1/users/tokens", "request": ["username", "token", "expires"],
@@ -139,7 +141,7 @@
       "response": [
         { "path": "success", "type": "boolean", "presence": "every" }
       ],
-      "status": "supported", "requires": ["tokens.others.list"]
+      "status": "supported", "manual": "cli-token", "requires": ["tokens.others.list"]
     },
     {
       "id": "tokens.self.list", "title": "個人帳號資料", "kind": "read", "method": "GET", "path": "/v1/account", "request": [],

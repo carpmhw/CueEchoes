@@ -33,6 +33,18 @@ public sealed class UpstreamIsolationTests : IDisposable
         Assert.Equal([("/v1/health", null), ("/v1/version", $"Bearer {Token}"), ("/v1/users", $"Bearer {Token}")], ntfy.Requests);
     }
 
+    [Fact]
+    public async Task 查詢Token時帳號名稱會跳脫()
+    {
+        await using var ntfy = await FakeNtfy.StartAsync();
+        using var client = Connect(ntfy.Url);
+
+        await client.GetTokensAsync("a+b@home");
+
+        // 網址中的 + 會被當成空白，沒有跳脫就會查到別的帳號。
+        Assert.Equal("/v1/users/tokens?username=a%2Bb%40home", Assert.Single(ntfy.Requests).Path);
+    }
+
     [Theory]
     [InlineData(301)]
     [InlineData(302)]
@@ -231,6 +243,9 @@ public sealed class UpstreamIsolationTests : IDisposable
         await client.SetAccessAsync("ups", "todo", "read-only");
         await client.RemoveAccessAsync("ups", "todo");
         await client.DeleteUserAsync("ups");
+        await client.CreateTokenAsync("ups", "nas", null);
+        await client.CreateTokenAsync("ups", "nas", DateTimeOffset.FromUnixTimeSeconds(1800000000));
+        await client.RevokeTokenAsync("ups", "tk_x");
 
         Assert.Equal(
             [
@@ -239,6 +254,9 @@ public sealed class UpstreamIsolationTests : IDisposable
                 """PUT /v1/users/access {"username":"ups","topic":"todo","permission":"read-only"}""",
                 """DELETE /v1/users/access {"username":"ups","topic":"todo"}""",
                 """DELETE /v1/users {"username":"ups"}""",
+                """POST /v1/users/tokens {"username":"ups","label":"nas","expires":0}""",
+                """POST /v1/users/tokens {"username":"ups","label":"nas","expires":1800000000}""",
+                """DELETE /v1/users/tokens {"username":"ups","token":"tk_x"}""",
             ],
             ntfy.Writes);
         Assert.All(ntfy.Requests, r => Assert.Equal($"Bearer {Token}", r.Authorization));
@@ -267,10 +285,11 @@ public sealed class UpstreamIsolationTests : IDisposable
         {
             () => client.CreateUserAsync("ups", "new-password"), () => client.ChangePasswordAsync("ups", "new-password"), () => client.DeleteUserAsync("ups"),
             () => client.SetAccessAsync("ups", "todo", "read-only"), () => client.RemoveAccessAsync("ups", "todo"),
+            () => client.CreateTokenAsync("ups", "nas", null), () => client.RevokeTokenAsync("ups", "tk_x"),
         })
             Assert.Equal(ReadState.Interrupted, Judge("users.delete", await send()));
 
-        Assert.Equal(5, ntfy.Writes.Count);
+        Assert.Equal(7, ntfy.Writes.Count);
     }
 
     [Fact]

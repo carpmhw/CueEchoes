@@ -450,7 +450,7 @@ public sealed class ChangeTests : IAsyncLifetime
         Assert.False(lab.ReadDatabase().Contains(Secret), "資料庫含有密碼。");
         Assert.False(lab.Log.Text.Contains(Secret), "日誌含有密碼。");
         Assert.True(lab.ReadDatabase().Contains("users.password"), "應讀得到稽核內容。");
-        Assert.Equal(["action", "actor", "completedAt", "id", "outcome", "permission", "startedAt", "topic", "trackingId", "username"],
+        Assert.Equal(["action", "actor", "completedAt", "id", "outcome", "permission", "startedAt", "token", "topic", "trackingId", "username"],
             (await ListAuditAsync())[0]!.AsObject().Select(p => p.Key).Order());
     }
 

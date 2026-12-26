@@ -12,6 +12,9 @@ public sealed class WriteSwitches(IConfiguration configuration)
         ["users.delete"] = "Writes:DeleteUser",
         ["acl.set"] = "Writes:SetAccess",
         ["acl.remove"] = "Writes:RemoveAccess",
+        ["tokens.others.create"] = "Writes:CreateToken",
+        ["tokens.others.create-expiring"] = "Writes:CreateToken",
+        ["tokens.others.revoke"] = "Writes:RevokeToken",
     };
 
     // 建構時全部讀取，設定值打錯會在啟動時就失敗，而不是等到操作時。

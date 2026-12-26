@@ -107,6 +107,9 @@ public static class AdminHost
             headers.ContentSecurityPolicy = "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
             headers.XContentTypeOptions = "nosniff";
             headers["Referrer-Policy"] = "same-origin";
+            // 新建 Token 的明文只能出現一次，不可留在瀏覽器或代理的快取；其他管理資料也不需要快取。
+            if (context.Request.Path.StartsWithSegments("/api"))
+                headers.CacheControl = "no-cache, no-store";
             return next(context);
         });
         var webApp = new StaticFileOptions
@@ -124,6 +127,7 @@ public static class AdminHost
         app.MapSessionEndpoints();
         app.MapOverviewEndpoints();
         app.MapChangeEndpoints();
+        app.MapTokenEndpoints();
         app.MapAuditEndpoints();
         app.MapTopicEndpoints();
         app.MapFallback("/api/{**path}", () => Results.NotFound());

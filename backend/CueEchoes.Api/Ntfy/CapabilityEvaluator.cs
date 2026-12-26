@@ -63,7 +63,8 @@ public static class CapabilityEvaluator
     {
         var (state, detail) = probe switch
         {
-            null => (ReadState.NotProbed, "尚未檢查"),
+            // 查詢 Token 會取得明文，因此總覽不預先檢查。
+            null => (ReadState.NotProbed, operation.Id == NtfyObserver.TokenListOperation ? "要開啟該帳號的 Token 頁才會檢查" : "尚未檢查"),
             { Status: null } => (probe.Failure, probe.Failure switch
             {
                 ReadState.NotConfigured => "沒有完成：尚未設定 ntfy 的位址",

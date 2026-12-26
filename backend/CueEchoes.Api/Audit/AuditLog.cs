@@ -5,8 +5,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace CueEchoes.Api.Audit;
 
-/// <summary>異動的對象。</summary>
-public sealed record AuditTarget(string Username, string? Topic = null, string? Permission = null);
+/// <summary>異動的對象。Token 是遮罩後的識別或用途，不可放明文。</summary>
+public sealed record AuditTarget(string Username, string? Topic = null, string? Permission = null, string? Token = null);
 
 /// <summary>一頁紀錄，由新到舊。Next 是下一頁的起點，沒有更多時為 null。</summary>
 public sealed record AuditPage(IReadOnlyList<AuditEntry> Entries, long? Next);
@@ -35,6 +35,7 @@ public sealed class AuditLog(IDbContextFactory<AdminDbContext> databases, IConfi
             Username = target.Username,
             Topic = target.Topic,
             Permission = target.Permission,
+            Token = target.Token,
             StartedAt = time.GetUtcNow(),
         };
         try

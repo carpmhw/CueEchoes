@@ -29,6 +29,17 @@ export interface NtfyUser {
   version: string
 }
 
+/** 後台遮罩後的 Token。id 只用來指定撤銷對象，不能還原出明文。 */
+export interface NtfyToken {
+  id: string
+  masked: string
+  label: string
+  /** null 代表不到期。 */
+  expiresAt: string | null
+  lastAccessAt: string | null
+  provisioned: boolean
+}
+
 export interface AccessRule {
   username: string
   topic: string
@@ -96,3 +107,18 @@ const clock = new Intl.DateTimeFormat('zh-TW', {
 
 /** 固定以台北時間顯示，不受瀏覽器所在時區影響。 */
 export const formatTime = (time: string) => clock.format(new Date(time))
+
+const calendar = new Intl.DateTimeFormat('zh-TW', {
+  timeZone: 'Asia/Taipei', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+})
+
+/** 可能跨年的時間，例如到期日，因此包含年份。 */
+export const formatDate = (time: string) => calendar.format(new Date(time))
+
+/** 不能從後台修改的原因；可以修改時為空字串。後台會再檢查一次，這裡只是不顯示無效的按鈕。 */
+export function describeProtection(account: NtfyUser) {
+  if (account.role === 'admin') return '管理員帳號受保護，不能從後台修改。'
+  if (account.role !== 'user') return '無法判別這個帳號的角色，因此不能從後台修改。'
+  if (account.provisioned) return '這個帳號由 ntfy 的設定檔維護，請修改設定檔。'
+  return ''
+}

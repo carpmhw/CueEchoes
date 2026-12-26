@@ -1,5 +1,13 @@
+import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
+
+interface Token {
+  username: string
+  token: string
+  label: string
+  expires: number
+}
 
 export const users = [
   { username: 'boss', role: 'admin' },
@@ -15,6 +23,8 @@ export async function startFakeNtfy() {
     /** 中斷所有連線，後台看起來就是連不上。 */
     offline: false,
     users: users as unknown,
+    /** 目前所有的 Token，不分帳號。 */
+    tokens: [] as Token[],
     /** 收到變更後不處理也不回應，後台會等到逾時。 */
     silent: false,
     /** 收到的變更，格式為「方法 路徑」。 */
@@ -22,7 +32,7 @@ export async function startFakeNtfy() {
     requests: [] as { path: string; authorization?: string; userAgent?: string }[],
     /** 還原成正常狀態，供下一項測試使用。 */
     reset() {
-      Object.assign(ntfy, { healthy: true, offline: false, silent: false, users, writes: [], requests: [] })
+      Object.assign(ntfy, { healthy: true, offline: false, silent: false, users, tokens: [], writes: [], requests: [] })
     },
     /** 結束監聽；後台會保留連線，因此主動切斷。 */
     stop: () => new Promise<void>((resolve) => {
@@ -30,6 +40,17 @@ export async function startFakeNtfy() {
       server.closeAllConnections()
     }),
   }
+  /** 建立時回傳明文，撤銷時依明文刪除。 */
+  function applyToken(call: string, { token, label, expires }: Token) {
+    if (call.startsWith('DELETE')) {
+      ntfy.tokens = ntfy.tokens.filter((item) => item.token !== token)
+      return { success: true }
+    }
+    const created = { username: 'ups', token: `tk_${randomBytes(15).toString('hex').slice(0, 29)}`, label, expires, last_access: Math.floor(Date.now() / 1000) }
+    ntfy.tokens = [...ntfy.tokens, created]
+    return created
+  }
+
   /** 套用變更並反映在帳號清單，行為與實測版本相同。 */
   function apply(call: string, { username, topic, permission }: { username: string; topic?: string; permission?: string }) {
     const list = structuredClone(ntfy.users) as { username: string; role: string; grants?: { topic: string; permission: string }[] }[]
@@ -46,14 +67,16 @@ export async function startFakeNtfy() {
       const call = `${request.method} ${request.url}`
       ntfy.writes.push(call)
       if (ntfy.silent) return
-      apply(call, JSON.parse(Buffer.concat(await request.toArray()).toString()))
+      const body = JSON.parse(Buffer.concat(await request.toArray()).toString())
+      const reply = request.url === '/v1/users/tokens' ? applyToken(call, body) : apply(call, body)
       response.writeHead(200, { 'Content-Type': 'application/json' })
-      return void response.end('{"success":true}')
+      return void response.end(JSON.stringify(reply ?? { success: true }))
     }
     const content: Record<string, unknown> = {
       '/v1/health': { healthy: ntfy.healthy },
       '/v1/version': { version: '2.39.0', commit: '052c966', date: '' },
       '/v1/users': ntfy.users,
+      '/v1/users/tokens?username=ups': ntfy.tokens,
     }
     response.writeHead(ntfy.healthy || request.url !== '/v1/health' ? 200 : 503, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify(content[request.url!]))

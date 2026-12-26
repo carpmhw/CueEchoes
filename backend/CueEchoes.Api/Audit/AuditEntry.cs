@@ -24,6 +24,9 @@ public sealed class AuditEntry
 
     public string? Permission { get; init; }
 
+    /// <summary>建立時是用途，撤銷時是遮罩後的識別與用途。</summary>
+    public string? Token { get; init; }
+
     public required DateTimeOffset StartedAt { get; init; }
 
     public DateTimeOffset? CompletedAt { get; set; }

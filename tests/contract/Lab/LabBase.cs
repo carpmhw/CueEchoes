@@ -35,7 +35,7 @@ public abstract class LabBase : IAsyncDisposable
         Connect(new AuthenticationHeaderValue("Basic", Protect(Convert.ToBase64String(Encoding.UTF8.GetBytes($"{username}:{password}")))));
 
     /// <summary>以 Token 連線。</summary>
-    public HttpClient WithToken(string token) => Connect(new AuthenticationHeaderValue("Bearer", token));
+    public HttpClient WithToken(string token) => Connect(new AuthenticationHeaderValue("Bearer", Protect(token)));
 
     /// <summary>刪除本次建立的所有資源。</summary>
     public abstract ValueTask DisposeAsync();

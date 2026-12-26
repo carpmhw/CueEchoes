@@ -1,5 +1,5 @@
 import { vi } from 'vitest'
-import type { AccessList, Capability, NtfyUser, Reading, Status, TopicNote } from '@/ntfy'
+import type { AccessList, Capability, NtfyToken, NtfyUser, Reading, Status, TopicNote } from '@/ntfy'
 
 const at = '2026-12-25T06:03:00Z'
 
@@ -30,6 +30,17 @@ function healthy() {
         { username: '*', topic: 'up*', permission: 'write-only', provisioned: false },
       ],
     }),
+    '/api/users/ups/tokens': {
+      user: { username: 'ups', role: 'user', provisioned: false, version: 'ups-1' } as NtfyUser | null,
+      tokens: fresh<NtfyToken[]>([
+        { id: 'aa11', masked: 'tk_…wxyz', label: 'nas-backup', expiresAt: null, lastAccessAt: '2026-12-24T01:00:00Z', provisioned: false },
+        { id: 'bb22', masked: 'tk_…1234', label: '', expiresAt: '2027-03-01T00:00:00Z', lastAccessAt: null, provisioned: false },
+      ]),
+      capabilities: [
+        ...['list', 'create', 'create-expiring', 'revoke'].map((name) => ({ id: `tokens.others.${name}`, title: name, kind: 'write', enabled: true, reason: null, manual: 'cli-token' })),
+        { id: 'tokens.others.change-expiry', title: '變更他人 Token 的到期時間', kind: 'write', enabled: false, reason: '上游沒有提供。', manual: 'cli-token' },
+      ] as Capability[],
+    },
     '/api/audit?unresolved=false': { entries: [] as unknown[], next: null as number | null },
     '/api/topics': [{ name: 'todo', description: '待辦提醒' }] as TopicNote[],
   }
@@ -54,7 +65,7 @@ export function useFakeServer({ authenticated = false } = {}) {
     hold: undefined as Promise<void> | undefined,
     holdPath: '',
     /** 帳號與規則變更的回應；函式可以直接丟出例外來模擬斷線。 */
-    reply: (): Response => Response.json({ outcome: 'succeeded', trackingId: 'ABC123', message: '變更已生效，並已重新讀取確認。', auditSaved: true }),
+    reply: (): Response => Response.json({ outcome: 'succeeded', trackingId: 'ABC123', message: '變更已生效，並已重新讀取確認。', auditSaved: true, secret: null }),
     /** 收到的變更內容。 */
     changes: [] as { call: string; body: unknown }[],
     /** 儲存主題說明時失敗。 */
@@ -98,7 +109,7 @@ export function useFakeServer({ authenticated = false } = {}) {
       return new Response(null, { status: 204 })
     }
     if (init.method !== 'GET' && /^\/api\/(users|acl)/.test(path)) {
-      server.changes.push({ call, body: JSON.parse(init.body as string) })
+      server.changes.push({ call, body: init.body ? JSON.parse(init.body as string) : undefined })
       return server.reply()
     }
     return Response.json(content)

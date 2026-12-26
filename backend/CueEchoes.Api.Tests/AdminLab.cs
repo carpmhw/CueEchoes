@@ -122,12 +122,21 @@ public sealed class AdminLab : IAsyncDisposable
     }
 
     /// <summary>資料庫目錄所有檔案的內容，含尚未合併的交易紀錄，用來確認沒有存入密碼。</summary>
-    public string ReadDatabase() => string.Concat(Directory.GetFiles(Path.GetDirectoryName(DatabasePath)!).Select(file =>
+    public string ReadDatabase()
     {
-        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        using var reader = new StreamReader(stream, System.Text.Encoding.Latin1);
-        return reader.ReadToEnd();
-    }));
+        // 最後一個連線關閉時 SQLite 會刪除交易紀錄檔；讀取期間保持連線，檔案才不會中途消失。
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={DatabasePath}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM AuditEntries";
+        command.ExecuteScalar();
+        return string.Concat(Directory.GetFiles(Path.GetDirectoryName(DatabasePath)!).Select(file =>
+        {
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var reader = new StreamReader(stream, System.Text.Encoding.Latin1);
+            return reader.ReadToEnd();
+        }));
+    }
 
     /// <summary>停止後台並刪除暫存資料。</summary>
     public async ValueTask DisposeAsync()

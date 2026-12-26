@@ -8,6 +8,8 @@ export interface ChangeResult {
   trackingId: string | null
   message: string
   auditSaved: boolean
+  /** 剛建立的 Token 明文，只在這次回應出現；不可存入任何儲存空間。 */
+  secret: string | null
 }
 
 /** 帳號頁可以開啟的變更。 */
@@ -21,7 +23,7 @@ export type AccountChange =
  * 送出一次變更，不重試。沒有收到後台自己的回應時，變更可能已經執行，因此回報未知而不是失敗；
  * 後台明確拒絕時才拋出例外，由表單顯示原因。
  */
-export async function submitChange(method: string, path: string, body: unknown): Promise<ChangeResult> {
+export async function submitChange(method: string, path: string, body?: unknown): Promise<ChangeResult> {
   try {
     const result = await request<ChangeResult | undefined>(method, path, body)
     // 前方的代理可能以成功狀態回傳空白內容。
@@ -30,7 +32,7 @@ export async function submitChange(method: string, path: string, body: unknown):
     const unanswered = error instanceof ApiError && (error.status === 0 || error.code === 'invalid-response' || (error.status >= 500 && !error.detail))
     if (!unanswered) throw error
   }
-  return { outcome: 'unknown', trackingId: null, message: '沒有收到後台的回應，無法確認這項變更是否執行。', auditSaved: true }
+  return { outcome: 'unknown', trackingId: null, message: '沒有收到後台的回應，無法確認這項變更是否執行。', auditSaved: true, secret: null }
 }
 
 /** ntfy 保存規則時會在底線前加上跳脫字元，比較長度時也計算在內。 */

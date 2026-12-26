@@ -35,7 +35,7 @@ public static partial class ChangeEndpoints
             : DescribeInvalidPassword(request.Password) is { } problem
                 ? Invalid(problem)
             : changes.ExecuteAsync(context.User.Identity!.Name!, new Change(
-                "users.create", new AuditTarget(request.Username),
+                "users.create", _ => new AuditTarget(request.Username),
                 now => FindUser(now, request.Username) is null
                     ? null
                     : new Refusal(StatusCodes.Status409Conflict, "changed", "已經有同名的帳號，請重新整理後查看。"),
@@ -46,17 +46,17 @@ public static partial class ChangeEndpoints
             DescribeInvalidPassword(request.Password) is { } problem
                 ? Invalid(problem)
             : changes.ExecuteAsync(context.User.Identity!.Name!, new Change(
-                "users.password", new AuditTarget(username),
+                "users.password", _ => new AuditTarget(username),
                 now => CheckTarget(now, username, request.Version),
                 () => ntfy.ChangePasswordAsync(username, request.Password),
                 // 密碼不能讀回；用新密碼試登入會消耗失敗額度，因此只依上游回應判斷。
-                Applied: null)));
+                Applied: null) { Verify = () => "密碼不能讀回，請用新密碼登入 ntfy 確認。" }));
 
         routes.MapDelete("/api/users/{username}", (HttpContext context, string username, [FromBody] DeleteUserRequest request, ChangeService changes, INtfyAdminClient ntfy) =>
             request.Confirmation != username
                 ? Invalid("輸入的名稱與要刪除的帳號不同，沒有刪除。")
             : changes.ExecuteAsync(context.User.Identity!.Name!, new Change(
-                "users.delete", new AuditTarget(username),
+                "users.delete", _ => new AuditTarget(username),
                 now => CheckTarget(now, username, request.Version),
                 () => ntfy.DeleteUserAsync(username),
                 now => FindUser(now, username) is null)));
@@ -71,7 +71,7 @@ public static partial class ChangeEndpoints
             : !Permissions.Contains(request.Permission)
                 ? Invalid("權限只能是唯讀、唯寫、讀寫或拒絕。")
             : changes.ExecuteAsync(context.User.Identity!.Name!, new Change(
-                "acl.set", new AuditTarget(request.Username, request.Topic, request.Permission),
+                "acl.set", _ => new AuditTarget(request.Username, request.Topic, request.Permission),
                 now => CheckTarget(now, request.Username, request.Version) ?? CheckRule(FindRule(now, request.Username, request.Topic)),
                 () => ntfy.SetAccessAsync(request.Username, request.Topic, request.Permission),
                 now => FindRule(now, request.Username, request.Topic)?.Permission == request.Permission)));
@@ -80,7 +80,7 @@ public static partial class ChangeEndpoints
             DescribeInvalidTopic(request.Topic) is { } problem
                 ? Invalid(problem)
             : changes.ExecuteAsync(context.User.Identity!.Name!, new Change(
-                "acl.remove", new AuditTarget(request.Username, request.Topic),
+                "acl.remove", _ => new AuditTarget(request.Username, request.Topic),
                 now => CheckTarget(now, request.Username, request.Version)
                     ?? (FindRule(now, request.Username, request.Topic) is { } rule
                         ? CheckRule(rule)
@@ -93,8 +93,9 @@ public static partial class ChangeEndpoints
     /// <summary>
     /// 只允許修改一般且非設定檔維護的帳號，並要求與畫面看到的一致。
     /// 能讀取帳號清單的 Token 必定屬於管理員，因此保護所有管理員就包含後台連線帳號與最後一位管理員。
+    /// version 為 null 時不比對，用於另有方式確認對象的操作。
     /// </summary>
-    private static Refusal? CheckTarget(Observation now, string username, string version)
+    internal static Refusal? CheckTarget(Observation now, string username, string? version)
     {
         if (username == "*")
             return Protected("所有人的規則只能查看，不能從後台修改。");
@@ -104,7 +105,7 @@ public static partial class ChangeEndpoints
             { Role: "admin" } => Protected("管理員帳號受保護，包含後台連線使用的帳號，只能在 ntfy 主機上以指令修改。"),
             { Role: not "user" } => Protected("無法判別這個帳號的角色，因此不允許修改。"),
             { Provisioned: true } => Protected("這個帳號由 ntfy 的設定檔維護，請修改設定檔。"),
-            var user when user.Version != version => new Refusal(
+            var user when version is not null && user.Version != version => new Refusal(
                 StatusCodes.Status409Conflict, "changed", "這個帳號或它的規則在你查看之後已經變更，沒有覆寫。請重新整理後再試。"),
             _ => null,
         };
@@ -117,7 +118,7 @@ public static partial class ChangeEndpoints
     private static Refusal Protected(string message) => new(StatusCodes.Status403Forbidden, "protected", message);
 
     /// <summary>輸入不符合規則，尚未連線到上游。</summary>
-    private static Task<IResult> Invalid(string message) =>
+    internal static Task<IResult> Invalid(string message) =>
         Task.FromResult(ChangeService.Refuse(new Refusal(StatusCodes.Status400BadRequest, "invalid-input", message)));
 
     /// <summary>依名稱尋找帳號，大小寫視為不同。</summary>
