@@ -1,6 +1,9 @@
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.Json.Nodes;
 
 namespace CueEchoes.ContractTests.Lab;
 
@@ -30,13 +33,14 @@ public sealed class DeploymentLab : LabBase
     // 目錄只有自己可讀，裡面的憑證目錄才可以開放給容器的執行身分，做法與部署手冊相同。
     private readonly string directory = Directory.CreateTempSubdirectory("cueechoes-deploy-").FullName;
     private readonly bool sharedNetwork;
+    private readonly bool https;
     private readonly string proxyPrefix = $"10.{RandomNumberGenerator.GetInt32(100, 250)}.{RandomNumberGenerator.GetInt32(256)}";
     private readonly List<string> extraImages = [];
 
     /// <summary>只能經 StartAsync 建立。</summary>
-    private DeploymentLab(NtfyLab ntfy, string image, bool sharedNetwork)
+    private DeploymentLab(NtfyLab ntfy, string image, bool sharedNetwork, bool https)
     {
-        this.sharedNetwork = sharedNetwork;
+        (this.sharedNetwork, this.https) = (sharedNetwork, https);
         var prefix = $"10.{RandomNumberGenerator.GetInt32(100, 250)}.{RandomNumberGenerator.GetInt32(256)}";
         var environment = Path.Combine(directory, "env");
         File.WriteAllText(environment, $"""
@@ -45,7 +49,7 @@ public sealed class DeploymentLab : LabBase
             Writes__CreateUser=true
             """);
         Variables["COMPOSE_PROJECT_NAME"] = $"cueechoes-lab-{RunId}-admin";
-        Variables["COMPOSE_FILE"] = string.Join(':', new[] { "compose.yaml", sharedNetwork ? "compose.proxy-network.yaml" : null }
+        Variables["COMPOSE_FILE"] = string.Join(':', new[] { "compose.yaml", sharedNetwork ? "compose.proxy-network.yaml" : https ? "compose.https.yaml" : null }
             .OfType<string>().Select(file => Path.Combine(Root, "deploy", file)));
         // 明確指定設定檔，才不會讀到開發者本機的 deploy/.env。
         Variables["COMPOSE_ENV_FILES"] = Variables["CUEECHOES_ENV_FILE"] = environment;
@@ -58,6 +62,11 @@ public sealed class DeploymentLab : LabBase
         {
             Variables["PROXY_NETWORK"] = ProxyName;
             Variables["CUEECHOES_TRUSTED_PROXY"] = $"{proxyPrefix}.10/32";
+        }
+        if (https)
+        {
+            Variables["CUEECHOES_BIND"] = Variables["CUEECHOES_ADDRESS"] = HostAddress;
+            Entrance = new Uri($"https://{HostAddress}:{Port}");
         }
         EnvironmentFile = environment;
     }
@@ -78,10 +87,22 @@ public sealed class DeploymentLab : LabBase
     /// <summary>Nginx 的容器與共用網路使用同一個名稱。</summary>
     public string ProxyName => $"cueechoes-lab-{RunId}-nginx";
 
-    /// <summary>準備憑證、啟動後台與 Nginx。sharedNetwork 代表 Nginx 也在容器網路內。</summary>
-    public static async Task<DeploymentLab> StartAsync(NtfyLab ntfy, string image, bool sharedNetwork = false)
+    /// <summary>模擬其他主機的容器。沒有接上任何 Docker 網路，只以一條虛擬網路線連到這台主機。</summary>
+    public string RemoteName => $"cueechoes-lab-{RunId}-remote";
+
+    /// <summary>這台主機在該線路上的位址，等同部署主機的內網 IP。</summary>
+    public string HostAddress => $"{proxyPrefix}.1";
+
+    /// <summary>其他主機使用的位址，10 給 Nginx，11 給瀏覽器。</summary>
+    public string RemoteAddress(int number) => $"{proxyPrefix}.{number}";
+
+    /// <summary>
+    /// 準備憑證、啟動後台與 Nginx。sharedNetwork 代表 Nginx 也在容器網路內；
+    /// https 代表由後台直接提供 HTTPS，不啟動 Nginx，另外準備一台模擬的其他主機。
+    /// </summary>
+    public static async Task<DeploymentLab> StartAsync(NtfyLab ntfy, string image, bool sharedNetwork = false, bool https = false)
     {
-        var lab = new DeploymentLab(ntfy, image, sharedNetwork);
+        var lab = new DeploymentLab(ntfy, image, sharedNetwork, https);
         try
         {
             Directory.CreateDirectory(lab.SecretsDirectory);
@@ -90,8 +111,11 @@ public sealed class DeploymentLab : LabBase
             File.WriteAllText(Path.Combine(lab.SecretsDirectory, "ntfy-token"), lab.Protect(await ntfy.AddTokenByCliAsync(NtfyLab.AdminName, "cueechoes")));
             if (sharedNetwork)
                 await lab.RunAsync(["network", "create", "--internal", "--subnet", $"{lab.proxyPrefix}.0/28", lab.ProxyName]);
+            if (https)
+                await lab.StartRemoteAsync();
             await lab.ComposeAsync("up", "-d", "--no-build", "--wait", "--wait-timeout", "90");
-            await lab.StartProxyAsync();
+            if (!https)
+                await lab.StartProxyAsync();
             return lab;
         }
         catch
@@ -110,6 +134,15 @@ public sealed class DeploymentLab : LabBase
 
     /// <summary>操作後台的 Compose 專案。</summary>
     public Task<string> ComposeAsync(params string[] arguments) => RunAsync(["compose", .. arguments]);
+
+    /// <summary>缺少指定的部署設定時檢查 Compose，傳回錯誤訊息。</summary>
+    public async Task<string> CheckWithoutAsync(string variable)
+    {
+        Variables.Remove(variable, out var value);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => ComposeAsync("config", "--quiet"));
+        Variables[variable] = value!;
+        return error.Message;
+    }
 
     /// <summary>執行交付的備份腳本。</summary>
     public async Task<string> DataAsync(params string[] arguments)
@@ -169,7 +202,8 @@ public sealed class DeploymentLab : LabBase
         }
         finally
         {
-            await RunAsync(["rm", "-f", ProxyName]);
+            // 虛擬網路線隨容器一起消失。
+            await RunAsync(["rm", "-f", ProxyName, RemoteName]);
             await ComposeAsync("down", "-v", "--remove-orphans", "--timeout", "5");
             if (sharedNetwork)
                 await RunAsync(["network", "rm", "-f", ProxyName]);
@@ -179,6 +213,107 @@ public sealed class DeploymentLab : LabBase
                 await RunAsync(["image", "rm", image]);
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    /// <summary>
+    /// 啟動模擬的其他主機。一般的容器網路會把來源改成閘道，因此直接接到主機的網路，
+    /// 才能確認後台看到的是真實來源。需要能執行特權容器的 Docker。
+    /// </summary>
+    private async Task StartRemoteAsync()
+    {
+        await RunAsync(["run", "-d", "--name", RemoteName, "--network", "none", "--init", Nginx, "sleep", "infinity"]);
+        var process = (await RunAsync(["inspect", "-f", "{{.State.Pid}}", RemoteName])).Trim();
+        var link = $"cue{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4))}";
+        await RunAsync(["run", "--rm", "--privileged", "--network", "host", "--pid", "host", Nginx, "nsenter", "-t", "1", "-m", "-n", "sh", "-ec", $"""
+            ip link add {link} type veth peer name eth0 netns {process}
+            ip addr add {HostAddress}/28 dev {link}
+            ip link set {link} up
+            nsenter -t {process} -n sh -ec 'ip addr add {RemoteAddress(10)}/28 dev eth0; ip addr add {RemoteAddress(11)}/28 dev eth0; ip link set eth0 up; ip link set lo up'
+            """]);
+    }
+
+    /// <summary>在模擬的其他主機執行指令。</summary>
+    public Task<string> RemoteAsync(string[] command, string input = "") => RunAsync(["exec", "-i", RemoteName, .. command], input);
+
+    /// <summary>
+    /// 從其他主機以指定的來源位址發出請求，傳回狀態碼與內容。只信任匯出的憑證並比對 IP，
+    /// 後台的憑證不符時會拋出例外。
+    /// </summary>
+    public async Task<(int Status, string Body)> RemoteFetchAsync(int source, Uri url, string[]? options = null, string input = "", string trust = "/tmp/cueechoes.crt")
+    {
+        var output = await RemoteAsync(["curl", "-sS", "-m", "20", "--cacert", trust, "--interface", RemoteAddress(source),
+            "-b", $"/tmp/cookies-{source}", "-c", $"/tmp/cookies-{source}", "-w", "\n%{http_code}", .. options ?? [], url.ToString()], input);
+        var end = output.LastIndexOf('\n');
+        return (int.Parse(output[(end + 1)..]), output[..end]);
+    }
+
+    /// <summary>從其他主機登入，傳回狀態碼。附上偽造的來源，用來確認限流不受影響。</summary>
+    public async Task<int> RemoteSignInAsync(int source, Uri entrance, string password, string trust = "/tmp/cueechoes.crt")
+    {
+        var session = JsonNode.Parse((await RemoteFetchAsync(source, new Uri(entrance, "/api/session"), trust: trust)).Body)!;
+        return (await RemoteFetchAsync(source, new Uri(entrance, "/api/session"),
+            ["-H", $"X-CSRF-TOKEN: {session["antiforgeryToken"]}", "-H", "Content-Type: application/json",
+             "-H", $"X-Forwarded-For: 192.168.77.{RandomNumberGenerator.GetInt32(1, 250)}", "-d", "@-"],
+            new JsonObject { ["password"] = password }.ToJsonString(), trust)).Status;
+    }
+
+    /// <summary>依部署手冊匯出後台的憑證，放到其他主機供瀏覽器與 Nginx 信任。</summary>
+    public async Task TrustCertificateAsync() =>
+        await RemoteAsync(["sh", "-c", "cat > /tmp/cueechoes.crt"], await ComposeAsync("exec", "-T", "cueechoes", "cat", "/keys/https/cueechoes.crt"));
+
+    /// <summary>目前實際使用的憑證指紋，由新的 TLS 連線取得。</summary>
+    public async Task<string> ReadFingerprintAsync()
+    {
+        using var client = new TcpClient();
+        await client.ConnectAsync(HostAddress, Port);
+        await using var stream = new SslStream(client.GetStream(), false, (_, _, _, _) => true);
+        await stream.AuthenticateAsClientAsync(HostAddress);
+        return Convert.ToHexStringLower(stream.RemoteCertificate!.GetCertHash(HashAlgorithmName.SHA256));
+    }
+
+    /// <summary>登記自簽憑證的私鑰，之後檢查日誌時才會一併確認沒有外洩。</summary>
+    public async Task ProtectCertificateKeyAsync() =>
+        Protect((await ComposeAsync("exec", "-T", "cueechoes", "cat", "/keys/https/cueechoes.key")).Split('\n')[1]);
+
+    /// <summary>
+    /// 寫入一組自備憑證並傳回指紋。必須先換私鑰再換憑證，與部署手冊相同：
+    /// Kestrel 只監看憑證檔，先換憑證時會因私鑰不符而載入失敗，之後換私鑰也不會重試。
+    /// </summary>
+    public string WriteCustomCertificate(bool matching = true)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var certificate = new CertificateRequest("CN=nas.example.com", key, HashAlgorithmName.SHA256)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        foreach (var (name, content) in new[] { ("tls.key", (matching ? key : other).ExportPkcs8PrivateKeyPem()), ("tls.crt", certificate.ExportCertificatePem()) })
+        {
+            var path = Path.Combine(SecretsDirectory, name);
+            File.WriteAllText(path + ".new", content);
+            File.Move(path + ".new", path, overwrite: true);
+        }
+        return Convert.ToHexStringLower(certificate.GetCertHash(HashAlgorithmName.SHA256));
+    }
+
+    /// <summary>以交付的跨主機範例，在模擬的其他主機啟動 Nginx，傳回入口。</summary>
+    public async Task<Uri> StartRemoteProxyAsync()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest("CN=ntfy-admin.example.com", key, HashAlgorithmName.SHA256);
+        var names = new SubjectAlternativeNameBuilder();
+        names.AddIpAddress(System.Net.IPAddress.Parse(RemoteAddress(10)));
+        request.CertificateExtensions.Add(names.Build());
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        var config = Replace(File.ReadAllText(Path.Combine(Root, "deploy/nginx/cueechoes-remote.conf")), "192.168.1.10:8088", $"{HostAddress}:{Port}");
+        await RemoteAsync(["mkdir", "-p", "/etc/nginx/certs"]);
+        foreach (var (path, content) in new[]
+        {
+            ("/etc/nginx/conf.d/default.conf", config),
+            ("/etc/nginx/certs/ntfy-admin.example.com.crt", certificate.ExportCertificatePem()),
+            ("/etc/nginx/certs/ntfy-admin.example.com.key", key.ExportPkcs8PrivateKeyPem()),
+        })
+            await RemoteAsync(["sh", "-c", $"cat > {path}"], content);
+        await RemoteAsync(["sh", "-c", "cp /tmp/cueechoes.crt /etc/nginx/certs/ && nginx"]);
+        return new Uri($"https://{RemoteAddress(10)}");
     }
 
     /// <summary>後台與 Nginx 的日誌。Nginx 還沒啟動就失敗時只有後台的部分。</summary>

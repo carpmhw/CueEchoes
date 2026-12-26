@@ -1,0 +1,21 @@
+# 不經由同機的 Nginx，由後台直接提供 HTTPS 時套用，也供其他主機的 Nginx 連入。
+# 在 .env 設定 COMPOSE_FILE=compose.yaml:compose.https.yaml，步驟見 README.md。
+services:
+  cueechoes:
+    environment:
+      # HTTP 只留給容器內的健康檢查，不發布到主機。
+      Kestrel__Endpoints__Http__Url: http://127.0.0.1:8080
+      Kestrel__Endpoints__Https__Url: https://0.0.0.0:8443
+      # 沒有指定自備憑證時，使用後台自動產生並保存在金鑰卷的自簽憑證。
+      Kestrel__Endpoints__Https__Certificate__Path: ${CUEECHOES_TLS_CERTIFICATE:-/keys/https/cueechoes.crt}
+      Kestrel__Endpoints__Https__Certificate__KeyPath: ${CUEECHOES_TLS_KEY:-/keys/https/cueechoes.key}
+      SelfSignedCertificate__Path: /keys/https/cueechoes.crt
+      SelfSignedCertificate__Names: ${CUEECHOES_ADDRESS:?填入瀏覽器連線用的主機 IP 或名稱，例如 192.168.1.10}
+      # 直接連線時不信任任何代理，不能沿用容器閘道：主機本身的連線也來自閘道。
+      Proxy__TrustedSources__0: ${CUEECHOES_TRUSTED_PROXY:-}
+      Access__AllowedSources: ${CUEECHOES_ALLOWED_SOURCES:-private}
+      # 映像預設的埠由上面的端點取代，清空才不會出現覆寫的警告。
+      ASPNETCORE_HTTP_PORTS: ""
+    # 必須指定 IPv4 位址。省略時 Docker 也會監聽 IPv6，並把來源改成容器閘道，來源限制就會失效。
+    ports: !override
+      - "${CUEECHOES_BIND:?填入主機的 IPv4 位址，例如 192.168.1.10；0.0.0.0 代表所有網路介面}:${CUEECHOES_PORT:-8088}:8443"
