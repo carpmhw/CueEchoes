@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using CueEchoes.Api.Audit;
 using CueEchoes.Api.Identity;
+using CueEchoes.Api.Monitoring;
 using CueEchoes.Api.Ntfy;
 using CueEchoes.Api.Topics;
 using Microsoft.AspNetCore.Antiforgery;
@@ -84,6 +85,9 @@ public static class AdminHost
         services.AddSingleton<AuditLog>();
         services.AddSingleton<ChangeService>();
         services.AddSingleton<TestNotificationService>();
+        services.AddSingleton<RequestMetrics>();
+        services.AddSingleton<MetricsServer>();
+        services.AddHostedService(provider => provider.GetRequiredService<MetricsServer>());
         services.AddProblemDetails();
         // 缺少欄位或傳入 null 時在解析階段就回 400，端點不必逐一檢查。
         services.ConfigureHttpJsonOptions(options =>
@@ -99,10 +103,13 @@ public static class AdminHost
     public static WebApplication Build(WebApplicationBuilder builder)
     {
         var app = builder.Build();
-        // 提早建立，寫入開關、保留天數或測試主題的設定值有誤時直接無法啟動。
+        // 提早建立，寫入開關、保留天數、測試主題或指標的設定值有誤時直接無法啟動。
         app.Services.GetRequiredService<WriteSwitches>();
         app.Services.GetRequiredService<AuditLog>();
         app.Services.GetRequiredService<TestNotificationService>();
+        var metrics = app.Services.GetRequiredService<RequestMetrics>();
+        if (app.Services.GetRequiredService<MetricsServer>().Enabled)
+            app.Use(metrics.MeasureAsync);
         app.UseExceptionHandler();
         app.Use((context, next) =>
         {
@@ -136,6 +143,7 @@ public static class AdminHost
         app.MapTopicEndpoints();
         app.MapFallback("/api/{**path}", () => Results.NotFound());
         app.MapFallbackToFile("index.html", webApp).AllowAnonymous();
+        metrics.Prepare(((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints));
         return app;
     }
 

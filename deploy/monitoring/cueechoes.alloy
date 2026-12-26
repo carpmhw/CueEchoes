@@ -1,0 +1,18 @@
+// CueEchoes 管理後台的 Grafana Alloy 收集範例。可以併入既有的 Alloy 設定，後台不依賴它也能運作。
+// CUEECHOES_METRICS_ADDRESS：後台的 Metrics:Listen，例如 cueechoes:9464。Alloy 的位址要列在後台的 Metrics:AllowedSources。
+// PROMETHEUS_REMOTE_WRITE_URL：接收指標的位址，例如 http://prometheus:9090/api/v1/write。
+
+prometheus.scrape "cueechoes" {
+  targets         = [{ "__address__" = sys.env("CUEECHOES_METRICS_ADDRESS") }]
+  job_name        = "cueechoes"
+  scrape_interval = "60s"
+  // 每次抓取會向 ntfy 查詢健康狀態，ntfy 沒有回應時最多等 5 秒。
+  scrape_timeout  = "10s"
+  forward_to      = [prometheus.remote_write.cueechoes.receiver]
+}
+
+prometheus.remote_write "cueechoes" {
+  endpoint {
+    url = sys.env("PROMETHEUS_REMOTE_WRITE_URL")
+  }
+}

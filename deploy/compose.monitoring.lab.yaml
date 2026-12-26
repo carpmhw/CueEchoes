@@ -1,0 +1,40 @@
+# 監控收集的測試環境，由 tests/contract 以隨機專案名稱啟動，結束時一併刪除。正式環境請把 monitoring/cueechoes.alloy 併入既有的 Alloy。
+# 後台在測試程序內執行，因此使用主機網路；兩者都只監聽回環位址，資料只在記憶體。
+services:
+  alloy:
+    image: grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+    command:
+      - run
+      - --disable-reporting
+      - --storage.path=/tmp/alloy
+      - --server.http.listen-addr=127.0.0.1:${LAB_ALLOY_PORT:?由測試程式產生}
+      - /etc/alloy/config.alloy
+    environment:
+      CUEECHOES_METRICS_ADDRESS: 127.0.0.1:${LAB_METRICS_PORT:?由測試程式產生}
+      PROMETHEUS_REMOTE_WRITE_URL: http://127.0.0.1:${LAB_PROMETHEUS_PORT:?由測試程式產生}/api/v1/write
+    volumes:
+      - ${LAB_ALLOY_CONFIG:?由測試程式產生}:/etc/alloy/config.alloy:ro
+    network_mode: host
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  prometheus:
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    command:
+      - --config.file=/dev/null
+      - --storage.tsdb.path=/tmp/prometheus
+      - --web.enable-remote-write-receiver
+      - --web.listen-address=127.0.0.1:${LAB_PROMETHEUS_PORT:?由測試程式產生}
+    network_mode: host
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true

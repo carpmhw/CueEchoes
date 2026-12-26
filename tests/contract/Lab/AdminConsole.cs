@@ -20,6 +20,7 @@ public sealed class AdminConsole : IAsyncDisposable
     private readonly string directory = Directory.CreateTempSubdirectory("cueechoes-contract-").FullName;
     private readonly CapturedLog log = new();
     private WebApplication? app;
+    private string password = "";
 
     /// <summary>只能經 StartAsync 建立，確保已經登入。</summary>
     private AdminConsole()
@@ -36,7 +37,7 @@ public sealed class AdminConsole : IAsyncDisposable
     public static async Task<AdminConsole> StartAsync(NtfyLab lab, params string[] settings)
     {
         var console = new AdminConsole();
-        var password = lab.NewPassword();
+        var password = console.password = lab.NewPassword();
         var builder = AdminHost.CreateBuilder([
             $"--Database:Path={Path.Combine(console.directory, "data", "admin.db")}", $"--Admin:PasswordFile={console.WriteSecret("password", password)}",
             $"--Ntfy:Url={lab.Origin}", $"--Ntfy:TokenFile={console.WriteSecret("token", await lab.AddTokenByCliAsync(NtfyLab.AdminName, "cueechoes"))}",
@@ -54,10 +55,16 @@ public sealed class AdminConsole : IAsyncDisposable
         {
             BaseAddress = new Uri(console.app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single()),
         };
-        await console.RefreshTokenAsync();
-        (await console.Browser.PostAsJsonAsync("/api/session", new { password })).EnsureSuccessStatusCode();
-        await console.RefreshTokenAsync();
+        await console.SignInAsync();
         return console;
+    }
+
+    /// <summary>登入，已登入時代表重新登入。</summary>
+    public async Task SignInAsync()
+    {
+        await RefreshTokenAsync();
+        (await Browser.PostAsJsonAsync("/api/session", new { password })).EnsureSuccessStatusCode();
+        await RefreshTokenAsync();
     }
 
     /// <summary>在暫存目錄寫入憑證檔並傳回路徑，後台每次使用都會重新讀取。</summary>

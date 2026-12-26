@@ -148,6 +148,12 @@ public sealed partial class NtfyObserver(INtfyAdminClient client, CapabilityMani
         };
     }
 
+    /// <summary>判定健康檢查的結果。狀態異常時 ntfy 會以 503 回報，與連不到服務是兩回事。</summary>
+    public static ReadOutcome JudgeHealth(CapabilityManifest manifest, ProbeResult health) =>
+        health.Body is JsonObject body && body["healthy"]?.GetValueKind() == JsonValueKind.False
+            ? new ReadOutcome(ReadState.Unhealthy, "ntfy 有回應，但回報本身狀態異常。")
+            : CapabilityEvaluator.Judge(manifest["health.read"], health);
+
     /// <summary>釋放鎖。</summary>
     public void Dispose() => gate.Dispose();
 
@@ -163,11 +169,6 @@ public sealed partial class NtfyObserver(INtfyAdminClient client, CapabilityMani
         var health = await checking;
         var now = time.GetUtcNow();
 
-        // 狀態異常時 ntfy 會以 503 回報，與連不到服務是兩回事。
-        var healthOutcome = health.Body is JsonObject body && body["healthy"]?.GetValueKind() == JsonValueKind.False
-            ? new ReadOutcome(ReadState.Unhealthy, "ntfy 有回應，但回報本身狀態異常。")
-            : CapabilityEvaluator.Judge(manifest["health.read"], health);
-
         probes = new Dictionary<string, ProbeResult>
         {
             ["health.read"] = health,
@@ -177,7 +178,7 @@ public sealed partial class NtfyObserver(INtfyAdminClient client, CapabilityMani
         };
         return new Observation(
             now,
-            latest.Health.Update(healthOutcome, () => true, now),
+            latest.Health.Update(JudgeHealth(manifest, health), () => true, now),
             latest.Version.Update(CapabilityEvaluator.JudgeVersion(manifest, version), () => (string)version.Body!["version"]!, now),
             latest.Users.Update(CapabilityEvaluator.Judge(manifest["users.list"], users), () => ReadUsers(users.Body!), now),
             latest.Access.Update(CapabilityEvaluator.Judge(manifest["acl.list"], users), () => ReadAccess(users.Body!), now),
