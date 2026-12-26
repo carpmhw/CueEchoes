@@ -1,0 +1,75 @@
+# 管理後台。只啟動後台並連到既有的 ntfy，停止或升級後台都不影響通知收發。
+# 設定複製自 .env.example，步驟見同目錄的 README.md。
+name: cueechoes
+
+services:
+  cueechoes:
+    image: ${CUEECHOES_IMAGE:-cueechoes:local}
+    build:
+      context: ..
+    # .env 的內容也會成為後台設定，例如 Writes__CreateUser。
+    env_file:
+      - path: ${CUEECHOES_ENV_FILE:-.env}
+        required: false
+    environment:
+      # 同機的 Nginx 經主機埠連入時，後台看到的來源是容器網路的閘道，因此只信任這個位址的轉送標頭。
+      Proxy__TrustedSources__0: ${CUEECHOES_TRUSTED_PROXY:-${CUEECHOES_GATEWAY:-172.31.88.1}/32}
+      # 回復舊版後先以唯讀方式核對，由 data.sh 設定；平常依 .env 的 Writes__ReadOnly。
+      Writes__ReadOnly: ${CUEECHOES_READ_ONLY:-${Writes__ReadOnly:-false}}
+    ports:
+      # 後台本身不提供 TLS，只能由同機的 Nginx 連入。
+      - "127.0.0.1:${CUEECHOES_PORT:-8088}:8080"
+    volumes:
+      - data:/data
+      - keys:/keys
+      # 掛載整個目錄，更換 Token 檔後不必重新啟動。目錄不存在時直接失敗，不由 Docker 建立。
+      - type: bind
+        source: ${CUEECHOES_SECRETS_DIR:-./secrets/cueechoes}
+        target: /run/secrets
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      default:
+        # 同時接在多個網路時，主機埠固定經由這個網路進入，來源位址才會是上面信任的閘道。
+        gw_priority: 1
+      ntfy:
+    restart: unless-stopped
+    # 等待進行中的測試通知寫回結果。
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # 檢查後台與資料庫是否可用，不含 ntfy：ntfy 離線時仍要能登入診斷。
+      test: ["CMD", "wget", "-Y", "off", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      # 啟動期間密集探測，讓 up --wait 不必等滿一個週期。
+      start_period: 30s
+      start_interval: 2s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${CUEECHOES_SUBNET:-172.31.88.0/29}
+          gateway: ${CUEECHOES_GATEWAY:-172.31.88.1}
+  # ntfy 所在的既有網路。
+  ntfy:
+    external: true
+    name: ${NTFY_NETWORK:-shared-ntfy}
+
+volumes:
+  data:
+  keys:

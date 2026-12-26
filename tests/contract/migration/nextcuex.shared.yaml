@@ -1,0 +1,11 @@
+# 切換後 NextCueX 需要的調整：app 額外加入共用網路，即可沿用 http://ntfy，不必改連線設定。
+services:
+  app:
+    networks:
+      - default
+      - notify
+
+networks:
+  notify:
+    external: true
+    name: ${NTFY_NETWORK:?由測試程式產生}

@@ -1,0 +1,149 @@
+# 部署手冊
+
+後台連到既有的 ntfy，由 Nginx 提供 HTTPS。以下指令都在 `deploy/` 執行。
+
+## 安裝
+
+需要以 root 執行的 Docker Engine 28 以上與 Compose 2.33.1 以上。
+
+**1. 準備設定**
+
+```bash
+cp .env.example .env
+docker network ls        # 確認 ntfy 所在的網路，填入 NTFY_NETWORK
+```
+
+ntfy 在其他主機時沒有共用的網路，先用 `docker network create cueechoes-ntfy` 建立，再填入這個名稱。
+
+`Ntfy__Url` 是後台在該網路連到 ntfy 的位址，例如 `http://ntfy`。
+
+> [!WARNING]
+> 使用 `http` 時管理 Token 以明文傳輸，只適合同一台主機的容器網路。ntfy 在其他主機時請用 `https`。
+
+**2. 建立憑證檔**
+
+```bash
+install -d -m 0700 secrets
+install -d -m 0755 secrets/cueechoes
+openssl rand -base64 24 > secrets/cueechoes/admin-password
+# 在 ntfy 的部署目錄為管理員帳號建立專用 Token，把 tk_ 開頭的內容存成 secrets/cueechoes/ntfy-token
+docker compose exec ntfy ntfy token add --label=cueechoes <管理員帳號>
+chmod 0644 secrets/cueechoes/*
+```
+
+外層目錄只有自己可以進入，內層檔案才能讓容器的執行身分（UID 1654）讀取。兩層的權限都不能省略。
+
+**3. 啟動**
+
+```bash
+docker compose build
+docker compose up -d --wait
+docker compose logs cueechoes     # 看到「管理員已建立」後，保存密碼並刪除檔案
+rm secrets/cueechoes/admin-password
+```
+
+**4. 設定 Nginx**
+
+以 [nginx/cueechoes.conf](nginx/cueechoes.conf) 為範本，改成自己的網域與憑證，然後以 `admin-password` 的密碼登入。
+
+後台只接受 Nginx 轉送的 HTTPS 請求。出現「後台只能經由 HTTPS 使用」時，檢查 Nginx 是否送出 `X-Forwarded-Proto`，以及來源是否符合 `CUEECHOES_TRUSTED_PROXY`。
+
+### Nginx 也在容器內
+
+把 Nginx 加入共用的內部網路並指定固定位址，再到 `.env` 啟用最後三行。這樣不會發布主機埠，Nginx 改連 `http://cueechoes:8080`。只信任 Nginx 的位址，不要填入整個網段。
+
+### 安全界線
+
+- 能在這台主機上執行程式的人可以直接連到 `127.0.0.1:8088` 並冒充 Nginx，略過來源限制與登入限流，但仍需要管理員密碼。主機上有不受信任的使用者時，請改用容器內的 Nginx。
+- 不要把監控埠（`Metrics__Listen`）發布到主機或交給 Nginx 轉送。讓 Alloy 加入後台的容器網路。
+
+## 開放修改功能
+
+在 `.env` 把需要的 `Writes__*` 改成 `true`，再執行 `docker compose up -d --wait`。需要暫停所有修改時，把 `Writes__ReadOnly` 改成 `true`；主題用途只存在後台，仍可編輯。
+
+`Writes__SendTest` 另外需要專用的測試主題與兩個一般帳號，在 ntfy 的部署目錄建立：
+
+```bash
+docker compose exec ntfy ntfy user add cueechoes-sender
+docker compose exec ntfy ntfy user add cueechoes-receiver
+docker compose exec ntfy ntfy access cueechoes-sender <測試主題> write-only
+docker compose exec ntfy ntfy access cueechoes-receiver <測試主題> read-only
+docker compose exec ntfy ntfy token add --label=cueechoes-test cueechoes-sender
+docker compose exec ntfy ntfy token add --label=cueechoes-test cueechoes-receiver
+```
+
+兩枚 Token 分別存成 `secrets/cueechoes/test-publisher-token` 與 `test-subscriber-token`，權限 `0644`，並在 `.env` 填入 `TestNotifications__Topics__0`。
+
+## 更換憑證
+
+| 憑證 | 步驟 |
+|---|---|
+| ntfy 管理 Token | 建立新的 Token，覆寫 `ntfy-token`，在總覽確認正常後，以 `ntfy token remove <管理員帳號> <舊 Token>` 撤銷舊的。不必重新啟動 |
+| 測試 Token | 覆寫對應的檔案，發送一次測試後撤銷舊的。不必重新啟動 |
+| TLS 憑證 | 更新 Nginx 的憑證並重新載入，與後台無關 |
+| 管理員密碼 | 沒有修改功能。需要更換時先備份，再刪除資料庫重新初始化，操作紀錄與主題用途也會一併清除 |
+| Data Protection 金鑰 | 自動輪替。懷疑外洩時停止後台、清空金鑰卷再啟動 |
+
+重新初始化：先重新建立 `admin-password`，再執行以下指令。
+
+```bash
+./data.sh backup ~/cueechoes-before-reset --keep-stopped
+docker compose run --rm --no-deps --entrypoint sh cueechoes -c 'rm -f /data/admin.db*'
+docker compose up -d --wait
+```
+
+## 備份
+
+```bash
+./data.sh backup ~/cueechoes-backup-$(date +%F)
+```
+
+後台會停止幾秒，通知不受影響。備份目錄只有自己可讀，包含：
+
+| 檔案 | 內容 |
+|---|---|
+| `data.tar` | 管理員帳號、操作紀錄、主題用途 |
+| `keys.tar` | Data Protection 金鑰 |
+| `env` | 當時的 `.env` |
+| `image`、`image-id` | 當時的映像標籤與 digest |
+| `SHA256SUMS` | 內容檢查碼 |
+
+- 憑證檔不在備份內，請另外保管。
+- 映像只留在這台主機的 `cueechoes:backup-*` 標籤。要在其他主機回復時，用 `docker save` 一併保存。
+- 刪除舊備份時，一併以 `docker image rm` 刪除對應的標籤。
+- ntfy 的資料要另外備份。
+
+## 升級
+
+```bash
+./data.sh backup ~/cueechoes-before-upgrade --keep-stopped
+git pull
+docker compose build
+docker compose up -d --wait
+```
+
+確認可以登入、總覽正常，而且操作紀錄還在。
+
+## 升級失敗時回復
+
+```bash
+./data.sh restore ~/cueechoes-before-upgrade
+```
+
+腳本會核對備份內容，先保存目前的資料，再以舊映像與舊資料**唯讀**啟動。`.env` 不會自動還原，升級時改過的話，依備份的 `env` 改回。
+
+1. 登入，查看總覽、帳號與操作紀錄。
+2. 比對 ntfy 的差異。備份之後做過的帳號、規則與 Token 變更仍在 ntfy，但不在回復後的操作紀錄中。回復前的資料在腳本列出的 `replaced-*` 目錄。
+3. 執行腳本列出的 `docker tag` 與 `docker compose up`，恢復原本的映像名稱與修改設定。不要把 `CUEECHOES_IMAGE` 改成 `cueechoes:backup-*`，下次建置會覆寫這份備份的映像。
+
+執行第 3 步之前，其他 `docker compose up` 會換回升級失敗的映像，也會解除唯讀。
+
+`replaced-*` 也是完整的備份。回復錯了可以再執行 `./data.sh restore <replaced-* 目錄>` 找回。回復中途失敗時，排除原因後重新執行相同的指令。
+
+## 停用
+
+```bash
+docker compose down        # 保留資料與金鑰
+```
+
+要一併刪除資料與金鑰時加上 `-v`。兩者都不影響 ntfy。最後記得撤銷後台使用的 Token。

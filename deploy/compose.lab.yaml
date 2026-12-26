@@ -1,0 +1,48 @@
+# ntfy 相容性測試專用的隔離環境，由 tests/contract 以隨機專案名稱啟動，結束時連同資料卷一併刪除。
+# 不可指定固定專案名稱、固定卷名或 external，否則會與正式環境或其他測試共用資料。
+services:
+  ntfy:
+    # 同時固定標籤與 digest，上游若重新發布同名標籤，測試基準也不會改變。
+    image: binwiederhier/ntfy:v2.39.0@sha256:0d9454429e6ae94723076da75068319e9ad6a9a0d1a4cf73004ba9f21a48e16d
+    command: serve
+    labels:
+      com.cueechoes.lab: "${LAB_RUN_ID:?由測試程式產生}"
+    environment:
+      NTFY_LISTEN_HTTP: ":80"
+      NTFY_AUTH_FILE: /var/lib/ntfy/user.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_ENABLE_SIGNUP: "false"
+      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+      NTFY_WEB_ROOT: disable
+      # 以伺服器設定建立的受管樣本，用來確認 API 能否更動設定檔維護的項目。
+      NTFY_AUTH_USERS: "${LAB_AUTH_USERS:?由測試程式產生}"
+      NTFY_AUTH_ACCESS: "${LAB_AUTH_ACCESS:?由測試程式產生}"
+      NTFY_AUTH_TOKENS: "${LAB_AUTH_TOKENS:?由測試程式產生}"
+      # 所有測試都來自同一位址，放寬請求上限以免限流干擾權限判讀；正式環境維持預設。
+      NTFY_VISITOR_REQUEST_LIMIT_BURST: "5000"
+      # 登入失敗上限沒有對應的設定，固定為每個位址 30 次；同一實例的測試不可累積過多無效憑證的請求。
+    ports:
+      # 只綁回環；未指定 LAB_PORT 時由 Docker 挑選空閒埠。
+      - "127.0.0.1:${LAB_PORT:-}:80"
+    volumes:
+      - ntfy:/var/lib/ntfy
+    networks:
+      - lab
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-Y", "off", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1/v1/health"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+networks:
+  lab:
+
+volumes:
+  ntfy:

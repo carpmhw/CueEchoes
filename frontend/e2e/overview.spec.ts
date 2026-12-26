@@ -1,0 +1,124 @@
+import { expect, type Page } from '@playwright/test'
+import { users } from './fakeNtfy'
+import { expectAccessible, tabTo, test } from './fixtures'
+
+test.beforeEach(async ({ context, signedIn, ntfy }) => {
+  ntfy.reset()
+  await context.addCookies(signedIn.cookies)
+})
+
+/** 更新到出現指定內容為止；後台會短暫共用上一次的查詢結果。 */
+async function refreshUntil(page: Page, text: string) {
+  await expect(async () => {
+    await page.getByRole('button', { name: '重新整理' }).click()
+    await expect(page.getByText(text).first()).toBeVisible({ timeout: 1000 })
+  }).toPass()
+}
+
+test('瀏覽器只連到後台，拿不到管理 Token', async ({ page, ntfy, baseURL }) => {
+  const token = process.env.E2E_TOKEN!
+  const origins = new Set<string>()
+  const bodies: Promise<string>[] = []
+  page.on('request', (request) => origins.add(new URL(request.url()).origin))
+  page.on('response', (response) => bodies.push(response.text().then((text) => JSON.stringify(response.headers()) + text)))
+
+  await page.goto('/')
+  await refreshUntil(page, '可以查看與修改')
+  for (const name of ['帳號', '主題與規則', '測試通知', '操作紀錄', '設定']) {
+    await page.getByRole('link', { name, exact: true }).first().click()
+    await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
+    await page.waitForLoadState('networkidle')
+  }
+
+  expect([...origins]).toEqual([baseURL])
+  // 不直接比對內容，失敗訊息才不會印出 Token。
+  expect((await Promise.all(bodies)).filter((body) => body.includes(token)).length).toBe(0)
+  expect(bodies.length).toBeGreaterThan(8)
+  expect(ntfy.requests.filter((request) => request.path === '/v1/users').every((request) => request.authorization === `Bearer ${token}`)).toBe(true)
+  // 瀏覽器一定會帶 User-Agent，沒有任何一筆代表上游只收到後端的請求。
+  expect(ntfy.requests.filter((request) => request.userAgent)).toEqual([])
+})
+
+test('規則不完整與離線時降級，恢復後回到正常', async ({ page, ntfy }, info) => {
+  await page.goto('/')
+  await refreshUntil(page, '可以查看與修改')
+  await expectAccessible(page)
+  await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-總覽-正常.png`, fullPage: true })
+
+  ntfy.users = [{ username: 'boss', role: 'admin' }, { username: '*', role: 'anonymous' }]
+  await refreshUntil(page, '目前只提供診斷')
+  await expect(page.getByText('無法取得', { exact: true })).toHaveCount(1)
+  await expectAccessible(page)
+  await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-總覽-診斷.png`, fullPage: true })
+
+  ntfy.offline = true
+  await refreshUntil(page, '無法確認 ntfy 的狀態')
+  await page.getByRole('link', { name: '帳號' }).click()
+  await expect(page.getByText('可能已經變更')).toBeVisible()
+  await expectAccessible(page)
+  await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-帳號-離線.png`, fullPage: true })
+
+  ntfy.reset()
+  await refreshUntil(page, `共 ${users.length - 1} 個帳號`)
+  await expect(page.getByText('可能已經變更')).toHaveCount(0)
+})
+
+test('只用鍵盤搜尋帳號並查看規則', async ({ page }, info) => {
+  await page.goto('/accounts')
+  await expect(page.getByText(`共 ${users.length - 1} 個帳號`)).toBeVisible()
+
+  await tabTo(page, page.getByLabel('搜尋帳號'))
+  await page.keyboard.type('nas')
+  await expect(page.getByText('符合 1 個')).toBeVisible()
+  await tabTo(page, page.locator('summary').first())
+  await page.keyboard.press('Enter')
+
+  await expect(page.getByText('nas_*')).toBeVisible()
+  await expectAccessible(page)
+  await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-帳號.png`, fullPage: true })
+})
+
+test('放大文字後帳號與主題頁沒有橫向捲動', async ({ page }) => {
+  for (const path of ['/accounts', '/topics']) {
+    await page.goto(path)
+    if (path === '/topics') {
+      await page.getByLabel('主題名稱').fill('nas_disk')
+      await page.getByLabel('用途說明').fill('硬碟警告')
+      await page.keyboard.press('Enter')
+      await expect(page.getByRole('button', { name: '移除 nas_disk' })).toBeVisible()
+    }
+    await expect(page.getByText(path === '/topics' ? '共 3 條規則' : `共 ${users.length - 1} 個帳號`)).toBeVisible()
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), path).toBeLessThanOrEqual(0)
+  }
+  await page.getByRole('button', { name: '移除 nas_disk' }).click()
+  await expect(page.getByText('還沒有登錄任何主題')).toBeVisible()
+})
+
+test('只用鍵盤登錄與移除主題，萬用規則分開列出', async ({ page }, info) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.goto('/topics')
+  await expect(page.getByRole('rowheader')).toHaveCount(3)
+
+  await tabTo(page, page.getByLabel('主題名稱'))
+  await page.keyboard.type('up*')
+  await page.keyboard.press('Tab')
+  await page.keyboard.type('不接受萬用樣式')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('還沒有登錄任何主題')).toBeVisible()
+
+  await page.getByLabel('主題名稱').fill('todo')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('已登錄「todo」')).toBeVisible()
+  await expect(page.getByLabel('主題名稱')).toBeFocused()
+  await expect(page.getByRole('rowheader', { name: 'nas_*' })).toBeVisible()
+  await expectAccessible(page)
+  await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-主題-深色.png`, fullPage: true })
+
+  await page.reload()
+  await expect(page.getByRole('button', { name: '移除 todo' })).toBeVisible()
+  await tabTo(page, page.getByRole('button', { name: '移除 todo' }))
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: '復原' })).toBeFocused()
+  await expect(page.getByText('還沒有登錄任何主題')).toBeVisible()
+})

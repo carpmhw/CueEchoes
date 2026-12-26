@@ -1,0 +1,123 @@
+import { vi } from 'vitest'
+import type { AccessList, Capability, NtfyToken, NtfyUser, Reading, Status, TopicNote } from '@/ntfy'
+
+const at = '2026-12-25T06:03:00Z'
+
+/** 剛成功取得的資料。 */
+export const fresh = <T>(value: T): Reading<T> => ({ state: 'ok', reason: null, lastValue: value, lastSuccessAt: at })
+
+/** 正常連線時各端點的內容，測試再改壞其中一項。 */
+function healthy() {
+  return {
+    '/api/status': {
+      observedAt: at, upstream: 'http://ntfy', manageable: true,
+      health: fresh(true), version: fresh('2.39.0'), users: fresh(3), rules: fresh(3),
+    } as Status,
+    '/api/capabilities': [
+      { id: 'users.list', title: '帳號清單', kind: 'read', enabled: true, reason: null, manual: null },
+      { id: 'users.role', title: '變更角色', kind: 'write', enabled: false, reason: '上游只允許經本機管理。', manual: 'cli-角色' },
+    ] as Capability[],
+    '/api/users': fresh<NtfyUser[]>([
+      { username: 'boss', role: 'admin', provisioned: false, version: 'boss-1' },
+      { username: 'nas', role: 'user', provisioned: true, version: 'nas-1' },
+      { username: 'ups', role: 'user', provisioned: false, version: 'ups-1' },
+    ]),
+    '/api/acl': fresh<AccessList>({
+      defaultAccess: 'deny-all',
+      rules: [
+        { username: 'nas', topic: 'nas_*', permission: 'write-only', provisioned: true },
+        { username: 'nas', topic: 'todo', permission: 'read-write', provisioned: false },
+        { username: '*', topic: 'up*', permission: 'write-only', provisioned: false },
+      ],
+    }),
+    '/api/users/ups/tokens': {
+      user: { username: 'ups', role: 'user', provisioned: false, version: 'ups-1' } as NtfyUser | null,
+      tokens: fresh<NtfyToken[]>([
+        { id: 'aa11', masked: 'tk_…wxyz', label: 'nas-backup', expiresAt: null, lastAccessAt: '2026-12-24T01:00:00Z', provisioned: false },
+        { id: 'bb22', masked: 'tk_…1234', label: '', expiresAt: '2027-03-01T00:00:00Z', lastAccessAt: null, provisioned: false },
+      ]),
+      capabilities: [
+        ...['list', 'create', 'create-expiring', 'revoke'].map((name) => ({ id: `tokens.others.${name}`, title: name, kind: 'write', enabled: true, reason: null, manual: 'cli-token' })),
+        { id: 'tokens.others.change-expiry', title: '變更他人 Token 的到期時間', kind: 'write', enabled: false, reason: '上游沒有提供。', manual: 'cli-token' },
+      ] as Capability[],
+    },
+    '/api/test-notifications': { topics: ['lab-alerts', 'lab-home'], disabledReason: null as string | null },
+    '/api/audit?unresolved=false': { entries: [] as unknown[], next: null as number | null },
+    '/api/topics': [{ name: 'todo', description: '待辦提醒' }] as TopicNote[],
+  }
+}
+
+/**
+ * 依後端契約回應的替身，狀態碼與欄位對應 SessionEndpoints 與防偽檢查。
+ * 權杖綁定身分：登入或登出後，先前取得的權杖就不再有效。
+ */
+export function useFakeServer({ authenticated = false } = {}) {
+  const server = {
+    authenticated,
+    offline: false,
+    limited: false,
+    /** 登出成功後隨即斷線。 */
+    dropAfterSignOut: false,
+    /** 拒絕權杖後隨即斷線。 */
+    dropAfterRejection: false,
+    /** 前方的代理以 200 回傳自己的網頁。 */
+    intercepted: false,
+    /** 尚未完成的請求；指定 holdPath 時只影響該路徑，登入狀態不受影響。 */
+    hold: undefined as Promise<void> | undefined,
+    holdPath: '',
+    /** 變更與測試通知的回應；函式可以直接丟出例外來模擬斷線。 */
+    reply: (): Response => Response.json({ outcome: 'succeeded', trackingId: 'ABC123', message: '變更已生效，並已重新讀取確認。', auditSaved: true, secret: null }),
+    /** 收到的變更內容。 */
+    changes: [] as { call: string; body: unknown }[],
+    /** 儲存主題說明時失敗。 */
+    rejectSave: false,
+    generation: 1,
+    calls: [] as string[],
+    content: healthy(),
+  }
+  const problem = (status: number, code?: string, headers = {}) => new Response(code ? JSON.stringify({ code }) : null, { status, headers })
+
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (server.offline) throw new TypeError('Failed to fetch')
+    if (server.intercepted) return new Response('<html>', { headers: { 'Content-Type': 'text/html' } })
+    const call = `${init.method} ${path}`
+    server.calls.push(call)
+    if (call === 'GET /api/session')
+      return Response.json({ authenticated: server.authenticated, antiforgeryToken: `token-${server.generation}` })
+    if (call === 'POST /api/session' && server.limited) return problem(429, undefined, { 'Retry-After': '42' })
+    if (call !== 'POST /api/session' && !server.authenticated) return problem(401)
+    if (init.method !== 'GET' && new Headers(init.headers).get('X-CSRF-TOKEN') !== `token-${server.generation}`) {
+      server.offline = server.dropAfterRejection
+      return problem(400, 'antiforgery')
+    }
+    if (call === 'POST /api/session' && JSON.parse(init.body as string).password !== 'right password') return problem(401, 'invalid-password')
+    if (path === '/api/session') {
+      server.authenticated = init.method === 'POST'
+      server.generation++
+      if (init.method === 'DELETE') server.offline = server.dropAfterSignOut
+      return new Response(null, { status: 204 })
+    }
+    // 內容在收到請求時就決定，之後才放行的回應會是舊資料。
+    const content = path === '/api/accounts'
+      ? { users: server.content['/api/users'], access: server.content['/api/acl'], capabilities: server.content['/api/capabilities'] }
+      : server.content[path as keyof typeof server.content] ?? { ok: true }
+    if (server.holdPath ? path === server.holdPath : true) await server.hold
+    if (path.startsWith('/api/topics/')) {
+      if (init.method === 'PUT' && server.rejectSave) return problem(500)
+      const name = decodeURIComponent(path.slice('/api/topics/'.length))
+      server.content['/api/topics'] = server.content['/api/topics'].filter((topic) => topic.name !== name)
+      if (init.method === 'PUT') server.content['/api/topics'].push({ name, ...JSON.parse(init.body as string) })
+      return new Response(null, { status: 204 })
+    }
+    if (init.method !== 'GET' && /^\/api\/(users|acl|test-notifications)/.test(path)) {
+      server.changes.push({ call, body: init.body ? JSON.parse(init.body as string) : undefined })
+      return server.reply()
+    }
+    return Response.json(content)
+  })
+  return server
+}
+
+/** 部署開放的寫入操作。 */
+export const writes: Capability[] = ['users.create', 'users.password', 'users.delete', 'acl.set', 'acl.remove']
+  .map((id) => ({ id, title: id, kind: 'write', enabled: true, reason: null, manual: null }))

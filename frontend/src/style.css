@@ -1,0 +1,96 @@
+@import "tailwindcss";
+
+/*
+ * 配色跟隨 color-scheme，由 light-dark() 一次定義兩種外觀，元件不需要 dark: 變體。
+ * 主色選桑葚紫，把綠、黃、紅留給狀態顯示。
+ */
+:root {
+  color-scheme: light dark;
+  --background: light-dark(#f6f3f8, #1b1520);
+  --foreground: light-dark(#281c2d, #f0e9f3);
+  --card: light-dark(#ffffff, #251d2b);
+  --muted-foreground: light-dark(#66586d, #b8aabf);
+  --primary: light-dark(#7a2a5f, #e6a3cc);
+  --primary-foreground: light-dark(#ffffff, #35102a);
+  --accent: light-dark(#eadfec, #382c40);
+  --accent-foreground: light-dark(#4a1a3a, #f6e3ef);
+  --destructive: light-dark(#a8231c, #ffa39b);
+  --success: light-dark(#1c6b3c, #8ed8a6);
+  --warning: light-dark(#8a5000, #f0c070);
+  --border: light-dark(#ddd3e2, #41344a);
+  --input: light-dark(#8a7b92, #84748d);
+  --ring: light-dark(#7a2a5f, #f3c3df);
+  --radius: 0.5rem;
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+}
+
+@theme inline {
+  /* 介面以繁體中文為主，使用各系統內建的黑體，不必在內網載入數 MB 的字型。 */
+  --font-sans: system-ui, "PingFang TC", "Microsoft JhengHei UI", "Noto Sans TC", "Noto Sans CJK TC", sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-md: var(--radius);
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+
+  html {
+    accent-color: var(--primary);
+    /* 以鍵盤移到畫面外的欄位時多捲一點，焦點框才不會被視窗邊緣裁掉。 */
+    scroll-padding-block: 1rem;
+  }
+
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    line-height: 1.7;
+  }
+
+  h1,
+  h2 {
+    line-height: 1.35;
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  /* 所有可操作的元素共用同一種焦點框，元件不各自定義。 */
+  :focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  /* 換頁後標題只是接收焦點供螢幕閱讀器朗讀，不能操作。 */
+  h1:focus {
+    outline: none;
+  }
+}
