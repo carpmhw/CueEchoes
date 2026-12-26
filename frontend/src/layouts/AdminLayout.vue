@@ -30,7 +30,8 @@ async function leave() {
   <a href="#content" class="sr-only rounded-md bg-card px-4 py-2 focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-10">跳到主要內容</a>
   <div class="shell">
     <header class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b bg-card px-4 py-3 md:sticky md:top-0 md:h-dvh md:flex-col md:flex-nowrap md:items-stretch md:gap-6 md:scroll-pb-20 md:overflow-y-auto md:border-r md:border-b-0 md:p-5">
-      <p class="flex items-center gap-2 text-lg font-bold">
+      <!-- 放大文字且字型較寬時，名稱會移到圖示下方，不會超出畫面。 -->
+      <p class="flex flex-wrap items-center gap-x-2 text-lg font-bold">
         <EchoMark class="size-6 text-primary" />
         <span translate="no">CueEchoes</span>
       </p>

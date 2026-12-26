@@ -46,8 +46,8 @@ test('放大文字後主要操作仍完整可見', async ({ page, context, signe
   await page.goto('/')
   await expect(page.getByRole('heading', { name: '總覽' })).toBeVisible()
 
-  // 等同使用者把瀏覽器文字放大到 200%。
-  await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
+  // 等同使用者把瀏覽器文字放大到 200%。各裝置的字型寬度不同，加寬字距才不會只在字型較寬的裝置出錯。
+  await page.evaluate(() => { document.documentElement.style.cssText = 'font-size: 200%; letter-spacing: 0.12em' })
 
   await expect(page.getByRole('button', { name: '登出' })).toBeInViewport({ ratio: 1 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
