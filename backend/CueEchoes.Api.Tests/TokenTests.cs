@@ -120,6 +120,16 @@ public sealed class TokenTests : IAsyncLifetime
         await AssertRefusedAsync(HttpStatusCode.Forbidden, "protected", await RevokeAsync("nas", NtfyToken.Identify(Secrets()[0])));
     }
 
+    [Fact]
+    public async Task 一般帳號中由設定檔維護的Token不能撤銷()
+    {
+        var managed = NewToken("nas-backup");
+        managed["provisioned"] = true;
+        ntfy.Tokens = Reply(200, new JsonArray(managed).ToJsonString());
+
+        await AssertRefusedAsync(HttpStatusCode.Forbidden, "protected", await RevokeAsync("ups", NtfyToken.Identify(Secrets()[0])));
+    }
+
     [Theory]
     [InlineData(404)]
     [InlineData(403)]

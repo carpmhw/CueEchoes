@@ -70,7 +70,9 @@ public static partial class TokenEndpoints
                     // 識別碼已經精確指定目標，權限規則變更不應擋下緊急撤銷，因此不比對帳號版本。
                     target = now.Tokens.LastValue!.FirstOrDefault(t => t.Id == id);
                     return ChangeEndpoints.CheckTarget(now, username, version: null)
-                        ?? (target is null ? new Refusal(StatusCodes.Status409Conflict, "changed", "這枚 Token 已經不存在，請重新整理。") : null);
+                        ?? (target is null ? new Refusal(StatusCodes.Status409Conflict, "changed", "這枚 Token 已經不存在，請重新整理。")
+                            : target.Provisioned ? ChangeEndpoints.Protected("這枚 Token 由 ntfy 的設定檔維護，請修改設定檔。")
+                            : null);
                 },
                 () => ntfy.RevokeTokenAsync(username, target!.Value),
                 now => now.Tokens.State == ReadState.Ok && now.Tokens.LastValue!.All(t => t.Id != id))
