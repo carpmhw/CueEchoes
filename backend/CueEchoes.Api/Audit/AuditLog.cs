@@ -54,11 +54,12 @@ public sealed class AuditLog(IDbContextFactory<AdminDbContext> databases, IConfi
     }
 
     /// <summary>
-    /// 寫回結果，傳回是否成功。變更已經送出，因此失敗時不拋出例外，紀錄維持待處理並由畫面提醒核對。
+    /// 寫回結果，傳回是否成功。received 只用於測試通知。變更已經送出，因此失敗時不拋出例外，紀錄維持待處理並由畫面提醒核對。
     /// </summary>
-    public async Task<bool> CompleteAsync(AuditEntry entry, AuditOutcome outcome)
+    public async Task<bool> CompleteAsync(AuditEntry entry, AuditOutcome outcome, bool? received = null)
     {
         entry.Outcome = outcome;
+        entry.Received = received;
         entry.CompletedAt = time.GetUtcNow();
         try
         {

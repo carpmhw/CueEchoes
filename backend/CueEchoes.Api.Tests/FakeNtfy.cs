@@ -55,7 +55,10 @@ public sealed class FakeNtfy : IAsyncDisposable
         {
             fake.Requests.Enqueue((context.Request.Path + context.Request.QueryString, context.Request.Headers.Authorization));
             if (context.Request.Method != "GET")
-                fake.Writes.Enqueue($"{context.Request.Method} {context.Request.Path} {await new StreamReader(context.Request.Body).ReadToEndAsync()}");
+            {
+                context.Items["body"] = await new StreamReader(context.Request.Body).ReadToEndAsync();
+                fake.Writes.Enqueue($"{context.Request.Method} {context.Request.Path} {context.Items["body"]}");
+            }
             await fake.Respond(context);
         });
         await fake.app.StartAsync();

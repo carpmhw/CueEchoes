@@ -32,6 +32,14 @@ public sealed class AdminLab : IAsyncDisposable
 
     public string PasswordFile => Path.Combine(directory, "admin-password");
 
+    /// <summary>在暫存目錄寫入憑證檔並傳回路徑。</summary>
+    public string WriteSecret(string name, string content)
+    {
+        var path = Path.Combine(directory, name);
+        File.WriteAllText(path, content + "\n");
+        return path;
+    }
+
     public FakeTimeProvider Time { get; } = new(DateTimeOffset.UtcNow);
 
     /// <summary>上游替身；未指定時使用真正的用戶端。</summary>

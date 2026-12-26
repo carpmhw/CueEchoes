@@ -24,7 +24,7 @@ test('瀏覽器只連到後台，拿不到管理 Token', async ({ page, ntfy, ba
 
   await page.goto('/')
   await refreshUntil(page, '可以查看與修改')
-  for (const name of ['帳號', '主題與規則', '操作紀錄', '設定']) {
+  for (const name of ['帳號', '主題與規則', '測試通知', '操作紀錄', '設定']) {
     await page.getByRole('link', { name, exact: true }).first().click()
     await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
     await page.waitForLoadState('networkidle')

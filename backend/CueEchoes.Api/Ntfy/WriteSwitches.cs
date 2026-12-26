@@ -15,6 +15,7 @@ public sealed class WriteSwitches(IConfiguration configuration)
         ["tokens.others.create"] = "Writes:CreateToken",
         ["tokens.others.create-expiring"] = "Writes:CreateToken",
         ["tokens.others.revoke"] = "Writes:RevokeToken",
+        ["message.publish"] = "Writes:SendTest",
     };
 
     // 建構時全部讀取，設定值打錯會在啟動時就失敗，而不是等到操作時。

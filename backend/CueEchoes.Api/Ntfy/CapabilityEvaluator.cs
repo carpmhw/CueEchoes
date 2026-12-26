@@ -25,7 +25,11 @@ public enum ReadState
 /// <summary>
 /// 實際連線的一次唯讀探測結果。沒有取得回應時 Status 為 null，原因在 Failure；內容不是 JSON 時 Body 為 null。
 /// </summary>
-public sealed record ProbeResult(int? Status, JsonNode? Body, ReadState Failure = ReadState.Unreachable);
+public sealed record ProbeResult(int? Status, JsonNode? Body, ReadState Failure = ReadState.Unreachable)
+{
+    /// <summary>上游確定沒有執行：明確拒絕，或還沒送達就失敗。逾時、中斷與 5xx 都可能已經執行。</summary>
+    public bool NotExecuted => Status is >= 300 and < 500 || (Status is null && Failure is not (ReadState.Timeout or ReadState.Interrupted));
+}
 
 /// <summary>判定結果，可用時沒有 Reason。</summary>
 public sealed record ReadOutcome(ReadState State, string? Reason);

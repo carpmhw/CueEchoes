@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { createServer } from 'node:http'
+import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 interface Token {
@@ -25,6 +25,8 @@ export async function startFakeNtfy() {
     users: users as unknown,
     /** 目前所有的 Token，不分帳號。 */
     tokens: [] as Token[],
+    /** 訂閱者能否收到發布的訊息。 */
+    delivering: true,
     /** 收到變更後不處理也不回應，後台會等到逾時。 */
     silent: false,
     /** 收到的變更，格式為「方法 路徑」。 */
@@ -32,7 +34,7 @@ export async function startFakeNtfy() {
     requests: [] as { path: string; authorization?: string; userAgent?: string }[],
     /** 還原成正常狀態，供下一項測試使用。 */
     reset() {
-      Object.assign(ntfy, { healthy: true, offline: false, silent: false, users, tokens: [], writes: [], requests: [] })
+      Object.assign(ntfy, { healthy: true, offline: false, silent: false, delivering: true, users, tokens: [], writes: [], requests: [] })
     },
     /** 結束監聽；後台會保留連線，因此主動切斷。 */
     stop: () => new Promise<void>((resolve) => {
@@ -40,6 +42,15 @@ export async function startFakeNtfy() {
       server.closeAllConnections()
     }),
   }
+  const subscribers = new Set<{ topic: string; stream: ServerResponse }>()
+
+  /** 接受一則訊息，並推送給該主題的所有訂閱者。 */
+  function publish(message: { topic: string; message: string }) {
+    const event = { id: 'x', time: 1, event: 'message', ...message }
+    for (const { topic, stream } of subscribers) if (ntfy.delivering && topic === message.topic) stream.write(`${JSON.stringify(event)}\n`)
+    return event
+  }
+
   /** 建立時回傳明文，撤銷時依明文刪除。 */
   function applyToken(call: string, { token, label, expires }: Token) {
     if (call.startsWith('DELETE')) {
@@ -68,11 +79,20 @@ export async function startFakeNtfy() {
       ntfy.writes.push(call)
       if (ntfy.silent) return
       const body = JSON.parse(Buffer.concat(await request.toArray()).toString())
-      const reply = request.url === '/v1/users/tokens' ? applyToken(call, body) : apply(call, body)
+      const reply = request.url === '/' ? publish(body) : request.url === '/v1/users/tokens' ? applyToken(call, body) : apply(call, body)
       response.writeHead(200, { 'Content-Type': 'application/json' })
       return void response.end(JSON.stringify(reply ?? { success: true }))
     }
+    const topic = /^\/([\w-]+)\/json$/.exec(request.url!)?.[1]
+    if (topic) {
+      const subscriber = { topic, stream: response }
+      subscribers.add(subscriber)
+      response.on('close', () => subscribers.delete(subscriber))
+      return void response.write('{"id":"o","event":"open"}\n')
+    }
+    const manager = request.headers.authorization === `Bearer ${process.env.E2E_TOKEN}`
     const content: Record<string, unknown> = {
+      '/v1/account': manager ? { username: 'boss', role: 'admin' } : { username: 'cueechoes-test', role: 'user' },
       '/v1/health': { healthy: ntfy.healthy },
       '/v1/version': { version: '2.39.0', commit: '052c966', date: '' },
       '/v1/users': ntfy.users,

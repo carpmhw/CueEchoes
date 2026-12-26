@@ -1,17 +1,7 @@
-using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
-using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using System.Text.Json.Nodes;
-using CueEchoes.Api;
 using CueEchoes.ContractTests.Lab;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using static CueEchoes.ContractTests.Lab.LabHttp;
 
 namespace CueEchoes.ContractTests;
@@ -20,49 +10,24 @@ namespace CueEchoes.ContractTests;
 [Trait("Category", "Lab")]
 public sealed class AccessAdministrationTests : IAsyncLifetime
 {
-    private readonly string directory = Directory.CreateTempSubdirectory("cueechoes-contract-").FullName;
-    private readonly CapturedLog log = new();
     private NtfyLab lab = null!;
-    private WebApplication app = null!;
+    private AdminConsole console = null!;
     private HttpClient browser = null!;
 
-    /// <summary>啟動隔離的 ntfy 與後台並登入。Cookie 限定 HTTPS，因此使用臨時自簽憑證。</summary>
+    /// <summary>啟動隔離的 ntfy 與後台並登入，開放所有管理操作。</summary>
     public async Task InitializeAsync()
     {
         lab = await NtfyLab.StartAsync();
-        var password = lab.NewPassword();
-        File.WriteAllText(Path.Combine(directory, "password"), password);
-        File.WriteAllText(Path.Combine(directory, "token"), await lab.AddTokenByCliAsync(NtfyLab.AdminName, "cueechoes"));
-        var builder = AdminHost.CreateBuilder([
-            $"--Database:Path={Path.Combine(directory, "data", "admin.db")}", $"--Admin:PasswordFile={Path.Combine(directory, "password")}",
-            $"--Ntfy:Url={lab.Origin}", $"--Ntfy:TokenFile={Path.Combine(directory, "token")}",
+        console = await AdminConsole.StartAsync(lab,
             "--Writes:CreateUser=true", "--Writes:ResetPassword=true", "--Writes:DeleteUser=true", "--Writes:SetAccess=true", "--Writes:RemoveAccess=true",
-            "--Writes:CreateToken=true", "--Writes:RevokeToken=true"]);
-        builder.Logging.ClearProviders().AddProvider(log).AddFilter<CapturedLog>(null, LogLevel.Trace);
-        using var key = RSA.Create(2048);
-        var certificate = new CertificateRequest("CN=127.0.0.1", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
-            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate)));
-        app = AdminHost.Build(builder);
-        Assert.Null(await app.InitializeAsync());
-        await app.StartAsync();
-
-        browser = new HttpClient(new HttpClientHandler { ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator })
-        {
-            BaseAddress = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single()),
-        };
-        await RefreshTokenAsync();
-        (await browser.PostAsJsonAsync("/api/session", new { password })).EnsureSuccessStatusCode();
-        await RefreshTokenAsync();
+            "--Writes:CreateToken=true", "--Writes:RevokeToken=true");
+        browser = console.Browser;
     }
 
-    /// <summary>停止後台，刪除暫存資料與隔離環境。</summary>
+    /// <summary>停止後台並刪除隔離環境。</summary>
     public async Task DisposeAsync()
     {
-        browser.Dispose();
-        await app.DisposeAsync();
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        Directory.Delete(directory, recursive: true);
+        await console.DisposeAsync();
         await lab.DisposeAsync();
     }
 
@@ -140,8 +105,8 @@ public sealed class AccessAdministrationTests : IAsyncLifetime
         var audit = await browser.GetStringAsync("/api/audit");
         Assert.False(audit.Contains(retired) || audit.Contains(kept), "稽核含有明文。");
         // 先確認有收到建立 Token 的請求日誌，否則沒有明文並不代表安全。
-        Assert.True(log.Text.Contains($"/api/users/{name}/tokens"), "沒有收到請求日誌。");
-        Assert.False(log.Text.Contains(retired) || log.Text.Contains(kept), "後台日誌含有明文。");
+        Assert.True(console.Log.Contains($"/api/users/{name}/tokens"), "沒有收到請求日誌。");
+        Assert.False(console.Log.Contains(retired) || console.Log.Contains(kept), "後台日誌含有明文。");
         await lab.SaveReportAsync("tokens.jsonl");
     }
 
@@ -175,38 +140,4 @@ public sealed class AccessAdministrationTests : IAsyncLifetime
 
     /// <summary>直接從 ntfy 讀取的完整帳號與規則。</summary>
     private async Task<string> ReadUsersAsync() => (await SendAsync(lab.Admin, "GET", "/v1/users")).Body!.ToJsonString();
-
-    /// <summary>取得目前身分的防偽權杖。</summary>
-    private async Task RefreshTokenAsync()
-    {
-        var token = (string)(await browser.GetFromJsonAsync<JsonNode>("/api/session"))!["antiforgeryToken"]!;
-        browser.DefaultRequestHeaders.Remove("X-CSRF-TOKEN");
-        browser.DefaultRequestHeaders.Add("X-CSRF-TOKEN", token);
-    }
-}
-
-/// <summary>收集後台所有層級的日誌，包含連線元件的內容。</summary>
-internal sealed class CapturedLog : ILoggerProvider, ILogger
-{
-    private readonly ConcurrentQueue<string> lines = [];
-
-    public string Text => string.Join('\n', lines);
-
-    /// <summary>所有類別共用同一份紀錄。</summary>
-    public ILogger CreateLogger(string categoryName) => this;
-
-    /// <summary>不區分範圍。</summary>
-    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-    /// <summary>不在這裡篩選。</summary>
-    public bool IsEnabled(LogLevel logLevel) => true;
-
-    /// <summary>連同例外內容一起保存。</summary>
-    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-        lines.Enqueue($"{formatter(state, exception)} {exception}");
-
-    /// <summary>沒有需要釋放的資源。</summary>
-    public void Dispose()
-    {
-    }
 }

@@ -79,9 +79,7 @@ public sealed class ChangeService(NtfyObserver ntfy, WriteSwitches switches, Cap
     private async Task<(AuditOutcome, string)> ResolveAsync(Change change, ProbeResult reply)
     {
         var response = CapabilityEvaluator.Judge(manifest[change.Operation], reply);
-        var notExecuted = reply.Status is >= 300 and < 500
-            || (reply.Status is null && reply.Failure is not (ReadState.Timeout or ReadState.Interrupted));
-        if (notExecuted)
+        if (reply.NotExecuted)
             return (AuditOutcome.Failed, $"ntfy 沒有執行這項變更。{response.Reason}");
 
         if (change.Applied is null)

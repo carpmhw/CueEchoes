@@ -41,6 +41,7 @@ function healthy() {
         { id: 'tokens.others.change-expiry', title: '變更他人 Token 的到期時間', kind: 'write', enabled: false, reason: '上游沒有提供。', manual: 'cli-token' },
       ] as Capability[],
     },
+    '/api/test-notifications': { topics: ['lab-alerts', 'lab-home'], disabledReason: null as string | null },
     '/api/audit?unresolved=false': { entries: [] as unknown[], next: null as number | null },
     '/api/topics': [{ name: 'todo', description: '待辦提醒' }] as TopicNote[],
   }
@@ -64,7 +65,7 @@ export function useFakeServer({ authenticated = false } = {}) {
     /** 尚未完成的請求；指定 holdPath 時只影響該路徑，登入狀態不受影響。 */
     hold: undefined as Promise<void> | undefined,
     holdPath: '',
-    /** 帳號與規則變更的回應；函式可以直接丟出例外來模擬斷線。 */
+    /** 變更與測試通知的回應；函式可以直接丟出例外來模擬斷線。 */
     reply: (): Response => Response.json({ outcome: 'succeeded', trackingId: 'ABC123', message: '變更已生效，並已重新讀取確認。', auditSaved: true, secret: null }),
     /** 收到的變更內容。 */
     changes: [] as { call: string; body: unknown }[],
@@ -108,7 +109,7 @@ export function useFakeServer({ authenticated = false } = {}) {
       if (init.method === 'PUT') server.content['/api/topics'].push({ name, ...JSON.parse(init.body as string) })
       return new Response(null, { status: 204 })
     }
-    if (init.method !== 'GET' && /^\/api\/(users|acl)/.test(path)) {
+    if (init.method !== 'GET' && /^\/api\/(users|acl|test-notifications)/.test(path)) {
       server.changes.push({ call, body: init.body ? JSON.parse(init.body as string) : undefined })
       return server.reply()
     }

@@ -32,4 +32,7 @@ public sealed class AuditEntry
     public DateTimeOffset? CompletedAt { get; set; }
 
     public AuditOutcome Outcome { get; set; }
+
+    /// <summary>測試通知是否由測試接收端收到，其他操作為 null。不代表手機已顯示。</summary>
+    public bool? Received { get; set; }
 }

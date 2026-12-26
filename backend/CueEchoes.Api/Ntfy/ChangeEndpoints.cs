@@ -145,5 +145,5 @@ public static partial class ChangeEndpoints
     private static partial Regex UsernamePattern();
 
     [GeneratedRegex(@"\A[-_A-Za-z0-9]{1,64}\z")]
-    private static partial Regex TopicPattern();
+    internal static partial Regex TopicPattern();
 }

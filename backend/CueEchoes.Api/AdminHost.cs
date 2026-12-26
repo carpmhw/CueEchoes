@@ -77,11 +77,13 @@ public static class AdminHost
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1) }));
         });
         services.AddSingleton(CapabilityManifest.Load());
-        services.AddSingleton<INtfyAdminClient, NtfyAdminClient>();
+        services.AddSingleton<NtfyAdminClient>();
+        services.AddSingleton<INtfyAdminClient>(provider => provider.GetRequiredService<NtfyAdminClient>());
         services.AddSingleton<NtfyObserver>();
         services.AddSingleton<WriteSwitches>();
         services.AddSingleton<AuditLog>();
         services.AddSingleton<ChangeService>();
+        services.AddSingleton<TestNotificationService>();
         services.AddProblemDetails();
         // 缺少欄位或傳入 null 時在解析階段就回 400，端點不必逐一檢查。
         services.ConfigureHttpJsonOptions(options =>
@@ -97,9 +99,10 @@ public static class AdminHost
     public static WebApplication Build(WebApplicationBuilder builder)
     {
         var app = builder.Build();
-        // 提早建立，寫入開關或保留天數的設定值有誤時直接無法啟動。
+        // 提早建立，寫入開關、保留天數或測試主題的設定值有誤時直接無法啟動。
         app.Services.GetRequiredService<WriteSwitches>();
         app.Services.GetRequiredService<AuditLog>();
+        app.Services.GetRequiredService<TestNotificationService>();
         app.UseExceptionHandler();
         app.Use((context, next) =>
         {
@@ -128,6 +131,7 @@ public static class AdminHost
         app.MapOverviewEndpoints();
         app.MapChangeEndpoints();
         app.MapTokenEndpoints();
+        app.MapTestNotificationEndpoints();
         app.MapAuditEndpoints();
         app.MapTopicEndpoints();
         app.MapFallback("/api/{**path}", () => Results.NotFound());

@@ -41,6 +41,9 @@ namespace CueEchoes.Api.Identity.Migrations
                     b.Property<string>("Permission")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool?>("Received")
+                        .HasColumnType("INTEGER");
+
                     b.Property<long>("StartedAt")
                         .HasColumnType("INTEGER");
 

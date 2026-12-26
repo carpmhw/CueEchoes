@@ -1,0 +1,128 @@
+import type { VueWrapper } from '@vue/test-utils'
+import { beforeEach, expect, test } from 'vitest'
+import { useFakeServer, writes } from './testing/fakeServer'
+import { open, resetApp, settle } from './testing/openApp'
+
+beforeEach(resetApp)
+
+const accepted = {
+  topic: 'lab-home', published: 'accepted', publishReason: null as string | null, received: true, receiveReason: null as string | null, trackingId: 'ABC123', auditSaved: true,
+}
+
+/** 開啟測試頁並指定後台的回應。 */
+async function openTest(reply: () => Response) {
+  const server = useFakeServer({ authenticated: true })
+  server.reply = reply
+  return { server, ...await open('/test') }
+}
+
+/** 選擇主題並送出。 */
+async function send(app: VueWrapper) {
+  await app.get('input[value=lab-home]').setValue()
+  await app.get('main form').trigger('submit')
+  await settle()
+}
+
+const text = (app: VueWrapper) => app.get('main').text().replace(/\s+/g, ' ')
+
+test('只送出主題，分列伺服器與接收端的結果', async () => {
+  const { app, server } = await openTest(() => Response.json(accepted))
+  expect((app.get('main form').element as HTMLFormElement).checkValidity()).toBe(false)
+  await send(app)
+
+  expect(server.changes).toEqual([{ call: 'POST /api/test-notifications', body: { topic: 'lab-home' } }])
+  expect(document.activeElement?.textContent).toContain('lab-home 的測試結果')
+  const rows = app.findAll('main dl > div').map((row) => row.text())
+  expect(rows).toHaveLength(3)
+  expect(rows[0]).toMatch(/ntfy 伺服器.*已接受/)
+  expect(rows[1]).toMatch(/測試接收端.*已收到相同的測試碼/)
+  expect(rows[2]).toContain('無法得知手機是否顯示')
+  expect(text(app)).toContain('測試碼 ABC123')
+})
+
+test('接收端沒有收到時不宣稱送達', async () => {
+  const { app } = await openTest(() => Response.json({ ...accepted, received: false, receiveReason: '測試接收端在 10 秒內沒有收到這則訊息。' }))
+  await send(app)
+
+  expect(text(app)).toMatch(/已接受.*未驗證送達.*10 秒內沒有收到/)
+  expect(text(app)).not.toContain('已收到')
+})
+
+test('被拒絕時不要求查看手機', async () => {
+  const { app } = await openTest(() => Response.json({ ...accepted, published: 'rejected', publishReason: '發布缺少授權（HTTP 403）。', received: false, receiveReason: '訊息沒有送出，因此沒有等待收件。', auditSaved: false }))
+  await send(app)
+
+  expect(text(app)).toMatch(/沒有接受.*HTTP 403.*未驗證送達/)
+  expect(app.findAll('main dl > div')).toHaveLength(2)
+  expect(text(app)).toContain('沒有存入操作紀錄')
+})
+
+test.each([
+  ['斷線', () => { throw new TypeError('Failed to fetch') }],
+  ['代理逾時', () => new Response('<html>', { status: 504 })],
+  ['空白回應', () => new Response('')],
+])('%s時顯示未知而不是失敗，也不重送', async (_, reply) => {
+  const { app, server } = await openTest(reply)
+  await send(app)
+
+  expect(text(app)).toMatch(/結果未知.*測試可能已經送出.*未驗證送達/)
+  expect(text(app)).toContain('不代表沒有送出')
+  expect(app.get('main section a').attributes('href')).toBe('/audit')
+  expect(server.changes).toHaveLength(1)
+})
+
+test('超過次數時說明還要等多久，並收起上一次的結果', async () => {
+  const { app, server } = await openTest(() => Response.json(accepted))
+  await send(app)
+  server.reply = () => Response.json({ code: 'rate-limited', title: '每分鐘最多發送 5 次測試。' }, { status: 429, headers: { 'Retry-After': '17' } })
+  await send(app)
+
+  expect(app.get('main [role=alert]').text()).toContain('17 秒後')
+  expect(app.find('main section').exists()).toBe(false)
+})
+
+test('等待期間重複送出只會執行一次', async () => {
+  const { app, server } = await openTest(() => Response.json(accepted))
+  await app.get('input[value=lab-home]').setValue()
+  let release = () => {}
+  server.hold = new Promise((resolve) => { release = resolve })
+  await app.get('main form').trigger('submit')
+  await settle()
+  expect(app.get('main form button').text()).toBe('正在等待收件…')
+  await app.get('main form').trigger('submit')
+  release()
+  await settle()
+
+  expect(server.changes).toHaveLength(1)
+})
+
+test('等待期間改選主題後斷線，結果仍屬於送出的主題', async () => {
+  const { app, server } = await openTest(() => { throw new TypeError('Failed to fetch') })
+  await app.get('input[value=lab-home]').setValue()
+  let release = () => {}
+  server.hold = new Promise((resolve) => { release = resolve })
+  await app.get('main form').trigger('submit')
+  await settle()
+  await app.get('input[value=lab-alerts]').setValue()
+  release()
+  await settle()
+
+  expect(app.get('main section h2').text()).toContain('lab-home')
+})
+
+test('停用時顯示原因，沒有表單', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/test-notifications'].disabledReason = '部署設定 Writes:SendTest 尚未開放這項操作。'
+  const { app } = await open('/test')
+
+  expect(text(app)).toContain('Writes:SendTest')
+  expect(app.find('main form').exists()).toBe(false)
+})
+
+test('只開放測試通知時，總覽不說可以修改', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/capabilities'] = [{ ...writes[0]!, id: 'message.publish', title: '發布' }]
+  const { app } = await open('/')
+
+  expect(app.text()).toContain('唯讀管理可用')
+})

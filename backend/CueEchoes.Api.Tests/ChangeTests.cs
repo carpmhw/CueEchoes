@@ -85,13 +85,13 @@ public sealed class ChangeTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task 尚未提供的寫入操作不標示為可用()
+    public async Task 部署沒有開放的寫入操作不標示為可用()
     {
         var capabilities = (await GetAsync("/api/capabilities")).AsArray();
 
         Assert.Equal(["users.create", "users.password", "users.delete", "acl.set", "acl.remove"],
             capabilities.Where(c => (string?)c!["kind"] == "write" && (bool)c["enabled"]!).Select(c => (string)c!["id"]!));
-        Assert.Contains("後台尚未提供", (string?)capabilities.Single(c => (string?)c!["id"] == "message.publish")!["reason"]);
+        Assert.Contains("Writes:SendTest", (string?)capabilities.Single(c => (string?)c!["id"] == "message.publish")!["reason"]);
         // 上游本身不支援時保留原本的原因，否則管理員會以為改部署設定就能開放。
         Assert.Contains("CLI", (string?)capabilities.Single(c => (string?)c!["id"] == "users.role")!["reason"]);
     }
@@ -450,7 +450,7 @@ public sealed class ChangeTests : IAsyncLifetime
         Assert.False(lab.ReadDatabase().Contains(Secret), "資料庫含有密碼。");
         Assert.False(lab.Log.Text.Contains(Secret), "日誌含有密碼。");
         Assert.True(lab.ReadDatabase().Contains("users.password"), "應讀得到稽核內容。");
-        Assert.Equal(["action", "actor", "completedAt", "id", "outcome", "permission", "startedAt", "token", "topic", "trackingId", "username"],
+        Assert.Equal(["action", "actor", "completedAt", "id", "outcome", "permission", "received", "startedAt", "token", "topic", "trackingId", "username"],
             (await ListAuditAsync())[0]!.AsObject().Select(p => p.Key).Order());
     }
 

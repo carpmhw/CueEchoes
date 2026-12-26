@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -44,7 +46,7 @@ public interface INtfyAdminClient
 
 /// <summary>
 /// 只連到部署時指定的 ntfy。不跟隨重新導向、不使用系統代理，TLS 採預設驗證且無法關閉，
-/// 因此管理 Token 不會送到其他位置。
+/// 因此 Token 不會送到其他位置。測試通知也由這裡送出，使用各自的 Token，與管理 Token 分開。
 /// </summary>
 public sealed partial class NtfyAdminClient(IConfiguration configuration, TimeProvider time) : INtfyAdminClient, IDisposable
 {
@@ -61,7 +63,8 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
 
     private readonly string? origin = configuration["Ntfy:Url"];
 
-    private (string Token, ProbeResult Result, DateTimeOffset RetryAt)? rejection;
+    /// <summary>各憑證最近一次被拒絕的結果，以部署設定的名稱區分，測試憑證失效時不影響管理功能。</summary>
+    private readonly ConcurrentDictionary<string, (string Token, ProbeResult Result, DateTimeOffset RetryAt)> rejections = [];
 
     /// <summary>
     /// 檢查部署設定，傳回不可使用的原因。未設定時仍可啟動，後台只顯示診斷。
@@ -119,15 +122,36 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
     public Task<ProbeResult> RevokeTokenAsync(string username, string token) =>
         SendAsManagerAsync(HttpMethod.Delete, "/v1/users/tokens", new { username, token });
 
+    /// <summary>指定的 Token 屬於哪個帳號。回應含該帳號所有 Token 的明文，呼叫端不可保存或記錄。</summary>
+    public Task<ProbeResult> GetTokenOwnerAsync(string tokenSetting) =>
+        SendWithTokenAsync(tokenSetting, token => SendAsync(HttpMethod.Get, "/v1/account", null, token));
+
+    /// <summary>以發送專用的 Token 發布一則訊息。只有主題與文字，不開放其他欄位。</summary>
+    public Task<ProbeResult> PublishAsync(string tokenSetting, string topic, string title, string message) =>
+        SendWithTokenAsync(tokenSetting, token => SendAsync(HttpMethod.Post, "/", new { topic, title, message }, token));
+
+    /// <summary>以接收專用的 Token 開始訂閱，只會收到之後的訊息。成功時傳回訂閱，由呼叫端釋放。</summary>
+    public async Task<(ProbeResult Result, NtfySubscription? Subscription)> SubscribeAsync(string tokenSetting, string topic)
+    {
+        NtfySubscription? subscription = null;
+        var result = await SendWithTokenAsync(tokenSetting, token =>
+            SendAsync(HttpMethod.Get, $"/{topic}/json", null, token, response => subscription = new NtfySubscription(response)));
+        return (result, subscription);
+    }
+
     /// <summary>釋放連線。</summary>
     public void Dispose() => http.Dispose();
 
+    /// <summary>附上管理 Token。</summary>
+    private Task<ProbeResult> SendAsManagerAsync(HttpMethod method, string path, object? body = null) =>
+        SendWithTokenAsync("Ntfy:TokenFile", token => SendAsync(method, path, body, token));
+
     /// <summary>
-    /// 附上管理 Token。每次重新讀取檔案，更換 Token 後不必重新啟動；剛被拒絕的同一枚 Token 暫停送出，直接回報上次結果。
+    /// 讀取設定指定的 Token 後送出。每次重新讀取檔案，更換 Token 後不必重新啟動；剛被拒絕的同一枚 Token 暫停送出，直接回報上次結果。
     /// </summary>
-    private async Task<ProbeResult> SendAsManagerAsync(HttpMethod method, string path, object? body = null)
+    private async Task<ProbeResult> SendWithTokenAsync(string tokenSetting, Func<string, Task<ProbeResult>> send)
     {
-        if (configuration["Ntfy:TokenFile"] is not { Length: > 0 } tokenFile)
+        if (configuration[tokenSetting] is not { Length: > 0 } tokenFile)
             return new ProbeResult(null, null, ReadState.MissingToken);
         string token;
         try
@@ -141,20 +165,21 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
         // 誤放密碼或空檔時不送出，送了也只會消耗登入失敗額度。
         if (!TokenPattern().IsMatch(token))
             return new ProbeResult(null, null, ReadState.MissingToken);
-        if (rejection is { } last && last.Token == token && time.GetUtcNow() < last.RetryAt)
+        if (rejections.TryGetValue(tokenSetting, out var last) && last.Token == token && time.GetUtcNow() < last.RetryAt)
             return last.Result;
 
-        var result = await SendAsync(method, path, body, token);
+        var result = await send(token);
         // 403 不在此列：有效的 Token 要求修改管理員時也會得到 403，不代表憑證有問題。
-        rejection = result.Status is 401 or 429 ? (token, result, time.GetUtcNow() + RejectionPause) : null;
+        if (result.Status is 401 or 429)
+            rejections[tokenSetting] = (token, result, time.GetUtcNow() + RejectionPause);
         return result;
     }
 
     /// <summary>
     /// 送出一次請求並分類失敗原因，不重試。變更一定要有內容：連線中斷時 .NET 會自行重送沒有內容的請求，
-    /// 而且沒有關閉的選項，變更就可能執行好幾次。
+    /// 而且沒有關閉的選項，變更就可能執行好幾次。指定 keep 時，成功的回應保持開啟並交給它，不讀取內容。
     /// </summary>
-    private async Task<ProbeResult> SendAsync(HttpMethod method, string path, object? body, string? token)
+    private async Task<ProbeResult> SendAsync(HttpMethod method, string path, object? body, string? token, Action<HttpResponseMessage>? keep = null)
     {
         if (string.IsNullOrEmpty(origin))
             return new ProbeResult(null, null, ReadState.NotConfigured);
@@ -163,8 +188,16 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         try
         {
-            using var response = await http.SendAsync(request);
-            return new ProbeResult((int)response.StatusCode, Parse(await response.Content.ReadAsByteArrayAsync()));
+            var response = await http.SendAsync(request, keep is null ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead);
+            if (keep is not null && response.IsSuccessStatusCode)
+            {
+                keep(response);
+                return new ProbeResult((int)response.StatusCode, null);
+            }
+            // 訂閱只等標頭，HttpClient 的期限不包含之後的內容，因此另外限制。
+            using (response)
+            using (var deadline = new CancellationTokenSource(http.Timeout))
+                return new ProbeResult((int)response.StatusCode, Parse(await response.Content.ReadAsByteArrayAsync(deadline.Token)));
         }
         catch (TaskCanceledException)
         {
@@ -184,13 +217,13 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
 
     /// <summary>
     /// 上游或中間的代理可能回傳網頁，解析失敗時以 null 表示，由判定端標示格式不符。
-    /// JSON 固定為 UTF-8，直接解析位元組；標頭的字元集可能是 .NET 不認得的名稱，照著解碼會拋出例外。
+    /// JsonNode 到取值時才會因重複欄位拋出例外，因此在這裡就拒絕。JSON 固定為 UTF-8，直接解析位元組；標頭的字元集可能是 .NET 不認得的名稱，照著解碼會拋出例外。
     /// </summary>
-    private static JsonNode? Parse(byte[] content)
+    internal static JsonNode? Parse(byte[] content)
     {
         try
         {
-            return JsonNode.Parse(content);
+            return JsonNode.Parse(content, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false });
         }
         catch (JsonException)
         {
@@ -201,4 +234,35 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
     /// <summary>ntfy 的 Token 格式。</summary>
     [GeneratedRegex(@"\Atk_[-_A-Za-z0-9]{29}\z")]
     internal static partial Regex TokenPattern();
+}
+
+/// <summary>進行中的訂閱，釋放時中斷連線。</summary>
+public sealed class NtfySubscription(HttpResponseMessage response) : IDisposable
+{
+    private readonly StreamReader reader = new(response.Content.ReadAsStream());
+
+    /// <summary>
+    /// 等待下一個事件。期限到或連線中斷時 Status 為 null；內容不是 JSON 時 Body 為 null，由呼叫端略過。
+    /// 期限到之後不可再讀取。
+    /// </summary>
+    public async Task<ProbeResult> ReadAsync(CancellationToken deadline)
+    {
+        try
+        {
+            return await reader.ReadLineAsync(deadline) is { } line
+                ? new ProbeResult(StatusCodes.Status200OK, NtfyAdminClient.Parse(Encoding.UTF8.GetBytes(line)))
+                : new ProbeResult(null, null, ReadState.Interrupted);
+        }
+        catch (OperationCanceledException)
+        {
+            return new ProbeResult(null, null, ReadState.Timeout);
+        }
+        catch (IOException)
+        {
+            return new ProbeResult(null, null, ReadState.Interrupted);
+        }
+    }
+
+    /// <summary>中斷連線。</summary>
+    public void Dispose() => response.Dispose();
 }

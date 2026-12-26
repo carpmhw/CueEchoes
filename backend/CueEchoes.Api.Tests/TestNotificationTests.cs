@@ -1,0 +1,529 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Channels;
+using Microsoft.AspNetCore.Http;
+
+namespace CueEchoes.Api.Tests;
+
+/// <summary>以真正的連線確認測試通知只送固定內容，且只有當次測試碼相符才算收到。</summary>
+public sealed class TestNotificationTests : IAsyncLifetime
+{
+    private const string AdminToken = "tk_admin000000000000000000000000";
+    private const string PublisherToken = "tk_publisher00000000000000000000";
+    private const string SubscriberToken = "tk_subscriber0000000000000000000";
+
+    private static readonly string[] Topics = ["lab-alerts", "lab-home", "lab-nas", "lab-ups"];
+
+    private readonly AdminLab lab = new();
+
+    /// <summary>所有訂閱與其主題。和 ntfy 相同，每則訊息會送給該主題的所有訂閱者。</summary>
+    private readonly ConcurrentQueue<(string Path, Channel<string> Lines)> subscriptions = [];
+
+    /// <summary>後台已經中斷的訂閱數。</summary>
+    private int closed;
+
+    /// <summary>收到的發布內容。</summary>
+    private readonly List<JsonNode> published = [];
+
+    private FakeNtfy ntfy = null!;
+    private Browser browser = null!;
+    private string token = "";
+
+    /// <summary>發布後要推送給訂閱者的內容，預設是原樣送達。</summary>
+    private Func<JsonNode, IEnumerable<string>> deliver = message => [Event(message)];
+
+    /// <summary>各路徑要改用的回應。</summary>
+    private readonly Dictionary<string, Func<HttpContext, Task>> overrides = [];
+
+    public static TheoryData<string> AllTopics => [.. Topics];
+
+    /// <summary>設定四個測試主題、兩個一般帳號並登入。</summary>
+    public async Task InitializeAsync()
+    {
+        ntfy = await FakeNtfy.StartAsync();
+        ntfy.Respond = RespondAsync;
+        lab.Settings["Ntfy:Url"] = ntfy.Url;
+        lab.Settings["Ntfy:TokenFile"] = lab.WriteSecret("ntfy", AdminToken);
+        lab.Settings["TestNotifications:PublisherTokenFile"] = lab.WriteSecret("publisher", PublisherToken);
+        lab.Settings["TestNotifications:SubscriberTokenFile"] = lab.WriteSecret("subscriber", SubscriberToken);
+        for (var i = 0; i < Topics.Length; i++)
+            lab.Settings[$"TestNotifications:Topics:{i}"] = Topics[i];
+        lab.Settings["Writes:SendTest"] = "true";
+        await SignInAsync();
+    }
+
+    /// <summary>停止後台與替身。</summary>
+    public async Task DisposeAsync()
+    {
+        foreach (var (_, lines) in subscriptions)
+            lines.Writer.TryComplete();
+        await lab.DisposeAsync();
+        await ntfy.DisposeAsync();
+    }
+
+    [Theory]
+    [MemberData(nameof(AllTopics))]
+    public async Task 接收端收到相符的測試碼才確認送達(string topic)
+    {
+        var result = await SendAsync(topic);
+
+        Assert.Equal((topic, "accepted", true), ((string?)result["topic"], (string?)result["published"], (bool)result["received"]!));
+        var code = (string)result["trackingId"]!;
+        var message = Assert.Single(published);
+        Assert.Equal(["message", "title", "topic"], message.AsObject().Select(p => p.Key).Order());
+        Assert.Equal((topic, $"測試碼 {code}"), ((string?)message["topic"], (string?)message["message"]));
+
+        // 先訂閱再發布，兩者各用自己的憑證，管理 Token 不參與收發。
+        var probes = ntfy.Requests.Where(r => r.Path is "/" || r.Path.EndsWith("/json")).ToArray();
+        Assert.Equal([($"/{topic}/json", $"Bearer {SubscriberToken}"), ("/", $"Bearer {PublisherToken}")], probes);
+    }
+
+    [Theory]
+    [MemberData(nameof(AllTopics))]
+    public async Task 收到錯誤的測試碼時不確認送達(string topic)
+    {
+        deliver = message =>
+        [
+            Event(new JsonObject { ["topic"] = topic, ["message"] = "測試碼 000000000000" }),
+            // 內容含有測試碼但不完全相同，或來自其他主題，都不是當次送出的那一則。
+            Event(new JsonObject { ["topic"] = topic, ["message"] = $"轉寄：{message["message"]}" }),
+            Event(new JsonObject { ["topic"] = "other", ["message"] = (string?)message["message"] }),
+            """{"event":"keepalive"}""", "[]", "not json", """{"event":"message","event":"message"}""", """{"event":1}""",
+        ];
+
+        var result = await SendAsync(topic, wait: true);
+
+        Assert.Equal(("accepted", false), ((string?)result["published"], (bool)result["received"]!));
+        Assert.Contains("測試碼都不相符", (string?)result["receiveReason"]);
+    }
+
+    [Theory]
+    [MemberData(nameof(AllTopics))]
+    public async Task 等待逾時不確認送達(string topic)
+    {
+        deliver = _ => [];
+
+        var result = await SendAsync(topic, wait: true);
+
+        Assert.Equal(("accepted", false), ((string?)result["published"], (bool)result["received"]!));
+        Assert.Contains("10 秒內沒有收到", (string?)result["receiveReason"]);
+        Assert.Equal(("succeeded", false), await ReadAuditAsync());
+        // 訂閱不會自行結束，沒有中斷就會一直佔用 ntfy 的連線。
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref closed) == 1, TimeSpan.FromSeconds(5)), "訂閱沒有中斷。");
+    }
+
+    [Fact]
+    public async Task 訂閱被拒絕但內容停住時仍會放棄並發布()
+    {
+        overrides["/lab-alerts/json"] = async context =>
+        {
+            context.Response.StatusCode = 403;
+            await context.Response.WriteAsync("{");
+            await context.Response.Body.FlushAsync();
+            await Task.Delay(Timeout.Infinite, context.RequestAborted).ContinueWith(_ => { });
+        };
+
+        var result = await SendAsync("lab-alerts").WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.Equal(("accepted", false), ((string?)result["published"], (bool)result["received"]!));
+        Assert.Contains("逾時", (string?)result["receiveReason"]);
+    }
+
+    [Fact]
+    public async Task 沒有確認訂閱開始時不等待收件()
+    {
+        overrides["/lab-alerts/json"] = context => context.Response.WriteAsync("""{"event":"keepalive"}""" + "\n");
+
+        var result = await SendAsync("lab-alerts");
+
+        Assert.Equal(("accepted", false), ((string?)result["published"], (bool)result["received"]!));
+        Assert.Contains("沒有確認訂閱", (string?)result["receiveReason"]);
+    }
+
+    [Theory]
+    [MemberData(nameof(AllTopics))]
+    public async Task 上游離線時視為沒有送出(string topic)
+    {
+        overrides["/"] = overrides[$"/{topic}/json"] = context => { context.Abort(); return Task.CompletedTask; };
+        await GetViewAsync();
+        await ntfy.DisposeAsync();
+
+        // 剛查過的狀態仍可使用，因此會走到發送帳號的檢查才發現離線。
+        var response = await PostAsync(new { topic });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Contains("無法連線", (string?)(await response.Content.ReadFromJsonAsync<JsonNode>())!["title"]);
+        Assert.Empty(published);
+        Assert.Empty((await browser.Http.GetFromJsonAsync<JsonNode>("/api/audit"))!["entries"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task 四個主題發布逾時且沒有收到時結果都是未知且不重送()
+    {
+        // 逾時以實際時間計算，四個主題同時進行。
+        deliver = _ => [];
+        overrides["/"] = context => Task.Delay(Timeout.Infinite, context.RequestAborted).ContinueWith(_ => { });
+
+        var sending = Topics.Select(topic => PostAsync(new { topic })).ToArray();
+        await Task.WhenAny(Task.WhenAll(sending), Task.Delay(TimeSpan.FromSeconds(6)));
+        var results = await Task.WhenAll((await FinishAsync(Task.WhenAll(sending))).Select(ReadAsync));
+
+        Assert.All(results, result =>
+        {
+            Assert.Equal(("unknown", false), ((string?)result["published"], (bool)result["received"]!));
+            Assert.Contains("逾時", (string?)result["publishReason"]);
+        });
+        Assert.Equal(Topics, published.Select(m => (string?)m["topic"]).Order());
+        Assert.Equal(("unknown", false), await ReadAuditAsync());
+    }
+
+    [Fact]
+    public async Task 沒有收到發布回應但接收端收到時可以確認已接受()
+    {
+        overrides["/"] = context => { context.Abort(); return Task.CompletedTask; };
+
+        var result = await SendAsync("lab-alerts");
+
+        Assert.Equal(("accepted", true), ((string?)result["published"], (bool)result["received"]!));
+        Assert.Contains("接收端已經收到", (string?)result["publishReason"]);
+        Assert.Single(published);
+        Assert.Equal(("succeeded", true), await ReadAuditAsync());
+    }
+
+    [Theory]
+    [InlineData("{\"topic\":\"todo\"}")]
+    [InlineData("{\"topic\":\"LAB-ALERTS\"}")]
+    [InlineData("{\"topic\":\"lab-alerts,todo\"}")]
+    [InlineData("{\"topic\":\"\"}")]
+    [InlineData("{\"topic\":null}")]
+    [InlineData("{}")]
+    [InlineData("{\"topic\":\"lab-alerts\",\"message\":\"自訂內容\"}")]
+    [InlineData("{\"topic\":\"lab-alerts\",\"click\":\"https://example.com\"}")]
+    [InlineData("{\"topic\":\"lab-alerts\",\"attach\":\"https://example.com/a.png\"}")]
+    [InlineData("{\"topic\":\"lab-alerts\",\"actions\":[]}")]
+    [InlineData("{\"topic\":\"lab-alerts\",\"url\":\"http://169.254.169.254\"}")]
+    [InlineData("[]")]
+    public async Task 非清單主題或額外欄位都拒絕且不連到上游(string body)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/test-notifications")
+        {
+            Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
+            Headers = { { "X-CSRF-TOKEN", token } },
+        };
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await browser.Http.SendAsync(request)).StatusCode);
+
+        Assert.Empty(ntfy.Requests);
+    }
+
+    [Fact]
+    public async Task 一分鐘內第六次回429且不發布()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await PostAsync(new { topic = "lab-alerts" })).StatusCode);
+            lab.Time.Advance(TimeSpan.FromSeconds(10));
+        }
+
+        // 第一次在 50 秒前，還要等 10 秒。登出後重新登入也不會重新計算。
+        await browser.SendAsync("DELETE", "/api/session", token);
+        await LogInAsync();
+        var sixth = await PostAsync(new { topic = "lab-home" });
+        Assert.Equal(HttpStatusCode.TooManyRequests, sixth.StatusCode);
+        Assert.Equal(TimeSpan.FromSeconds(10), sixth.Headers.RetryAfter!.Delta);
+        Assert.Equal(5, published.Count);
+
+        lab.Time.Advance(TimeSpan.FromSeconds(10));
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(new { topic = "lab-home" })).StatusCode);
+        // 只空出一次額度，不會在整分鐘時全部恢復。
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await PostAsync(new { topic = "lab-home" })).StatusCode);
+        Assert.Equal(6, published.Count);
+    }
+
+    [Fact]
+    public async Task 同時送出六次也只發布五次()
+    {
+        var responses = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => PostAsync(new { topic = "lab-alerts" })));
+
+        Assert.Single(responses, r => r.StatusCode == HttpStatusCode.TooManyRequests);
+        Assert.Equal(5, published.Count);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("invalid")]
+    [InlineData("rejected")]
+    [InlineData("admin")]
+    [InlineData("denied")]
+    public async Task 接收端不能使用時仍發布但說明沒有驗證送達(string problem)
+    {
+        var expected = problem switch
+        {
+            "missing" or "invalid" => "TestNotifications:SubscriberTokenFile",
+            "rejected" => "HTTP 401",
+            "admin" => "屬於管理員",
+            _ => "HTTP 403",
+        };
+        if (problem == "missing")
+            lab.Settings["TestNotifications:SubscriberTokenFile"] = "";
+        if (problem == "invalid")
+            lab.WriteSecret("subscriber", "not a token");
+        if (problem == "rejected")
+            lab.WriteSecret("subscriber", "tk_revoked0000000000000000000000");
+        if (problem == "admin")
+            lab.WriteSecret("subscriber", AdminToken);
+        if (problem == "denied")
+            overrides["/lab-alerts/json"] = context => { context.Response.StatusCode = 403; return Task.CompletedTask; };
+        await SignInAsync();
+
+        var result = await SendAsync("lab-alerts");
+
+        Assert.Equal(("accepted", false), ((string?)result["published"], (bool)result["received"]!));
+        Assert.Contains(expected, (string?)result["receiveReason"]);
+        Assert.Single(published);
+    }
+
+    [Theory]
+    [InlineData("missing", "TestNotifications:PublisherTokenFile")]
+    [InlineData("rejected", "HTTP 401")]
+    [InlineData("admin", "屬於管理員")]
+    public async Task 發送帳號不符要求時不發布(string problem, string expected)
+    {
+        lab.WriteSecret("publisher", problem switch { "missing" => "", "rejected" => "tk_revoked0000000000000000000000", _ => AdminToken });
+
+        var response = await PostAsync(new { topic = "lab-alerts" });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Contains(expected, (string?)(await response.Content.ReadFromJsonAsync<JsonNode>())!["title"]);
+        Assert.Empty(published);
+    }
+
+    [Fact]
+    public async Task 被拒絕的測試憑證一分鐘內不再送出()
+    {
+        lab.WriteSecret("publisher", "tk_revoked0000000000000000000000");
+
+        await PostAsync(new { topic = "lab-alerts" });
+        await PostAsync(new { topic = "lab-alerts" });
+
+        // ntfy 對每個位址只容許約 30 次驗證失敗，用完會影響同一台主機的其他服務。
+        Assert.Single(ntfy.Requests, r => r.Authorization == "Bearer tk_revoked0000000000000000000000");
+        // 管理 Token 分開計算，不受影響。
+        Assert.Equal(200, (int)(await browser.SendAsync("GET", "/api/status")).StatusCode);
+    }
+
+    [Fact]
+    public async Task 發布被拒絕時不等待收件()
+    {
+        overrides["/"] = context => { context.Response.StatusCode = 403; return context.Response.WriteAsync("""{"code":40301}"""); };
+
+        var result = await SendAsync("lab-alerts");
+
+        Assert.Equal(("rejected", false), ((string?)result["published"], (bool)result["received"]!));
+        Assert.Contains("HTTP 403", (string?)result["publishReason"]);
+        Assert.Equal(("failed", false), await ReadAuditAsync());
+    }
+
+    [Fact]
+    public async Task 等待期間接收端斷線時說明原因()
+    {
+        deliver = _ => { subscriptions.Single().Lines.Writer.Complete(); return []; };
+
+        var result = await SendAsync("lab-alerts");
+
+        Assert.False((bool)result["received"]!);
+        Assert.Contains("中斷", (string?)result["receiveReason"]);
+    }
+
+    [Fact]
+    public async Task 稽核寫不進去時不發布()
+    {
+        lab.ExecuteSql("DROP TABLE AuditEntries");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await PostAsync(new { topic = "lab-alerts" })).StatusCode);
+
+        Assert.Empty(published);
+    }
+
+    [Fact]
+    public async Task 稽核只有發送帳號主題與結果且各處都沒有憑證()
+    {
+        var result = await SendAsync("lab-alerts");
+        var audit = await browser.Http.GetStringAsync("/api/audit");
+        var entry = JsonNode.Parse(audit)!["entries"]![0]!;
+
+        Assert.Equal(("message.publish", "probe-sender", "lab-alerts", "succeeded", (string?)result["trackingId"], true),
+            ((string?)entry["action"], (string?)entry["username"], (string?)entry["topic"], (string?)entry["outcome"], (string?)entry["trackingId"], (bool)entry["received"]!));
+        // 帳號資料的回應含有明文 Token，因此也檢查替身回傳的那一枚。
+        foreach (var secret in new[] { AdminToken, PublisherToken, SubscriberToken, "tk_listed00000000000000000000000" })
+            Assert.False(new[] { audit, result.ToJsonString(), lab.ReadDatabase(), lab.Log.Text }.Any(text => text.Contains(secret)), "找得到明文憑證。");
+        Assert.DoesNotContain("測試碼 ", lab.ReadDatabase());
+    }
+
+    [Theory]
+    [InlineData("Writes:SendTest", "Writes:SendTest")]
+    [InlineData("TestNotifications:Topics", "TestNotifications:Topics")]
+    [InlineData("version", "版本")]
+    public async Task 沒有開放或無法驗證上游時停用並說明原因(string problem, string reason)
+    {
+        if (problem == "version")
+            overrides["/v1/version"] = context => context.Response.WriteAsync("""{"version":"2.40.0","commit":"052c966","date":""}""");
+        foreach (var key in lab.Settings.Keys.Where(k => k.StartsWith(problem)).ToArray())
+            lab.Settings.Remove(key);
+        await SignInAsync();
+
+        Assert.Contains(reason, (string?)(await GetViewAsync())["disabledReason"]);
+
+        var response = await PostAsync(new { topic = "lab-alerts" });
+        Assert.Equal(problem == "TestNotifications:Topics" ? HttpStatusCode.BadRequest : HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Empty(published);
+    }
+
+    [Fact]
+    public async Task 查詢只傳回可選的主題()
+    {
+        var view = await GetViewAsync();
+
+        Assert.Equal(["disabledReason", "topics"], view.AsObject().Select(p => p.Key).Order());
+        Assert.Equal(Topics, view["topics"]!.AsArray().Select(t => (string)t!));
+        Assert.Null(view["disabledReason"]);
+    }
+
+    [Theory]
+    [InlineData("lab-*")]
+    [InlineData("lab/json")]
+    [InlineData("")]
+    public async Task 測試主題設定有誤時拒絕啟動(string topic)
+    {
+        lab.Settings["TestNotifications:Topics:0"] = topic;
+
+        Assert.Contains("TestNotifications:Topics", (await Assert.ThrowsAsync<InvalidOperationException>(lab.StartAsync)).Message);
+    }
+
+    [Fact]
+    public async Task 未登入或沒有防偽權杖時不發布()
+    {
+        Assert.Equal(HttpStatusCode.Unauthorized, (await lab.Open().SendAsync("GET", "/api/test-notifications")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await lab.Open().SendAsync("POST", "/api/test-notifications", token, new { topic = "lab-alerts" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await browser.SendAsync("POST", "/api/test-notifications", null, new { topic = "lab-alerts" })).StatusCode);
+        Assert.Empty(ntfy.Requests);
+    }
+
+    /// <summary>ntfy 推送的一則訊息。</summary>
+    private static string Event(JsonNode message) =>
+        new JsonObject { ["id"] = "x", ["event"] = "message", ["topic"] = (string?)message["topic"], ["message"] = (string?)message["message"] }.ToJsonString();
+
+    /// <summary>依憑證與路徑回應，訂閱會保持連線直到後台離開。</summary>
+    private async Task RespondAsync(HttpContext context)
+    {
+        var path = context.Request.Path.Value!;
+        if (path == "/")
+        {
+            var message = JsonNode.Parse((string)context.Items["body"]!)!;
+            lock (published)
+                published.Add(message);
+            foreach (var line in deliver(message))
+                foreach (var (_, lines) in subscriptions.Where(s => s.Path == $"/{message["topic"]}/json"))
+                    lines.Writer.TryWrite(line);
+        }
+        if (overrides.TryGetValue(path, out var respond))
+        {
+            await respond(context);
+            return;
+        }
+        if (path == "/v1/account")
+        {
+            var (name, role) = (string?)context.Request.Headers.Authorization switch
+            {
+                $"Bearer {PublisherToken}" => ("probe-sender", "user"),
+                $"Bearer {SubscriberToken}" => ("probe-receiver", "user"),
+                $"Bearer {AdminToken}" => ("boss", "admin"),
+                _ => ("", ""),
+            };
+            context.Response.StatusCode = role == "" ? 401 : 200;
+            await context.Response.WriteAsync($$"""{"username":"{{name}}","role":"{{role}}","tokens":[{"token":"tk_listed00000000000000000000000"}]}""");
+        }
+        else if (path.EndsWith("/json"))
+        {
+            var lines = Channel.CreateUnbounded<string>();
+            subscriptions.Enqueue((path, lines));
+            await context.Response.WriteAsync("""{"id":"o","event":"open"}""" + "\n");
+            await context.Response.Body.FlushAsync();
+            try
+            {
+                await foreach (var line in lines.Reader.ReadAllAsync(context.RequestAborted))
+                {
+                    await context.Response.WriteAsync(line + "\n");
+                    await context.Response.Body.FlushAsync();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                Interlocked.Increment(ref closed);
+            }
+        }
+        else if (path == "/")
+            await context.Response.WriteAsync("""{"id":"x","time":1,"event":"message","topic":"t","message":"m"}""");
+        else
+            await FakeNtfy.RespondNormally(context);
+    }
+
+    /// <summary>啟動並登入，重複呼叫代表重新啟動；清除啟動期間的請求。</summary>
+    private async Task SignInAsync()
+    {
+        Assert.Null(await lab.StartAsync());
+        await LogInAsync();
+        ntfy.Requests.Clear();
+    }
+
+    /// <summary>以新的瀏覽器登入。</summary>
+    private async Task LogInAsync()
+    {
+        browser = lab.Open();
+        Assert.Equal(HttpStatusCode.NoContent, (await browser.LoginAsync(AdminLab.Password)).StatusCode);
+        token = await browser.GetTokenAsync();
+    }
+
+    /// <summary>送出要求。</summary>
+    private Task<HttpResponseMessage> PostAsync(object body) => browser.SendAsync("POST", "/api/test-notifications", token, body);
+
+    /// <summary>送出並取得結果。wait 時持續推進時間，直到等待收件的期限過去。</summary>
+    private async Task<JsonNode> SendAsync(string topic, bool wait = false)
+    {
+        var sending = PostAsync(new { topic });
+        while (wait && !sending.IsCompleted && published.Count == 0)
+            await Task.Delay(10);
+        return await ReadAsync(wait ? await FinishAsync(sending) : await sending);
+    }
+
+    /// <summary>推進可控制的時間直到完成。</summary>
+    private async Task<T> FinishAsync<T>(Task<T> pending)
+    {
+        while (!pending.IsCompleted)
+        {
+            // 先讓已經推送的訊息被讀取，再推進時間。
+            await Task.Delay(50);
+            lab.Time.Advance(TimeSpan.FromSeconds(1));
+        }
+        return await pending;
+    }
+
+    /// <summary>送出後一律回 200，結果在內容中。</summary>
+    private static async Task<JsonNode> ReadAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<JsonNode>())!;
+    }
+
+    /// <summary>可選的主題與停用原因。</summary>
+    private async Task<JsonNode> GetViewAsync() => (await browser.Http.GetFromJsonAsync<JsonNode>("/api/test-notifications"))!;
+
+    /// <summary>最近一筆稽核的結果與收件狀態。</summary>
+    private async Task<(string?, bool?)> ReadAuditAsync()
+    {
+        var entry = (await browser.Http.GetFromJsonAsync<JsonNode>("/api/audit"))!["entries"]![0]!;
+        return ((string?)entry["outcome"], (bool?)entry["received"]);
+    }
+}

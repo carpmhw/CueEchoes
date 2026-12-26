@@ -19,6 +19,10 @@ export type AccountChange =
   | { kind: 'set'; user: NtfyUser; rule?: AccessRule }
   | { kind: 'remove'; user: NtfyUser; rule: AccessRule }
 
+/** 沒有收到後台自己的回應，因此不知道操作是否已經執行。 */
+export const isUnanswered = (error: unknown) =>
+  error instanceof ApiError && (error.status === 0 || error.code === 'invalid-response' || (error.status >= 500 && !error.detail))
+
 /**
  * 送出一次變更，不重試。沒有收到後台自己的回應時，變更可能已經執行，因此回報未知而不是失敗；
  * 後台明確拒絕時才拋出例外，由表單顯示原因。
@@ -29,8 +33,7 @@ export async function submitChange(method: string, path: string, body?: unknown)
     // 前方的代理可能以成功狀態回傳空白內容。
     if (result) return result
   } catch (error) {
-    const unanswered = error instanceof ApiError && (error.status === 0 || error.code === 'invalid-response' || (error.status >= 500 && !error.detail))
-    if (!unanswered) throw error
+    if (!isUnanswered(error)) throw error
   }
   return { outcome: 'unknown', trackingId: null, message: '沒有收到後台的回應，無法確認這項變更是否執行。', auditSaved: true, secret: null }
 }

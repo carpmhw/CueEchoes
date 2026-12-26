@@ -19,6 +19,8 @@ interface AuditEntry {
   token: string | null
   startedAt: string
   completedAt: string | null
+  /** 測試通知是否由測試接收端收到，其他操作為 null。 */
+  received: boolean | null
   outcome: 'pending' | 'succeeded' | 'failed' | 'unknown'
 }
 
@@ -30,6 +32,7 @@ interface AuditPage {
 const actions: Record<string, string> = {
   'users.create': '建立帳號', 'users.password': '重設密碼', 'users.delete': '刪除帳號', 'acl.set': '設定規則', 'acl.remove': '移除規則',
   'tokens.others.create': '建立不到期的 Token', 'tokens.others.create-expiring': '建立會到期的 Token', 'tokens.others.revoke': '撤銷 Token',
+  'message.publish': '發送測試通知',
 }
 const outcomes = {
   succeeded: { tone: 'good', label: '成功' },
@@ -76,7 +79,7 @@ async function loadMore() {
   </label>
   <template v-if="data">
     <p v-if="data.onlyUnresolved && data.entries.length" class="mb-3">
-      這些操作可能已經生效。請到<RouterLink to="/accounts" class="text-primary underline underline-offset-4">帳號</RouterLink>核對現況，再決定是否重做。紀錄會保留原樣，不會因為核對過而改變。
+      這些操作可能已經生效。請到<RouterLink to="/accounts" class="text-primary underline underline-offset-4">帳號</RouterLink>核對現況，再決定是否重做；測試通知直接重新測試即可。紀錄會保留原樣，不會因為核對過而改變。
     </p>
     <p v-if="data.entries.length === 0">{{ data.onlyUnresolved ? '沒有需要核對的項目。' : '還沒有任何操作。' }}</p>
     <ul v-else>
@@ -94,6 +97,7 @@ async function loadMore() {
             <StateMark :tone="outcomes[entry.outcome].tone" />
             {{ outcomes[entry.outcome].label }}
           </p>
+          <p v-if="entry.received !== null">{{ entry.received ? '測試接收端已收到' : '未驗證送達' }}</p>
         </div>
         <div class="text-muted-foreground sm:text-right">
           <p class="tabular-nums"><time :datetime="entry.startedAt">{{ formatTime(entry.startedAt) }}</time></p>
