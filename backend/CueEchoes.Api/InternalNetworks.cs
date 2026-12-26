@@ -15,10 +15,16 @@ public static class InternalNetworks
     public static IPNetwork[] Read(IConfiguration configuration, string key) =>
         [.. (configuration.GetSection(key).Get<string[]>() ?? []).Where(source => source.Length > 0).Select(source => Parse(source, key, Ranges))];
 
-    /// <summary>讀取以逗號分隔的清單，private 代表所有內網範圍。沒有設定時傳回空清單。</summary>
-    public static IPNetwork[] ReadList(IConfiguration configuration, string key) =>
-        [.. (configuration[key] ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+    /// <summary>只有未設定或空字串才不限制來源。保留空項目交給網段驗證，避免誤填時停用限制。</summary>
+    public static IPNetwork[] ReadList(IConfiguration configuration, string key)
+    {
+        var value = configuration[key];
+        if (string.IsNullOrEmpty(value))
+            return [];
+
+        return [.. value.Split(',', StringSplitOptions.TrimEntries)
             .SelectMany(source => source == "private" ? Ranges : [Parse(source, key, [.. Ranges, Shared])])];
+    }
 
     /// <summary>解析單一網段，必須完全位於允許的範圍內。</summary>
     private static IPNetwork Parse(string source, string key, IPNetwork[] ranges) =>

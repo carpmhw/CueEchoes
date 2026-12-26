@@ -95,6 +95,10 @@ CUEECHOES_TLS_KEY=/run/secrets/tls.key
 CUEECHOES_ALLOWED_SOURCES=192.168.1.0/24,100.64.0.0/10
 ```
 
+直接 HTTPS 的 Compose 在 `CUEECHOES_ALLOWED_SOURCES` 未設定或為空字串時會傳入 `private`。若直接設定後端的 `Access:AllowedSources`，未設定或空字串代表後台不額外限制來源。
+
+每項前後可以留空白，例如 `private, 100.64.0.0/10`。後台收到純空白、只有逗號或含空項目的清單（例如 `,private`、`private,`、`private,,100.64.0.0/10`、`private, ,100.64.0.0/10`）會拒絕啟動，並在日誌指出 `Access:AllowedSources`。
+
 > [!IMPORTANT]
 > - Docker 發布的埠不受 `ufw` 的一般規則限制。需要以防火牆阻擋時，依 [Docker 的說明](https://docs.docker.com/engine/network/packet-filtering-firewalls/)設定 `DOCKER-USER`。
 > - 不要綁定 IPv6 位址，也不要使用 rootless Docker。兩者可能讓所有連線看起來都來自內網，來源限制與登入限流會失效。
@@ -198,6 +202,8 @@ docker compose up -d --wait
 - ntfy 的資料要另外備份。
 
 ## 升級
+
+停止後台前，先檢查來源清單，移除多餘的逗號與空項目。若沒有留下有效項目，請明確填入 `private` 或允許的網段，並確認管理員的位址在允許範圍內。
 
 ```bash
 ./data.sh backup ~/cueechoes-before-upgrade --keep-stopped

@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 using CueEchoes.Api.Ntfy;
 using static CueEchoes.Api.Tests.StubNtfyClient;
@@ -36,8 +38,11 @@ public sealed class TokenTests : IAsyncLifetime
     public async Task DisposeAsync() => await lab.DisposeAsync();
 
     [Fact]
-    public async Task 清單只有遮罩識別與到期資訊()
+    public async Task 清單每筆只含六個允許欄位且不回傳明文()
     {
+        var managed = ntfy.Tokens.Body![1]!.AsObject();
+        managed["provisioned"] = true;
+        managed.Remove("last_access");
         var secrets = Secrets();
         var response = await browser.SendAsync("GET", "/api/users/ups/tokens");
         var text = await response.Content.ReadAsStringAsync();
@@ -45,11 +50,21 @@ public sealed class TokenTests : IAsyncLifetime
 
         Assert.True(response.Headers.CacheControl!.NoStore);
         Assert.False(secrets.Any(text.Contains), "清單含有明文。");
-        Assert.Equal(["expiresAt", "id", "label", "lastAccessAt", "masked", "provisioned"], items[0]!.AsObject().Select(p => p.Key).Order());
-        Assert.Equal(("nas-backup", $"tk_…{secrets[0][^4..]}", DateTimeOffset.FromUnixTimeSeconds(1900000000)),
-            ((string?)items[0]!["label"], (string?)items[0]!["masked"], (DateTimeOffset)items[0]!["expiresAt"]!));
+        Assert.Equal(2, items.Count);
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i]!.AsObject();
+            Assert.Equal(["expiresAt", "id", "label", "lastAccessAt", "masked", "provisioned"], item.Select(p => p.Key).Order());
+            Assert.Equal($"tk_…{secrets[i][^4..]}", (string?)item["masked"]);
+            Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(secrets[i]))), (string?)item["id"]);
+        }
+        Assert.False((bool)items[0]!["provisioned"]!);
+        Assert.True((bool)items[1]!["provisioned"]!);
+        Assert.Equal("nas-backup", (string?)items[0]!["label"]);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1900000000), (DateTimeOffset)items[0]!["expiresAt"]!);
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1766640000), (DateTimeOffset)items[0]!["lastAccessAt"]!);
         Assert.Null(items[1]!["expiresAt"]);
+        Assert.Null(items[1]!["lastAccessAt"]);
         Assert.Equal(["ups"], ntfy.TokenQueries);
     }
 
@@ -241,9 +256,9 @@ public sealed class TokenTests : IAsyncLifetime
         await RevokeAsync("ups", NtfyToken.Identify(Secrets()[0]));
         var audit = await browser.Http.GetStringAsync("/api/audit");
 
-        Assert.Contains("nas tk_…", (string?)JsonNode.Parse(list)!["tokens"]!["lastValue"]![0]!["label"]);
-        Assert.Contains("nas tk_…", (string?)JsonNode.Parse(audit)!["entries"]![0]!["token"]);
         Assert.False(new[] { list, audit, lab.ReadDatabase(), lab.Log.Text }.Any(text => text.Contains(leaked)), "用途中的明文沒有遮罩。");
+        Assert.Equal("nas tk_…", (string?)JsonNode.Parse(list)!["tokens"]!["lastValue"]![0]!["label"]);
+        Assert.Contains("nas tk_…", (string?)JsonNode.Parse(audit)!["entries"]![0]!["token"]);
     }
 
     [Theory]

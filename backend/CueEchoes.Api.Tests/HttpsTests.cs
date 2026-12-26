@@ -135,6 +135,7 @@ public sealed class HttpsTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData(null, "203.0.113.5", 200)]
     [InlineData("", "203.0.113.5", 200)]
     [InlineData("private", "192.168.1.20", 200)]
     [InlineData("private", "::ffff:192.168.1.20", 200)]
@@ -142,12 +143,16 @@ public sealed class HttpsTests : IAsyncLifetime
     [InlineData("private", "100.64.0.5", 403)]
     [InlineData("private, 100.64.0.0/10", "100.64.0.5", 200)]
     [InlineData("private, 100.64.0.0/10", "192.168.1.20", 200)]
+    [InlineData(" private , 100.64.0.0/10 ", "192.168.1.20", 200)]
+    [InlineData(" private , 100.64.0.0/10 ", "100.64.0.5", 200)]
+    [InlineData(" private , 100.64.0.0/10 ", "203.0.113.5", 403)]
     [InlineData("192.168.1.0/24", "192.168.1.20", 200)]
     [InlineData("192.168.1.0/24", "192.168.2.20", 403)]
     [InlineData("192.168.1.0/24", "127.0.0.1", 200)]
-    public async Task 只有允許的來源可以使用(string allowed, string source, int expected)
+    public async Task 只有允許的來源可以使用(string? allowed, string source, int expected)
     {
-        lab.Settings["Access:AllowedSources"] = allowed;
+        if (allowed is not null)
+            lab.Settings["Access:AllowedSources"] = allowed;
         Assert.Null(await lab.StartAsync());
 
         foreach (var path in new[] { "/api/session", "/", "/login", "/healthz" })
@@ -176,6 +181,12 @@ public sealed class HttpsTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("   ")]
+    [InlineData(",")]
+    [InlineData(",private")]
+    [InlineData("private,")]
+    [InlineData("private,,100.64.0.0/10")]
+    [InlineData("private,  ,100.64.0.0/10")]
     [InlineData("intranet")]
     [InlineData("0.0.0.0/0")]
     [InlineData("192.0.0.0/8")]
