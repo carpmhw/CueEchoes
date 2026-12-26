@@ -1,0 +1,210 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using CueEchoes.ContractTests.Lab;
+using static CueEchoes.ContractTests.Lab.LabHttp;
+
+namespace CueEchoes.ContractTests;
+
+/// <summary>以交付的映像與部署檔演練停機、重啟、升級失敗與回復。</summary>
+[Trait("Category", "Deployment")]
+public sealed class DeploymentTests(LabImage image) : IClassFixture<LabImage>, IAsyncLifetime
+{
+    private NtfyLab ntfy = null!;
+    private DeploymentLab? admin;
+
+    /// <summary>後台由各測試以不同方式部署。</summary>
+    public async Task InitializeAsync() => ntfy = await NtfyLab.StartAsync();
+
+    /// <summary>先移除後台，ntfy 的網路才能刪除。</summary>
+    public async Task DisposeAsync()
+    {
+        if (admin is not null)
+            await admin.DisposeAsync();
+        await ntfy.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task 只能從Nginx以HTTPS使用且停止後台不影響通知()
+    {
+        admin = await DeploymentLab.StartAsync(ntfy, image.Name);
+        using var browser = new AdminBrowser(admin.Entrance);
+        await browser.SignInAsync(admin.Password);
+        Assert.True((bool)(await browser.GetFromJsonAsync<JsonNode>("/api/status"))!["manageable"]!);
+        Assert.Contains("CueEchoes", await browser.GetStringAsync("/login"));
+        Assert.Equal(HttpStatusCode.MovedPermanently, (await browser.GetAsync(admin.PlainEntrance)).StatusCode);
+
+        // 直接連到主機埠，或從 ntfy 所在的網路冒充代理，都不能使用。
+        var direct = await browser.GetAsync($"http://127.0.0.1:{admin.Port}/api/session");
+        Assert.Equal(HttpStatusCode.BadRequest, direct.StatusCode);
+        Assert.False(direct.Headers.Contains("Set-Cookie"));
+        Assert.Contains("400 Bad Request", await ntfy.TryFetchAsync("http://cueechoes:8080/api/session", "X-Forwarded-Proto: https", "X-Forwarded-For: 127.0.0.1"));
+
+        Assert.Equal("1654 true [ALL] false", await admin.InspectAsync("{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.Privileged}}"));
+        Assert.Equal("127.0.0.1 ", await admin.InspectAsync("{{range .HostConfig.PortBindings}}{{range .}}{{.HostIp}} {{end}}{{end}}") + " ");
+        Assert.Equal(["/data true", "/keys true", "/run/secrets false"],
+            (await admin.InspectAsync("{{range .Mounts}}{{.Destination}} {{.RW}}\n{{end}}")).Split('\n').Order());
+        await admin.AssertCleanLogsAsync();
+
+        // 與 P2 相同的來源與接收端。
+        await ntfy.AddUserByCliAsync("nas-test", "user");
+        await ntfy.RunCliAsync("access", "nas-test", "lab-nas", "write-only");
+        var publisher = ntfy.WithToken(await ntfy.AddTokenByCliAsync("nas-test", "initial"));
+        var phone = ntfy.Login("phone-test", await ntfy.AddUserByCliAsync("phone-test", "user"));
+        await ntfy.RunCliAsync("access", "phone-test", "lab-nas", "read-only");
+        await admin.ComposeAsync("stop");
+        await Assert.ThrowsAsync<HttpRequestException>(() => browser.GetAsync($"http://127.0.0.1:{admin.Port}/healthz"));
+
+        using var stream = new StreamReader(await phone.GetStreamAsync("/lab-nas/json"));
+        Assert.Contains("\"open\"", await stream.ReadLineAsync());
+        Assert.Equal("200", (await PublishAsync(publisher, "lab-nas", "後台停機中")).Result);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Assert.Equal("後台停機中", (string?)JsonNode.Parse((await stream.ReadLineAsync(timeout.Token))!)!["message"]);
+        await ntfy.SaveReportAsync("deployment.jsonl");
+    }
+
+    [Fact]
+    public async Task Nginx在容器內時經共用網路連入且不發布主機埠()
+    {
+        admin = await DeploymentLab.StartAsync(ntfy, image.Name, sharedNetwork: true);
+
+        using var browser = new AdminBrowser(admin.Entrance);
+        await browser.SignInAsync(admin.Password);
+
+        Assert.Equal("map[]", await admin.InspectAsync("{{.HostConfig.PortBindings}}"));
+        // 只信任 Nginx 的位址，不是整個共用網路。
+        Assert.Contains("400 Bad Request", await admin.TryFetchFromProxyNetworkAsync());
+
+        // 用戶端自己填的來源不能躲過登入限流。前面已登入一次。
+        for (var i = 0; i < 5; i++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/session") { Content = JsonContent.Create(new { password = "wrong password" }) };
+            request.Headers.Add("X-Forwarded-For", $"192.0.2.{i}");
+            Assert.Equal(i < 4 ? HttpStatusCode.Unauthorized : HttpStatusCode.TooManyRequests, (await browser.SendAsync(request)).StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task 重新建立容器後帳號與稽核仍在且更換Token不必重啟()
+    {
+        admin = await DeploymentLab.StartAsync(ntfy, image.Name);
+        using var browser = new AdminBrowser(admin.Entrance);
+        await browser.SignInAsync(admin.Password);
+        await CreateUserAsync(browser, "before-restart");
+        File.Delete(Path.Combine(admin.SecretsDirectory, "admin-password"));
+
+        // 先移除再建立；直接重建會沿用匿名資料卷，看不出資料有沒有持久化。
+        await admin.ComposeAsync("down");
+        await admin.ComposeAsync("up", "-d", "--no-build", "--wait");
+
+        await browser.SignInAsync(admin.Password);
+        Assert.Equal(["before-restart"], await ReadAuditAsync(browser));
+
+        // 以新檔案取代，與編輯器或 mv 的行為相同。
+        var token = Path.Combine(admin.SecretsDirectory, "ntfy-token");
+        File.Move(token, token + ".old");
+        await Task.Delay(TimeSpan.FromSeconds(2.5));
+        Assert.False(await IsManageableAsync(browser));
+        File.Move(token + ".old", token);
+        await Task.Delay(TimeSpan.FromSeconds(2.5));
+        Assert.True(await IsManageableAsync(browser));
+    }
+
+    [Fact]
+    public async Task 升級失敗後回復舊版且不影響ntfy的後續異動()
+    {
+        admin = await DeploymentLab.StartAsync(ntfy, image.Name);
+        using var browser = new AdminBrowser(admin.Entrance);
+        await browser.SignInAsync(admin.Password);
+        await CreateUserAsync(browser, "before-upgrade");
+
+        // 平常的備份會恢復執行；升級前的備份保持停止。
+        var started = await admin.InspectAsync("{{.State.StartedAt}}");
+        await admin.DataAsync("backup", admin.BackupPath("daily"));
+        Assert.Equal("true", await admin.InspectAsync("{{.State.Running}}"));
+        Assert.NotEqual(started, await admin.InspectAsync("{{.State.StartedAt}}"));
+        var keys = await admin.ComposeAsync("exec", "-T", "cueechoes", "ls", "/keys");
+        var backup = admin.BackupPath("upgrade");
+        await admin.DataAsync("backup", backup, "--keep-stopped");
+        Assert.Equal("false", await admin.InspectAsync("{{.State.Running}}"));
+        Assert.All(Directory.GetFiles(backup), file => Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(file)));
+
+        var settings = File.ReadAllText(admin.EnvironmentFile);
+        File.WriteAllText(admin.EnvironmentFile, settings.Replace(image.Name, await admin.BuildBrokenAsync(image.Name)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => admin.ComposeAsync("up", "-d", "--no-build", "--wait", "--wait-timeout", "20"));
+        // 升級期間有人直接在 ntfy 新增帳號。
+        await ntfy.AddUserByCliAsync("during-upgrade", "user");
+        await ntfy.RunCliAsync("access", "during-upgrade", "lab-ups", "write-only");
+
+        await admin.DataAsync("restore", backup);
+
+        await browser.SignInAsync(admin.Password);
+        Assert.Equal(["before-upgrade"], await ReadAuditAsync(browser));
+        Assert.Equal(keys, await admin.ComposeAsync("exec", "-T", "cueechoes", "ls", "/keys"));
+        var accounts = (await browser.GetFromJsonAsync<JsonNode>("/api/accounts"))!;
+        var names = accounts["users"]!["lastValue"]!.AsArray().Select(u => (string)u!["username"]!).ToArray();
+        Assert.Contains("before-upgrade", names);
+        Assert.Contains("during-upgrade", names);
+        Assert.Contains(accounts["access"]!["lastValue"]!["rules"]!.AsArray(), r => ((string?)r!["username"], (string?)r["topic"]) == ("during-upgrade", "lab-ups"));
+
+        // 核對前只能唯讀；依提示改回設定與映像名稱後才恢復寫入。
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostUserAsync(browser, "too-early")).StatusCode);
+        File.WriteAllText(admin.EnvironmentFile, settings);
+        await DeploymentLab.DockerAsync("tag", File.ReadAllText(Path.Combine(backup, "image")).Trim(), image.Name);
+        await admin.ComposeAsync("up", "-d", "--no-build", "--wait");
+        await browser.SignInAsync(admin.Password);
+        await CreateUserAsync(browser, "after-restore");
+
+        // 被取代的資料是升級失敗時毀損的內容，仍要完整保存。
+        var replaced = Assert.Single(Directory.GetDirectories(backup, "replaced-*"));
+        Assert.Equal(["SHA256SUMS", "data.tar", "env", "image", "image-id", "keys.tar"], Directory.GetFiles(replaced).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Contains("broken", File.ReadAllText(Path.Combine(replaced, "data.tar")));
+        await admin.AssertCleanLogsAsync();
+    }
+
+    [Fact]
+    public async Task 備份不完整或失敗時後台維持執行()
+    {
+        admin = await DeploymentLab.StartAsync(ntfy, image.Name);
+        // 停止後台並複製完資料才失敗。
+        await Assert.ThrowsAsync<InvalidOperationException>(() => admin.DataWithFailingChecksumAsync("backup", admin.BackupPath("failed")));
+        Assert.Equal("healthy", await admin.InspectAsync("{{.State.Health.Status}}"));
+
+        // 標籤被換成其他映像。
+        var replaced = admin.BackupPath("replaced-image");
+        await admin.DataAsync("backup", replaced);
+        await DeploymentLab.DockerAsync("tag", await admin.BuildBrokenAsync(image.Name), File.ReadAllText(Path.Combine(replaced, "image")).Trim());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => admin.DataAsync("restore", replaced));
+
+        var backup = admin.BackupPath("damaged");
+        await admin.DataAsync("backup", backup);
+        var started = await admin.InspectAsync("{{.State.StartedAt}}");
+        await File.AppendAllTextAsync(Path.Combine(backup, "data.tar"), "x");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => admin.DataAsync("restore", backup));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => admin.DataAsync("backup", backup));
+
+        Assert.Equal(started, await admin.InspectAsync("{{.State.StartedAt}}"));
+        using var browser = new AdminBrowser(admin.Entrance);
+        await browser.SignInAsync(admin.Password);
+    }
+
+    /// <summary>從後台建立帳號並確認成功。</summary>
+    private static async Task CreateUserAsync(AdminBrowser browser, string username)
+    {
+        var response = await PostUserAsync(browser, username);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("succeeded", (string?)(await response.Content.ReadFromJsonAsync<JsonNode>())!["outcome"]);
+    }
+
+    /// <summary>送出建立帳號。</summary>
+    private static Task<HttpResponseMessage> PostUserAsync(AdminBrowser browser, string username) =>
+        browser.PostAsJsonAsync("/api/users", new { username, password = $"{username}-password" });
+
+    /// <summary>操作紀錄中的帳號，由新到舊。</summary>
+    private static async Task<string[]> ReadAuditAsync(AdminBrowser browser) =>
+        [.. (await browser.GetFromJsonAsync<JsonNode>("/api/audit"))!["entries"]!.AsArray().Select(e => (string)e!["username"]!)];
+
+    /// <summary>後台能否使用管理 Token。</summary>
+    private static async Task<bool> IsManageableAsync(AdminBrowser browser) => (bool)(await browser.GetFromJsonAsync<JsonNode>("/api/status"))!["manageable"]!;
+}

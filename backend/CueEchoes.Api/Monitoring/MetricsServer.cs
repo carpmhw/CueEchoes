@@ -11,10 +11,6 @@ namespace CueEchoes.Api.Monitoring;
 /// </summary>
 public sealed class MetricsServer : IHostedService, IAsyncDisposable
 {
-    /// <summary>可以列為來源的內網範圍，避免誤填成對所有人開放。</summary>
-    private static readonly IPNetwork[] PrivateRanges =
-        [.. new[] { "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7" }.Select(range => IPNetwork.Parse(range))];
-
     private readonly RequestMetrics requests;
     private readonly INtfyAdminClient client;
     private readonly CapabilityManifest manifest;
@@ -33,11 +29,7 @@ public sealed class MetricsServer : IHostedService, IAsyncDisposable
         // 只填埠號會被解讀成位址，只填位址則會隨機選埠，兩者的埠都是 0。
         if (!IPEndPoint.TryParse(listen, out var endpoint) || endpoint.Port == 0)
             throw new InvalidOperationException("Metrics:Listen 必須是 IP 位址加上埠號，例如 0.0.0.0:9464。");
-        var sources = configuration.GetSection("Metrics:AllowedSources").Get<string[]>() ?? [];
-        allowed = [.. sources.Select(source => IPNetwork.TryParse(source, out var network)
-            && PrivateRanges.Any(range => range.PrefixLength <= network.PrefixLength && range.Contains(network.BaseAddress))
-                ? network
-                : throw new InvalidOperationException("Metrics:AllowedSources 只能是內網範圍，例如 172.20.0.0/16 或 192.168.1.10/32。"))];
+        allowed = InternalNetworks.Read(configuration, "Metrics:AllowedSources");
         if (allowed.Length == 0)
             throw new InvalidOperationException("啟用指標時必須以 Metrics:AllowedSources 指定允許的來源。");
 

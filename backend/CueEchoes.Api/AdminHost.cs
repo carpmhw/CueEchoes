@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
@@ -9,6 +10,8 @@ using CueEchoes.Api.Topics;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -40,6 +43,10 @@ public static class AdminHost
             })
             .AddEntityFrameworkStores<AdminDbContext>()
             .AddSignInManager();
+
+        // 容器內沒有可寫入的家目錄，必須另外指定，否則每次啟動都會換金鑰。
+        if (builder.Configuration["DataProtection:Path"] is { Length: > 0 } keys)
+            services.AddDataProtection().SetApplicationName("CueEchoes").PersistKeysToFileSystem(new DirectoryInfo(keys));
 
         services.AddSingleton<SessionStore>();
         services.AddAuthentication(IdentityConstants.ApplicationScheme).AddCookie(IdentityConstants.ApplicationScheme);
@@ -107,6 +114,24 @@ public static class AdminHost
         app.Services.GetRequiredService<WriteSwitches>();
         app.Services.GetRequiredService<AuditLog>();
         app.Services.GetRequiredService<TestNotificationService>();
+        // 只檢查後台本身與資料庫。ntfy 離線時後台仍要能登入診斷，因此不列入。
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Path == "/healthz")
+                context.Response.StatusCode = await CanReadDatabaseAsync(app.Services) ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable;
+            else
+                await next(context);
+        });
+        if (InternalNetworks.Read(app.Configuration, "Proxy:TrustedSources") is { Length: > 0 } proxies)
+        {
+            var forwarded = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto };
+            // 框架預設信任本機，改為只信任部署指定的來源。
+            forwarded.KnownProxies.Clear();
+            forwarded.KnownIPNetworks.Clear();
+            foreach (var proxy in proxies)
+                forwarded.KnownIPNetworks.Add(proxy);
+            app.UseForwardedHeaders(forwarded);
+        }
         var metrics = app.Services.GetRequiredService<RequestMetrics>();
         if (app.Services.GetRequiredService<MetricsServer>().Enabled)
             app.Use(metrics.MeasureAsync);
@@ -120,7 +145,10 @@ public static class AdminHost
             // 新建 Token 的明文只能出現一次，不可留在瀏覽器或代理的快取；其他管理資料也不需要快取。
             if (context.Request.Path.StartsWithSegments("/api"))
                 headers.CacheControl = "no-cache, no-store";
-            return next(context);
+            // Cookie 限定 HTTPS，以 HTTP 連線不可能登入，直接說明原因；代理設定錯誤時也會在這裡發現。
+            return context.Request.IsHttps ? next(context) : Results.Problem(
+                statusCode: StatusCodes.Status400BadRequest, title: "後台只能經由 HTTPS 使用。若已使用 HTTPS，請檢查反向代理的轉送標頭與 Proxy:TrustedSources。",
+                extensions: new Dictionary<string, object?> { ["code"] = "https-required" }).ExecuteAsync(context);
         });
         var webApp = new StaticFileOptions
         {
@@ -157,6 +185,21 @@ public static class AdminHost
         await scope.ServiceProvider.GetRequiredService<AdminDbContext>().Database.MigrateAsync();
         return await AdminAccount.EnsureCreatedAsync(
             scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>(), app.Configuration["Admin:PasswordFile"], app.Logger);
+    }
+
+    /// <summary>實際讀取一次資料表；只確認能否連線的話，檔案損壞時也會通過。</summary>
+    private static async Task<bool> CanReadDatabaseAsync(IServiceProvider services)
+    {
+        try
+        {
+            await using var database = await services.GetRequiredService<IDbContextFactory<AdminDbContext>>().CreateDbContextAsync();
+            await database.Users.AnyAsync();
+            return true;
+        }
+        catch (DbException)
+        {
+            return false;
+        }
     }
 
     /// <summary>

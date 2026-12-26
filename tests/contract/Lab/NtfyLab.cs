@@ -21,6 +21,9 @@ public sealed class NtfyLab : LabBase
         Variables["LAB_RUN_ID"] = RunId;
     }
 
+    /// <summary>ntfy 所在的網路，部署後台時由外部加入。</summary>
+    public string Network => $"cueechoes-lab-{RunId}_lab";
+
     public HttpClient User { get; private set; } = null!;
 
     public HttpClient Admin { get; private set; } = null!;
@@ -84,6 +87,11 @@ public sealed class NtfyLab : LabBase
     /// <summary>在當次容器內執行官方 CLI，用於準備資料及驗證人工指引，不供後台使用。</summary>
     public Task<string> RunCliAsync(params string[] arguments) =>
         ComposeAsync(["exec", "-T", "-e", "NTFY_PASSWORD", "ntfy", "ntfy", .. arguments]);
+
+    /// <summary>從 ntfy 容器連到其他容器，傳回錯誤輸出。用來確認同一個網路的其他服務碰不到後台。</summary>
+    public async Task<string> TryFetchAsync(string url, params string[] headers) =>
+        (await Assert.ThrowsAsync<InvalidOperationException>(() => ComposeAsync(
+            ["exec", "-T", "ntfy", "wget", "-Y", "off", "-S", "-T", "5", "-O", "/dev/null", .. headers.SelectMany(h => new[] { "--header", h }), url]))).Message;
 
     /// <summary>檢查外洩並寫出請求紀錄。</summary>
     public async Task SaveReportAsync(string fileName = "requests.jsonl") => await SaveReportAsync(await ComposeAsync("logs", "--no-color", "ntfy"), fileName);

@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using CueEchoes.Api.Ntfy;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -98,6 +99,9 @@ public sealed class AdminLab : IAsyncDisposable
             BaseAddress = new Uri("https://localhost"),
         }, cookies);
     }
+
+    /// <summary>直接指定連線來源等底層資訊送出請求，用來模擬反向代理。</summary>
+    public Task<HttpContext> SendRawAsync(Action<HttpContext> prepare) => app!.GetTestServer().SendAsync(prepare);
 
     /// <summary>啟動並以正確密碼登入。</summary>
     public async Task<Browser> SignInAsync()

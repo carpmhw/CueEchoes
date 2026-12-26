@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# 只使用假資料與當次產生的憑證，不需要任何 secret，也不推送映像或部署。
+jobs:
+  test:
+    name: 建置、單元、契約與依賴稽核
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: 前端
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm audit
+          npm test
+          npm run build
+      - name: 還原後端套件並稽核
+        run: |
+          for project in backend/CueEchoes.Api.Tests tests/contract; do
+            dotnet restore "$project" --locked-mode -p:NuGetAudit=true -p:NuGetAuditMode=all -warnaserror:NU1901,NU1902,NU1903,NU1904
+          done
+      - name: 後端測試
+        run: dotnet test backend/CueEchoes.Api.Tests --no-restore
+      - name: 建置映像
+        run: docker build -t cueechoes-lab:ci .
+      # 重啟與還原由下面的部署驗收執行。
+      - name: 契約測試
+        run: dotnet test tests/contract --no-restore --filter 'Category!=Deployment'
+
+  # 合併至 main 前才跑，涵蓋部署、重啟、還原與完整瀏覽器測試。
+  verify:
+    name: 部署驗收
+    if: github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: bash scripts/verify-lab.sh
+      - name: 保存遮罩後的診斷
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-lab
+          path: artifacts/verify-lab
+          retention-days: 7

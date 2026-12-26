@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -22,7 +24,8 @@ public abstract class LabBase : IAsyncDisposable
 
     public HttpClient Anonymous { get; private set; } = null!;
 
-    protected string RunId { get; } = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6));
+    /// <summary>所有資源名稱的識別碼。verify-lab.sh 會指定共同的開頭，中斷時才能一次清理。</summary>
+    protected string RunId { get; } = (Environment.GetEnvironmentVariable("CUEECHOES_LAB_RUN") is { Length: > 0 } run ? $"{run}-" : "") + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6));
 
     /// <summary>傳給 docker 的環境變數，憑證只經由這裡傳入，不出現在程序參數。</summary>
     protected Dictionary<string, string> Variables { get; } = [];
@@ -63,11 +66,34 @@ public abstract class LabBase : IAsyncDisposable
     {
         if (!logs.Contains("Listening on"))
             throw new InvalidOperationException("沒有讀到 ntfy 的啟動日誌，無法判斷憑證是否外洩。");
-        foreach (var (source, text) in new[] { ("容器日誌", logs), ("請求紀錄", transport!.Report) })
-            if (secrets.Keys.Count(text.Contains) is > 0 and var count)
-                throw new InvalidOperationException($"{source}出現 {count} 筆明文憑證，未寫出報告。");
+        AssertNoSecrets("容器日誌", logs);
+        AssertNoSecrets("請求紀錄", transport!.Report);
+        await WriteArtifactAsync(fileName, transport.Report);
+    }
+
+    /// <summary>有明文憑證時失敗，只說明出現在哪裡。</summary>
+    protected void AssertNoSecrets(string source, string text)
+    {
+        if (secrets.Keys.Count(text.Contains) is > 0 and var count)
+            throw new InvalidOperationException($"{source}出現 {count} 筆明文憑證，未寫出報告。");
+    }
+
+    /// <summary>把診斷內容遮罩後寫到 artifacts，失敗時才有資料可查。</summary>
+    protected static async Task WriteArtifactAsync(string fileName, string content)
+    {
         var directory = Directory.CreateDirectory(Path.Combine(Root, "artifacts/contract"));
-        await File.WriteAllTextAsync(Path.Combine(directory.FullName, fileName), transport.Report);
+        await File.WriteAllTextAsync(Path.Combine(directory.FullName, fileName), content);
+    }
+
+    /// <summary>換掉所有登記過的憑證。</summary>
+    protected string Mask(string text) => secrets.Keys.Aggregate(text, (masked, secret) => masked.Replace(secret, "***"));
+
+    /// <summary>向系統要一個目前空閒的埠。</summary>
+    public static int FindFreePort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
     /// <summary>執行 docker 並以文字傳回標準輸出。</summary>
@@ -79,9 +105,12 @@ public abstract class LabBase : IAsyncDisposable
     }
 
     /// <summary>執行 docker 並直接串流輸入與輸出，用於備份檔等二進位內容；失敗時的錯誤訊息先遮罩憑證。</summary>
-    protected async Task RunAsync(string[] arguments, Stream input, Stream output)
+    protected Task RunAsync(string[] arguments, Stream input, Stream output) => RunProgramAsync("docker", arguments, input, output);
+
+    /// <summary>以相同的環境變數與遮罩方式執行其他程式，例如部署腳本。</summary>
+    protected async Task RunProgramAsync(string program, string[] arguments, Stream input, Stream output)
     {
-        var start = new ProcessStartInfo("docker", arguments) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        var start = new ProcessStartInfo(program, arguments) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var (name, value) in Variables)
             start.Environment[name] = value;
         using var process = Process.Start(start)!;
@@ -92,7 +121,7 @@ public abstract class LabBase : IAsyncDisposable
         await process.WaitForExitAsync();
         await reading;
         if (process.ExitCode != 0)
-            throw new InvalidOperationException($"docker {arguments[0]} 失敗：{secrets.Keys.Aggregate(await error, (text, secret) => text.Replace(secret, "***"))}");
+            throw new InvalidOperationException($"{Path.GetFileName(program)} {arguments[0]} 失敗：{Mask(await error)}");
     }
 
     /// <summary>建立連線，不隨個別用戶端釋放共用通道。</summary>

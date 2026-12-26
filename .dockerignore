@@ -1,0 +1,18 @@
+# 只放行建置需要的檔案，本機的憑證、資料庫與文件不會進入建置環境。
+*
+!global.json
+!backend/Directory.Build.props
+!backend/CueEchoes.Api
+!frontend
+**/bin
+**/obj
+**/node_modules
+**/.env*
+**/appsettings.Local.json
+**/*.pem
+**/*.key
+**/*.pfx
+**/*.db*
+backend/CueEchoes.Api/data
+backend/CueEchoes.Api/secrets
+backend/CueEchoes.Api/wwwroot

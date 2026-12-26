@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Net;
-using System.Net.Sockets;
 using System.Text.RegularExpressions;
 
 namespace CueEchoes.ContractTests.Lab;
@@ -38,14 +36,6 @@ public sealed class MonitoringLab : LabBase
             await lab.DisposeAsync();
             throw;
         }
-    }
-
-    /// <summary>取得目前沒有使用的埠。</summary>
-    public static int FindFreePort()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
     /// <summary>持續查詢直到數值符合，逾時則失敗並附上最後的結果。</summary>

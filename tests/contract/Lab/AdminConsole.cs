@@ -1,9 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using System.Text.Json.Nodes;
 using CueEchoes.Api;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -28,7 +26,7 @@ public sealed class AdminConsole : IAsyncDisposable
     }
 
     /// <summary>已登入並附上防偽權杖的連線。</summary>
-    public HttpClient Browser { get; private set; } = null!;
+    public AdminBrowser Browser { get; private set; } = null!;
 
     /// <summary>後台所有層級的日誌。</summary>
     public string Log => log.Text;
@@ -51,21 +49,13 @@ public sealed class AdminConsole : IAsyncDisposable
         Assert.Null(await console.app.InitializeAsync());
         await console.app.StartAsync();
 
-        console.Browser = new HttpClient(new HttpClientHandler { ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator })
-        {
-            BaseAddress = new Uri(console.app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single()),
-        };
+        console.Browser = new AdminBrowser(new Uri(console.app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single()));
         await console.SignInAsync();
         return console;
     }
 
     /// <summary>登入，已登入時代表重新登入。</summary>
-    public async Task SignInAsync()
-    {
-        await RefreshTokenAsync();
-        (await Browser.PostAsJsonAsync("/api/session", new { password })).EnsureSuccessStatusCode();
-        await RefreshTokenAsync();
-    }
+    public Task SignInAsync() => Browser.SignInAsync(password);
 
     /// <summary>在暫存目錄寫入憑證檔並傳回路徑，後台每次使用都會重新讀取。</summary>
     public string WriteSecret(string name, string content)
@@ -82,14 +72,6 @@ public sealed class AdminConsole : IAsyncDisposable
         await app!.DisposeAsync();
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         Directory.Delete(directory, recursive: true);
-    }
-
-    /// <summary>取得目前身分的防偽權杖。</summary>
-    private async Task RefreshTokenAsync()
-    {
-        var token = (string)(await Browser.GetFromJsonAsync<JsonNode>("/api/session"))!["antiforgeryToken"]!;
-        Browser.DefaultRequestHeaders.Remove("X-CSRF-TOKEN");
-        Browser.DefaultRequestHeaders.Add("X-CSRF-TOKEN", token);
     }
 }
 

@@ -1,6 +1,3 @@
-using System.Net;
-using System.Net.Sockets;
-
 namespace CueEchoes.ContractTests.Lab;
 
 /// <summary>
@@ -15,7 +12,7 @@ public sealed class MigrationLab : LabBase
     /// <summary>只能經 StartAsync 建立。新舊兩邊輪流使用同一個埠。</summary>
     private MigrationLab()
     {
-        Variables["NTFY_PORT"] = FreePort();
+        Variables["NTFY_PORT"] = FindFreePort().ToString();
         Variables["NTFY_NETWORK"] = $"cueechoes-lab-{RunId}-notify";
         Variables["NTFY_PASSWORD"] = Variables["NTFY_TOKEN"] = "unset";
     }
@@ -86,7 +83,7 @@ public sealed class MigrationLab : LabBase
     {
         var port = Variables["NTFY_PORT"];
         // 不可留空，否則會落到 Compose 的預設埠，也就是正式服務使用的埠。
-        Variables["NTFY_PORT"] = FreePort();
+        Variables["NTFY_PORT"] = FindFreePort().ToString();
         await NewAsync("up", "-d", "--wait", "--wait-timeout", "60");
         Variables["NTFY_PORT"] = port;
     }
@@ -160,14 +157,6 @@ public sealed class MigrationLab : LabBase
     /// <summary>在舊部署的容器內執行官方 CLI。訊息可能寫到標準錯誤，因此需要內容時改用 list 查詢。</summary>
     private Task<string> OldCliAsync(params string[] arguments) =>
         OldAsync(["exec", "-T", "-e", "NTFY_PASSWORD", "ntfy", "ntfy", .. arguments]);
-
-    /// <summary>向系統要一個目前空閒的埠。</summary>
-    private static string FreePort()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return ((IPEndPoint)listener.LocalEndpoint).Port.ToString();
-    }
 
     /// <summary>舊部署樣本的位置。</summary>
     private static string Sample(string name) => Path.Combine(Root, "tests/contract/migration", name);

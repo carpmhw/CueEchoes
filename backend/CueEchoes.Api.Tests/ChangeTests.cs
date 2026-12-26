@@ -85,6 +85,19 @@ public sealed class ChangeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task 唯讀總開關停用所有寫入()
+    {
+        lab.Settings["Writes:ReadOnly"] = "true";
+        await SignInAsync();
+
+        var capabilities = (await browser.Http.GetFromJsonAsync<JsonArray>("/api/capabilities"))!;
+
+        Assert.DoesNotContain(capabilities, c => (string?)c!["kind"] == "write" && (bool)c["enabled"]!);
+        Assert.Contains("Writes:ReadOnly", (string?)capabilities.Single(c => (string?)c!["id"] == "users.create")!["reason"]);
+        Assert.Contains(capabilities, c => (string?)c!["kind"] == "read" && (bool)c["enabled"]!);
+    }
+
+    [Fact]
     public async Task 部署沒有開放的寫入操作不標示為可用()
     {
         var capabilities = (await GetAsync("/api/capabilities")).AsArray();
