@@ -1,4 +1,18 @@
+<div align="center">
+
+<img src="frontend/public/favicon.svg" alt="" width="72" height="72">
+
 # CueEchoes
+
+[![CI](https://github.com/carpmhw/CueEchoes/actions/workflows/ci.yml/badge.svg?event=pull_request)](https://github.com/carpmhw/CueEchoes/actions/workflows/ci.yml)
+[![ntfy v2.39.0](https://img.shields.io/badge/ntfy-v2.39.0-317f6f?style=flat&logo=ntfy&logoColor=white)](#版本)
+[![.NET 10](https://img.shields.io/badge/.NET-10-512bd4?style=flat&logo=dotnet&logoColor=white)](#版本)
+[![Vue 3](https://img.shields.io/badge/Vue-3-4fc08d?style=flat&logo=vuedotjs&logoColor=white)](#架構)
+[![License Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue?style=flat)](LICENSE)
+
+[功能](#功能) • [架構](#架構) • [部署](#部署) • [開發](#開發) • [測試](#測試) • [版本](#版本) • [已知限制](#已知限制)
+
+</div>
 
 自架 [ntfy](https://ntfy.sh) 的管理後台。在瀏覽器查看 ntfy 的狀態、帳號、權限規則與 Token，並在開放後修改。服務直接向 ntfy 發送通知，不經過後台，所以後台停機或升級時通知照常收發。
 
@@ -9,10 +23,11 @@
 
 - **總覽與診斷**：ntfy 是否正常、版本是否相符、哪些操作可用，以及無法使用的原因。
 - **帳號與權限**：建立或刪除一般帳號、重設密碼、設定單一主題的規則。儲存前會提醒受哪一條規則影響。
-- **服務 Token**：建立、查看用途與最近使用時間、單獨撤銷。完整內容只在建立當次顯示一次。
+- **主題用途**：記下每個主題的用途。只存在後台，ntfy 離線時也能查看與修改。
+- **服務 Token**：建立（可設定期限）、查看用途與最近使用時間、單獨撤銷。完整內容只在建立當次顯示一次。
 - **測試通知**：發送固定內容，並確認測試接收端是否收到。
-- **操作紀錄**：保存每次修改的操作者、對象、時間與結果，不含密碼與完整 Token。
-- **監控指標**：選配，提供 Prometheus 格式，預設關閉。
+- **操作紀錄**：保存每次修改的操作者、對象、時間與結果，不含密碼與完整 Token，預設保留 90 天。
+- **監控指標**：選配，以獨立的埠提供 Prometheus 格式，預設關閉。
 
 所有修改功能預設關閉，逐項開放。後台不能修改 ntfy 的管理員帳號。
 
@@ -44,7 +59,28 @@ flowchart LR
 
 ## 部署
 
-需要 Docker 與一個執行中的 ntfy。後台可以直接提供 HTTPS，以 `https://<主機 IP>:8088` 連線，不需要網域或事先準備憑證；也可以放在同一台或其他主機的 Nginx 後面。步驟、憑證輪替、備份與回復都在[部署手冊](deploy/README.md)。
+需要 Docker Engine 28 以上、Compose 2.33.1 以上，以及一個執行中的 ntfy。還沒有 ntfy 時，可以用 [`deploy/compose.ntfy.yaml`](deploy/compose.ntfy.yaml) 建立，再自行加入管理員帳號。
+
+先選擇連線方式：
+
+| 情況 | 連線方式 |
+|---|---|
+| 沒有 Nginx、網域或憑證 | [直接 HTTPS](deploy/README.md#直接-https)，開啟 `https://<主機 IP>:8088` |
+| Nginx 在同一台主機 | [Nginx 連到 `127.0.0.1:8088`](deploy/README.md#同一台主機的-nginx)（預設） |
+| Nginx 在其他主機 | [Nginx 以 HTTPS 連到後台](deploy/README.md#其他主機的-nginx) |
+| Nginx 在容器內 | [經由共用的容器網路](deploy/README.md#nginx-也在容器內) |
+
+再依[部署手冊](deploy/README.md)操作：
+
+- [安裝](deploy/README.md#安裝)
+- [開放修改功能](deploy/README.md#開放修改功能)
+- [更換憑證](deploy/README.md#更換憑證)
+- [備份](deploy/README.md#備份)、[升級](deploy/README.md#升級)與[回復](deploy/README.md#升級失敗時回復)
+
+常用設定列在 [`deploy/.env.example`](deploy/.env.example)。要啟用監控時，另外加入 `Metrics__Listen`（例如 `0.0.0.0:9464`）與 `Metrics__AllowedSources__0`（收集端的位址），收集端可參考 [Grafana Alloy 範例](deploy/monitoring/cueechoes.alloy)。
+
+> [!WARNING]
+> 不要把監控埠發布到主機，也不要交給 Nginx 轉送。
 
 ## 開發
 
@@ -65,12 +101,20 @@ npm ci
 npm run dev
 ```
 
+以 `secrets/admin-password` 的密碼登入。密碼檔只在第一次啟動時使用。
+
+沒有設定 ntfy 時仍可登入，但只會顯示診斷。要連到測試用的 ntfy，把管理員 Token 存成 `secrets/ntfy-token`，再指定位址與要開放的操作：
+
+```bash
+Ntfy__Url=http://127.0.0.1:<埠號> Writes__CreateUser=true dotnet run --urls https://localhost:5443
+```
+
 ## 測試
 
 ```bash
-dotnet test backend/CueEchoes.Api.Tests
-npm --prefix frontend test
-bash scripts/verify-lab.sh
+dotnet test backend/CueEchoes.Api.Tests   # 後端單元測試
+npm --prefix frontend test                # 前端單元測試，先執行過 npm ci
+bash scripts/verify-lab.sh                # 完整驗收，需要 Docker，不含上面兩項
 ```
 
 `verify-lab.sh` 從乾淨的複本建置映像，再執行契約、部署與瀏覽器測試。密碼與 Token 都是當場產生，結束或中斷時只清理本次建立的資源。它只接受本機的臨時實例，不會連到既有的 ntfy。結果與遮罩後的診斷在 `artifacts/verify-lab/`。
@@ -90,13 +134,15 @@ bash scripts/verify-lab.sh
 | Grafana Alloy / Prometheus | v1.23.0 / v3.17.0（選配） |
 
 > [!IMPORTANT]
-> ntfy 的版本與測試過的不同時，後台只提供診斷，不開放修改。升級 ntfy 前先以 `tests/contract` 驗證新版本。
+> ntfy 的版本與測試過的不同時，後台只能查看與診斷，不能修改。升級 ntfy 前先以 `tests/contract` 驗證新版本。
 
 ## 已知限制
 
-- 不能變更帳號角色，也不能修改既有 Token 的到期時間。ntfy 的網路 API 不支援，要在 ntfy 主機上以指令處理。
+- 不能變更帳號角色。ntfy 的網路 API 不支援，要在 ntfy 主機上以指令處理。
+- 不能修改既有 Token 的到期時間，要建立新的 Token 再撤銷舊的。
 - 由 ntfy 設定檔維護的項目、適用於所有人的規則與含有 `*` 的規則只能查看。
 - 沒有修改或重設管理員密碼的功能。
 - 工作階段與登入限流只存在記憶體，後台重新啟動後要重新登入。
 - 回復後台不會還原 ntfy 的帳號、規則與 Token。
+- 直接 HTTPS 只支援 IPv4，也不適用 rootless Docker。
 - 測試只涵蓋 x86-64 Linux 與 Chromium。
