@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
@@ -114,14 +115,6 @@ public static class AdminHost
         app.Services.GetRequiredService<WriteSwitches>();
         app.Services.GetRequiredService<AuditLog>();
         app.Services.GetRequiredService<TestNotificationService>();
-        // 只檢查後台本身與資料庫。ntfy 離線時後台仍要能登入診斷，因此不列入。
-        app.Use(async (context, next) =>
-        {
-            if (context.Request.Path == "/healthz")
-                context.Response.StatusCode = await CanReadDatabaseAsync(app.Services) ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable;
-            else
-                await next(context);
-        });
         if (InternalNetworks.Read(app.Configuration, "Proxy:TrustedSources") is { Length: > 0 } proxies)
         {
             var forwarded = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto };
@@ -132,6 +125,23 @@ public static class AdminHost
                 forwarded.KnownIPNetworks.Add(proxy);
             app.UseForwardedHeaders(forwarded);
         }
+        if (InternalNetworks.ReadList(app.Configuration, "Access:AllowedSources") is { Length: > 0 } allowed)
+        {
+            // 放在轉送標頭之後，經由代理時才會依實際的用戶端判斷。容器自己的健康檢查一律允許。
+            app.Use((context, next) => context.Connection.RemoteIpAddress is { } source
+                && (IPAddress.IsLoopback(source) || allowed.Any(network => network.Contains(source.IsIPv4MappedToIPv6 ? source.MapToIPv4() : source)))
+                    ? next(context)
+                    : Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "這個位址不能使用後台。",
+                        extensions: new Dictionary<string, object?> { ["code"] = "source-not-allowed" }).ExecuteAsync(context));
+        }
+        // 只檢查後台本身與資料庫。ntfy 離線時後台仍要能登入診斷，因此不列入。
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Path == "/healthz")
+                context.Response.StatusCode = await CanReadDatabaseAsync(app.Services) ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable;
+            else
+                await next(context);
+        });
         var metrics = app.Services.GetRequiredService<RequestMetrics>();
         if (app.Services.GetRequiredService<MetricsServer>().Enabled)
             app.Use(metrics.MeasureAsync);
@@ -180,6 +190,8 @@ public static class AdminHost
     {
         if (NtfyAdminClient.DescribeInvalidUrl(app.Configuration["Ntfy:Url"]) is { } problem)
             return problem;
+        if (ServerCertificate.Prepare(app.Configuration, app.Services.GetRequiredService<TimeProvider>(), app.Logger) is { } unusable)
+            return unusable;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(app.Configuration["Database:Path"]!))!);
         await using var scope = app.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<AdminDbContext>().Database.MigrateAsync();

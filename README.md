@@ -21,7 +21,8 @@
 ```mermaid
 flowchart LR
     瀏覽器 -->|HTTPS| Nginx
-    Nginx -->|127.0.0.1:8088| 後台
+    Nginx --> 後台
+    瀏覽器 -.->|直接 HTTPS| 後台
     後台 -->|管理 Token| ntfy
     後台 --- 資料[(SQLite)]
     後台 --- 金鑰[(Data Protection 金鑰)]
@@ -43,7 +44,7 @@ flowchart LR
 
 ## 部署
 
-需要 Docker、一個執行中的 ntfy，以及提供 HTTPS 的 Nginx。步驟、憑證輪替、備份與回復都在[部署手冊](deploy/README.md)。
+需要 Docker 與一個執行中的 ntfy。後台可以直接提供 HTTPS，以 `https://<主機 IP>:8088` 連線，不需要網域或事先準備憑證；也可以放在同一台或其他主機的 Nginx 後面。步驟、憑證輪替、備份與回復都在[部署手冊](deploy/README.md)。
 
 ## 開發
 

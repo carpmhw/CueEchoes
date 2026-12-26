@@ -189,6 +189,129 @@ public sealed class DeploymentTests(LabImage image) : IClassFixture<LabImage>, I
         await browser.SignInAsync(admin.Password);
     }
 
+    [Fact]
+    public async Task 直接HTTPS時從其他主機以IP登入並依真實來源限制()
+    {
+        admin = await DeploymentLab.StartAsync(ntfy, image.Name, https: true);
+        await admin.TrustCertificateAsync();
+        await admin.ProtectCertificateKeyAsync();
+
+        // 憑證驗證通過才會有回應，包含比對連線用的 IP。
+        Assert.Equal(204, await admin.RemoteSignInAsync(11, admin.Entrance, admin.Password));
+        var status = JsonNode.Parse((await admin.RemoteFetchAsync(11, new Uri(admin.Entrance, "/api/status"))).Body)!;
+        Assert.True((bool)status["manageable"]!);
+
+        // 只發布 HTTPS，且只綁定指定的位址。以 HTTP 連線得不到任何回應。
+        Assert.Equal($"8443/tcp {admin.HostAddress}:{admin.Port} ",
+            await admin.InspectAsync("{{range $port, $bindings := .HostConfig.PortBindings}}{{$port}} {{range $bindings}}{{.HostIp}}:{{.HostPort}} {{end}}{{end}}") + " ");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => admin.RemoteFetchAsync(11, new Uri($"http://{admin.HostAddress}:{admin.Port}/api/session")));
+
+        // 每個來源各自計算登入次數，偽造標頭不能躲過。11 前面已登入一次。
+        for (var i = 0; i < 5; i++)
+            Assert.Equal(i < 4 ? 401 : 429, await admin.RemoteSignInAsync(11, admin.Entrance, "wrong password"));
+        Assert.Equal(204, await admin.RemoteSignInAsync(10, admin.Entrance, admin.Password));
+
+        // 重建後就看不到產生憑證當時的日誌，因此先檢查一次。
+        await admin.AssertCleanLogsAsync();
+        // 省略綁定位址時 Docker 也會監聽 IPv6，來源限制會失效，因此兩項都不能有預設值。
+        Assert.Contains("CUEECHOES_BIND", await admin.CheckWithoutAsync("CUEECHOES_BIND"));
+        Assert.Contains("CUEECHOES_ADDRESS", await admin.CheckWithoutAsync("CUEECHOES_ADDRESS"));
+
+        File.AppendAllText(admin.EnvironmentFile, $"\nCUEECHOES_ALLOWED_SOURCES={admin.RemoteAddress(10)}/32\n");
+        await admin.ComposeAsync("up", "-d", "--no-build", "--wait", "--wait-timeout", "60");
+        Assert.Equal(200, (await admin.RemoteFetchAsync(10, new Uri(admin.Entrance, "/api/session"))).Status);
+        var denied = await admin.RemoteFetchAsync(11, new Uri(admin.Entrance, "/login"), ["-H", $"X-Forwarded-For: {admin.RemoteAddress(10)}"]);
+        Assert.Equal(403, denied.Status);
+        Assert.Contains("source-not-allowed", denied.Body);
+        await admin.AssertCleanLogsAsync();
+    }
+
+    [Fact]
+    public async Task 自簽憑證在重建與回復後沿用()
+    {
+        admin = await DeploymentLab.StartAsync(ntfy, image.Name, https: true);
+        var fingerprint = await admin.ReadFingerprintAsync();
+        Assert.Contains(fingerprint, await admin.ComposeAsync("logs", "--no-color"));
+
+        await admin.ComposeAsync("down");
+        await admin.ComposeAsync("up", "-d", "--no-build", "--wait");
+        Assert.Equal(fingerprint, await admin.ReadFingerprintAsync());
+
+        var backup = admin.BackupPath("https");
+        await admin.DataAsync("backup", backup);
+        await admin.ComposeAsync("exec", "-T", "cueechoes", "rm", "-r", "/keys/https");
+        await admin.ComposeAsync("restart");
+        await admin.ComposeAsync("up", "-d", "--no-build", "--wait");
+        Assert.NotEqual(fingerprint, await admin.ReadFingerprintAsync());
+
+        await admin.DataAsync("restore", backup);
+        Assert.Equal(fingerprint, await admin.ReadFingerprintAsync());
+    }
+
+    [Fact]
+    public async Task 更新自備憑證不必重啟且無法使用時拒絕啟動()
+    {
+        admin = await DeploymentLab.StartAsync(ntfy, image.Name, https: true);
+        await admin.ComposeAsync("exec", "-T", "cueechoes", "rm", "-r", "/keys/https");
+        var first = admin.WriteCustomCertificate();
+        var settings = File.ReadAllText(admin.EnvironmentFile);
+        File.WriteAllText(admin.EnvironmentFile, settings + "\nCUEECHOES_TLS_CERTIFICATE=/run/secrets/tls.crt\nCUEECHOES_TLS_KEY=/run/secrets/tls.key\n");
+        await admin.ComposeAsync("up", "-d", "--no-build", "--wait", "--wait-timeout", "60");
+        Assert.Equal(first, await admin.ReadFingerprintAsync());
+
+        var started = await admin.InspectAsync("{{.State.StartedAt}}");
+        var second = admin.WriteCustomCertificate();
+        for (var attempt = 0; attempt < 40 && await admin.ReadFingerprintAsync() != second; attempt++)
+            await Task.Delay(500);
+        Assert.Equal(second, await admin.ReadFingerprintAsync());
+        Assert.Equal(started, await admin.InspectAsync("{{.State.StartedAt}}"));
+
+        // 私鑰不符，以及檔名打錯。
+        admin.WriteCustomCertificate(matching: false);
+        await AssertRefusedAsync();
+        admin.WriteCustomCertificate();
+        File.WriteAllText(admin.EnvironmentFile, settings + "\nCUEECHOES_TLS_CERTIFICATE=/run/secrets/typo.crt\nCUEECHOES_TLS_KEY=/run/secrets/tls.key\n");
+        await AssertRefusedAsync();
+
+        async Task AssertRefusedAsync()
+        {
+            await admin.ComposeAsync("down");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => admin.ComposeAsync("up", "-d", "--no-build", "--wait", "--wait-timeout", "15"));
+            Assert.Contains("無法使用 HTTPS 憑證", await admin.ComposeAsync("logs", "--no-color"));
+            Assert.DoesNotContain("https", await admin.ComposeAsync("run", "--rm", "--no-deps", "--entrypoint", "ls", "cueechoes", "-A", "/keys"));
+        }
+    }
+
+    [Fact]
+    public async Task 其他主機的Nginx驗證後台憑證並傳遞真實來源()
+    {
+        admin = await DeploymentLab.StartAsync(ntfy, image.Name, https: true);
+        File.AppendAllText(admin.EnvironmentFile, $"\nCUEECHOES_TRUSTED_PROXY={admin.RemoteAddress(10)}/32\n");
+        await admin.ComposeAsync("up", "-d", "--no-build", "--wait", "--wait-timeout", "60");
+        await admin.TrustCertificateAsync();
+        var proxy = await admin.StartRemoteProxyAsync();
+        const string trust = "/etc/nginx/certs/ntfy-admin.example.com.crt";
+
+        // 兩個用戶端經由同一台 Nginx，登入次數仍分開計算。
+        Assert.Equal(204, await admin.RemoteSignInAsync(11, proxy, admin.Password, trust));
+        for (var i = 0; i < 5; i++)
+            Assert.Equal(i < 4 ? 401 : 429, await admin.RemoteSignInAsync(11, proxy, "wrong password", trust));
+        Assert.Equal(204, await admin.RemoteSignInAsync(10, proxy, admin.Password, trust));
+        // 繞過 Nginx 並偽造標頭，仍依實際來源計算。
+        Assert.Equal(429, await admin.RemoteSignInAsync(11, admin.Entrance, "wrong password"));
+
+        File.AppendAllText(admin.EnvironmentFile, $"CUEECHOES_ALLOWED_SOURCES={admin.RemoteAddress(10)}/32\n");
+        await admin.ComposeAsync("up", "-d", "--no-build", "--wait", "--wait-timeout", "60");
+        Assert.Equal(200, (await admin.RemoteFetchAsync(10, new Uri(proxy, "/api/session"), trust: trust)).Status);
+        Assert.Equal(403, (await admin.RemoteFetchAsync(11, new Uri(proxy, "/api/session"), trust: trust)).Status);
+
+        // 後台換成 Nginx 沒有信任的憑證。
+        await admin.ComposeAsync("exec", "-T", "cueechoes", "rm", "-r", "/keys/https");
+        await admin.ComposeAsync("restart");
+        await admin.ComposeAsync("up", "-d", "--no-build", "--wait");
+        Assert.Equal(502, (await admin.RemoteFetchAsync(10, new Uri(proxy, "/api/session"), trust: trust)).Status);
+    }
+
     /// <summary>從後台建立帳號並確認成功。</summary>
     private static async Task CreateUserAsync(AdminBrowser browser, string username)
     {

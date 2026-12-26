@@ -1,6 +1,15 @@
 # 部署手冊
 
-後台連到既有的 ntfy，由 Nginx 提供 HTTPS。以下指令都在 `deploy/` 執行。
+後台連到既有的 ntfy，只能經由 HTTPS 使用。以下指令都在 `deploy/` 執行。
+
+先選擇連線方式：
+
+| 情況 | 連線方式 | 設定 |
+|---|---|---|
+| 沒有 Nginx，或只在內網使用、沒有網域與憑證 | 瀏覽器直接連到 `https://<主機 IP>:8088` | [直接 HTTPS](#直接-https) |
+| Nginx 在其他主機 | Nginx 以 HTTPS 連到後台 | [其他主機的 Nginx](#其他主機的-nginx) |
+| Nginx 在同一台主機 | Nginx 連到 `127.0.0.1:8088` | 預設，見[同一台主機的 Nginx](#同一台主機的-nginx) |
+| Nginx 在同一台主機的容器內 | Nginx 經由共用的容器網路連入 | [Nginx 也在容器內](#nginx-也在容器內) |
 
 ## 安裝
 
@@ -16,6 +25,8 @@ docker network ls        # 確認 ntfy 所在的網路，填入 NTFY_NETWORK
 ntfy 在其他主機時沒有共用的網路，先用 `docker network create cueechoes-ntfy` 建立，再填入這個名稱。
 
 `Ntfy__Url` 是後台在該網路連到 ntfy 的位址，例如 `http://ntfy`。
+
+再依選擇的連線方式完成 `.env` 的其他設定。
 
 > [!WARNING]
 > 使用 `http` 時管理 Token 以明文傳輸，只適合同一台主機的容器網路。ntfy 在其他主機時請用 `https`。
@@ -42,19 +53,90 @@ docker compose logs cueechoes     # 看到「管理員已建立」後，保存�
 rm secrets/cueechoes/admin-password
 ```
 
-**4. 設定 Nginx**
+**4. 登入**
 
-以 [nginx/cueechoes.conf](nginx/cueechoes.conf) 為範本，改成自己的網域與憑證，然後以 `admin-password` 的密碼登入。
+直接 HTTPS 時開啟 `https://<主機 IP>:8088`，其他方式先完成 Nginx 的設定。以 `admin-password` 的密碼登入。
+
+## 連線方式
+
+### 直接 HTTPS
+
+在 `.env` 加入以下設定，IP 換成這台主機的內網 IP：
+
+```text
+COMPOSE_FILE=compose.yaml:compose.https.yaml
+CUEECHOES_BIND=192.168.1.10
+CUEECHOES_ADDRESS=192.168.1.10
+```
+
+`CUEECHOES_BIND` 是要監聽的主機位址，只能填 IPv4。`CUEECHOES_ADDRESS` 是寫入憑證的 IP 或英文名稱，有多個時以逗號分隔。
+
+第一次啟動會產生自簽憑證，瀏覽器會顯示不安全的警告。略過之前，先核對瀏覽器顯示的 SHA-256 指紋與日誌最後一筆相同：
+
+```bash
+docker compose logs cueechoes | grep 指紋
+```
+
+- 憑證保存在金鑰卷，升級或重建容器後不變，效期 825 天。
+- 變更 `CUEECHOES_ADDRESS`，或在到期前 30 天內重新啟動，會產生新的憑證並再次出現警告。只在啟動時檢查，連續執行超過效期時要自行重新啟動。
+
+**使用自己的憑證**：把憑證（含中繼憑證）與未加密的私鑰存成 `secrets/cueechoes/tls.crt` 與 `tls.key`，權限 `0644`，並在 `.env` 加入：
+
+```text
+CUEECHOES_TLS_CERTIFICATE=/run/secrets/tls.crt
+CUEECHOES_TLS_KEY=/run/secrets/tls.key
+```
+
+憑證無法使用時後台會拒絕啟動，不會改用自簽憑證。
+
+**限制來源**：預設只接受內網位址，其他來源會收到 403。可以用 `CUEECHOES_ALLOWED_SOURCES` 縮小或加入 VPN 網段：
+
+```text
+CUEECHOES_ALLOWED_SOURCES=192.168.1.0/24,100.64.0.0/10
+```
+
+> [!IMPORTANT]
+> - Docker 發布的埠不受 `ufw` 的一般規則限制。需要以防火牆阻擋時，依 [Docker 的說明](https://docs.docker.com/engine/network/packet-filtering-firewalls/)設定 `DOCKER-USER`。
+> - 不要綁定 IPv6 位址，也不要使用 rootless Docker。兩者可能讓所有連線看起來都來自內網，來源限制與登入限流會失效。
+> - 從這台主機本身連線時，來源可能顯示為容器閘道。縮小來源範圍後仍要在本機使用時，加入 `172.31.88.1/32`。
+
+### 其他主機的 Nginx
+
+先完成[直接 HTTPS](#直接-https) 的設定，再於 `.env` 加入 Nginx 主機的 IP：
+
+```text
+CUEECHOES_TRUSTED_PROXY=192.168.1.2/32
+```
+
+啟動後匯出後台的憑證，複製到 Nginx 主機的 `/etc/nginx/certs/`。匯出的內容不含私鑰。
+
+```bash
+docker compose exec -T cueechoes cat /keys/https/cueechoes.crt > cueechoes.crt
+```
+
+以 [nginx/cueechoes-remote.conf](nginx/cueechoes-remote.conf) 為範本，改成自己的網域、憑證與後台位址。
+
+- 自簽憑證重新產生後，Nginx 會回應 502，要重新匯出並重新載入 Nginx。
+- 後台使用自備憑證時，`proxy_ssl_trusted_certificate` 改成簽發者的憑證，`proxy_ssl_name` 改成憑證內的名稱。
+- 內網的其他裝置仍可直接連到後台。要強制經過 Nginx 時，以防火牆只允許 Nginx 主機。
+
+### 同一台主機的 Nginx
+
+以 [nginx/cueechoes.conf](nginx/cueechoes.conf) 為範本，改成自己的網域與憑證。
 
 後台只接受 Nginx 轉送的 HTTPS 請求。出現「後台只能經由 HTTPS 使用」時，檢查 Nginx 是否送出 `X-Forwarded-Proto`，以及來源是否符合 `CUEECHOES_TRUSTED_PROXY`。
 
 ### Nginx 也在容器內
 
-把 Nginx 加入共用的內部網路並指定固定位址，再到 `.env` 啟用最後三行。這樣不會發布主機埠，Nginx 改連 `http://cueechoes:8080`。只信任 Nginx 的位址，不要填入整個網段。
+把 Nginx 加入共用的內部網路並指定固定位址，再到 `.env` 啟用最後三行設定。這樣不會發布主機埠，Nginx 改連 `http://cueechoes:8080`。只信任 Nginx 的位址，不要填入整個網段。
+
+### 切換連線方式
+
+先升級並確認可以正常使用，備份後再修改 `.env`，然後執行 `docker compose up -d --wait`。不要和升級同時進行，舊版不支援直接 HTTPS。帳號與操作紀錄不受影響。退回同一台主機的 Nginx 時，移除 `COMPOSE_FILE` 與 `CUEECHOES_TRUSTED_PROXY`。
 
 ### 安全界線
 
-- 能在這台主機上執行程式的人可以直接連到 `127.0.0.1:8088` 並冒充 Nginx，略過來源限制與登入限流，但仍需要管理員密碼。主機上有不受信任的使用者時，請改用容器內的 Nginx。
+- 使用同一台主機的 Nginx 時，能在這台主機上執行程式的人可以直接連到 `127.0.0.1:8088` 並冒充 Nginx，略過來源限制與登入限流，但仍需要管理員密碼。主機上有不受信任的使用者時，請改用直接 HTTPS 或容器內的 Nginx。
 - 不要把監控埠（`Metrics__Listen`）發布到主機或交給 Nginx 轉送。讓 Alloy 加入後台的容器網路。
 
 ## 開放修改功能
@@ -80,9 +162,11 @@ docker compose exec ntfy ntfy token add --label=cueechoes-test cueechoes-receive
 |---|---|
 | ntfy 管理 Token | 建立新的 Token，覆寫 `ntfy-token`，在總覽確認正常後，以 `ntfy token remove <管理員帳號> <舊 Token>` 撤銷舊的。不必重新啟動 |
 | 測試 Token | 覆寫對應的檔案，發送一次測試後撤銷舊的。不必重新啟動 |
-| TLS 憑證 | 更新 Nginx 的憑證並重新載入，與後台無關 |
+| Nginx 的 TLS 憑證 | 更新 Nginx 的憑證並重新載入，與後台無關 |
+| 後台的自備憑證 | **先**取代 `tls.key`，**再**取代 `tls.crt`，約 10 秒後核對瀏覽器顯示的是新憑證。不必重新啟動；順序相反時可能繼續使用舊憑證，重新啟動即可 |
+| 後台的自簽憑證 | 自動更新。懷疑私鑰外洩時執行 `docker compose exec cueechoes rm -r /keys/https`，再執行 `docker compose restart` |
 | 管理員密碼 | 沒有修改功能。需要更換時先備份，再刪除資料庫重新初始化，操作紀錄與主題用途也會一併清除 |
-| Data Protection 金鑰 | 自動輪替。懷疑外洩時停止後台、清空金鑰卷再啟動 |
+| Data Protection 金鑰 | 自動輪替。懷疑外洩時停止後台、清空金鑰卷再啟動，自簽憑證也會重新產生 |
 
 重新初始化：先重新建立 `admin-password`，再執行以下指令。
 
@@ -103,7 +187,7 @@ docker compose up -d --wait
 | 檔案 | 內容 |
 |---|---|
 | `data.tar` | 管理員帳號、操作紀錄、主題用途 |
-| `keys.tar` | Data Protection 金鑰 |
+| `keys.tar` | Data Protection 金鑰、自簽憑證與私鑰 |
 | `env` | 當時的 `.env` |
 | `image`、`image-id` | 當時的映像標籤與 digest |
 | `SHA256SUMS` | 內容檢查碼 |
@@ -126,11 +210,13 @@ docker compose up -d --wait
 
 ## 升級失敗時回復
 
+備份之後切換過連線方式時，先依備份的 `env` 改回 `.env` 的連線設定，否則舊版可能無法啟動。
+
 ```bash
 ./data.sh restore ~/cueechoes-before-upgrade
 ```
 
-腳本會核對備份內容，先保存目前的資料，再以舊映像與舊資料**唯讀**啟動。`.env` 不會自動還原，升級時改過的話，依備份的 `env` 改回。
+腳本會核對備份內容，先保存目前的資料，再以舊映像與舊資料**唯讀**啟動。`.env` 不會自動還原，升級時改過的其他設定也依備份的 `env` 改回。
 
 1. 登入，查看總覽、帳號與操作紀錄。
 2. 比對 ntfy 的差異。備份之後做過的帳號、規則與 Token 變更仍在 ntfy，但不在回復後的操作紀錄中。回復前的資料在腳本列出的 `replaced-*` 目錄。
