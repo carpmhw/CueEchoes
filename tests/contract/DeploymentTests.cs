@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using CueEchoes.ContractTests.Lab;
 using static CueEchoes.ContractTests.Lab.LabHttp;
@@ -266,9 +267,20 @@ public sealed class DeploymentTests(LabImage image) : IClassFixture<LabImage>, I
 
         var started = await admin.InspectAsync("{{.State.StartedAt}}");
         var second = admin.WriteCustomCertificate();
-        for (var attempt = 0; attempt < 40 && await admin.ReadFingerprintAsync() != second; attempt++)
+        // Kestrel 會先關閉再重新開啟端點，期間連線失敗時繼續等待；逾時仍不是新憑證才算失敗。
+        var current = first;
+        for (var attempt = 0; attempt < 40 && current != second; attempt++)
+        {
             await Task.Delay(500);
-        Assert.Equal(second, await admin.ReadFingerprintAsync());
+            try
+            {
+                current = await admin.ReadFingerprintAsync();
+            }
+            catch (Exception e) when (e is SocketException or IOException)
+            {
+            }
+        }
+        Assert.Equal(second, current);
         Assert.Equal(started, await admin.InspectAsync("{{.State.StartedAt}}"));
 
         // 私鑰不符，以及檔名打錯。
