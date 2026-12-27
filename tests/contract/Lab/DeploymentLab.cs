@@ -76,6 +76,19 @@ public sealed class DeploymentLab : LabBase
 
     /// <summary>後台的設定檔，等同部署時的 .env。</summary>
     public string EnvironmentFile { get; }
+    public IReadOnlyDictionary<string, string> ComposeEnvironment => Variables;
+
+    /// <summary>復原容器只在提示輸入時存在，於此時查核實際隔離設定。</summary>
+    public async Task CheckRecoveryAsync()
+    {
+        var name = Variables["COMPOSE_PROJECT_NAME"] + "-recovery";
+        var details = await RunAsync(["inspect", name]);
+        AssertNoSecrets("復原容器", details);
+        var data = JsonNode.Parse(details)![0]!;
+        Assert.Equal("none", (string?)data["HostConfig"]!["NetworkMode"]);
+        Assert.Equal("1654", (string?)data["Config"]!["User"]);
+        Assert.Equal("/data", (string?)Assert.Single(data["Mounts"]!.AsArray())!["Destination"]);
+    }
 
     public string SecretsDirectory => Path.Combine(directory, "secrets");
 

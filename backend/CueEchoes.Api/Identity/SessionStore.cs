@@ -12,6 +12,15 @@ namespace CueEchoes.Api.Identity;
 public sealed class SessionStore : ITicketStore, IDisposable
 {
     private readonly MemoryCache tickets = new(new MemoryCacheOptions());
+    private readonly Lock gate = new();
+    internal SemaphoreSlim Credentials { get; } = new(1);
+
+    /// <summary>單一管理員的所有票證一起失效，與展延的讀寫互斥。</summary>
+    public void RevokeAll()
+    {
+        lock (gate)
+            tickets.Clear();
+    }
 
     /// <summary>建立工作階段並傳回無法猜測的識別碼。</summary>
     public Task<string> StoreAsync(AuthenticationTicket ticket)
@@ -27,8 +36,9 @@ public sealed class SessionStore : ITicketStore, IDisposable
     /// </summary>
     public Task RenewAsync(string key, AuthenticationTicket ticket)
     {
-        if (tickets.TryGetValue(key, out _))
-            tickets.Set(key, ticket, ticket.Properties.ExpiresUtc!.Value);
+        lock (gate)
+            if (tickets.TryGetValue(key, out _))
+                tickets.Set(key, ticket, ticket.Properties.ExpiresUtc!.Value);
         return Task.CompletedTask;
     }
 
@@ -38,10 +48,15 @@ public sealed class SessionStore : ITicketStore, IDisposable
     /// <summary>登出或逾時後移除。</summary>
     public Task RemoveAsync(string key)
     {
-        tickets.Remove(key);
+        lock (gate)
+            tickets.Remove(key);
         return Task.CompletedTask;
     }
 
     /// <summary>服務停止時釋放所有工作階段。</summary>
-    public void Dispose() => tickets.Dispose();
+    public void Dispose()
+    {
+        Credentials.Dispose();
+        tickets.Dispose();
+    }
 }

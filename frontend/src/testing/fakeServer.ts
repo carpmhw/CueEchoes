@@ -9,6 +9,7 @@ export const fresh = <T>(value: T): Reading<T> => ({ state: 'ok', reason: null, 
 /** 正常連線時各端點的內容，測試再改壞其中一項。 */
 function healthy() {
   return {
+    '/api/session/security': { lastSuccessfulLoginAt: at as string | null },
     '/api/status': {
       observedAt: at, upstream: 'http://ntfy', manageable: true,
       health: fresh(true), version: fresh('2.39.0'), users: fresh(3), rules: fresh(3),
@@ -82,8 +83,11 @@ export function useFakeServer({ authenticated = false } = {}) {
     if (server.intercepted) return new Response('<html>', { headers: { 'Content-Type': 'text/html' } })
     const call = `${init.method} ${path}`
     server.calls.push(call)
-    if (call === 'GET /api/session')
-      return Response.json({ authenticated: server.authenticated, antiforgeryToken: `token-${server.generation}` })
+    if (call === 'GET /api/session') {
+      const response = Response.json({ authenticated: server.authenticated, antiforgeryToken: `token-${server.generation}` })
+      if (server.holdPath === path) await server.hold
+      return response
+    }
     if (call === 'POST /api/session' && server.limited) return problem(429, undefined, { 'Retry-After': '42' })
     if (call !== 'POST /api/session' && !server.authenticated) return problem(401)
     if (init.method !== 'GET' && new Headers(init.headers).get('X-CSRF-TOKEN') !== `token-${server.generation}`) {
@@ -91,6 +95,15 @@ export function useFakeServer({ authenticated = false } = {}) {
       return problem(400, 'antiforgery')
     }
     if (call === 'POST /api/session' && JSON.parse(init.body as string).password !== 'right password') return problem(401, 'invalid-password')
+    if (call === 'POST /api/session/password') {
+      server.changes.push({ call, body: JSON.parse(init.body as string) })
+      const result = server.reply()
+      if (result.status === 204) {
+        server.authenticated = false
+        server.generation++
+      }
+      return result
+    }
     if (path === '/api/session') {
       server.authenticated = init.method === 'POST'
       server.generation++

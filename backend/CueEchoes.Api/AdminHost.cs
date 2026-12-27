@@ -30,20 +30,8 @@ public static class AdminHost
         var services = builder.Services;
         // 資料庫被其他程式鎖定時預設等 30 秒，期間所有變更都會排隊，因此縮短。
         services.AddDbContextFactory<AdminDbContext>(options => options.UseSqlite($"Data Source={builder.Configuration["Database:Path"]};Default Timeout=5"));
-        services.AddIdentityCore<IdentityUser>(options =>
-            {
-                // 以長度取代字元種類規則，方便使用密碼管理員或較長的句子。
-                options.Password = new PasswordOptions
-                {
-                    RequiredLength = AdminAccount.MinimumPasswordLength,
-                    RequireDigit = false,
-                    RequireLowercase = false,
-                    RequireNonAlphanumeric = false,
-                    RequireUppercase = false,
-                };
-            })
-            .AddEntityFrameworkStores<AdminDbContext>()
-            .AddSignInManager();
+        AdminAccount.Register(services).AddSignInManager();
+        services.AddSingleton(_ => AdminAccount.LockDatabase(builder.Configuration["Database:Path"]!));
 
         // 容器內沒有可寫入的家目錄，必須另外指定，否則每次啟動都會換金鑰。
         if (builder.Configuration["DataProtection:Path"] is { Length: > 0 } keys)
@@ -81,9 +69,10 @@ public static class AdminHost
                 return ValueTask.CompletedTask;
             };
             // 依來源位址計次而不鎖帳號，避免他人故意輸錯密碼讓唯一的管理員無法登入。
-            options.AddPolicy(SessionEndpoints.LoginLimit, context => RateLimitPartition.GetFixedWindowLimiter(
-                context.Connection.RemoteIpAddress,
-                _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1) }));
+            foreach (var policy in new[] { SessionEndpoints.LoginLimit, SessionEndpoints.PasswordLimit })
+                options.AddPolicy(policy, context => RateLimitPartition.GetFixedWindowLimiter(
+                    context.Connection.RemoteIpAddress,
+                    _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1) }));
         });
         services.AddSingleton(CapabilityManifest.Load());
         services.AddSingleton<NtfyAdminClient>();
@@ -193,6 +182,15 @@ public static class AdminHost
         if (ServerCertificate.Prepare(app.Configuration, app.Services.GetRequiredService<TimeProvider>(), app.Logger) is { } unusable)
             return unusable;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(app.Configuration["Database:Path"]!))!);
+        try
+        {
+            // 單例由服務容器釋放，涵蓋遷移、正常服務與停止期間。
+            app.Services.GetRequiredService<FileStream>();
+        }
+        catch (IOException)
+        {
+            return "無法獨占後台資料，請確認沒有其他服務或復原命令正在執行。";
+        }
         await using var scope = app.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<AdminDbContext>().Database.MigrateAsync();
         return await AdminAccount.EnsureCreatedAsync(

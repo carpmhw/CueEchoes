@@ -58,7 +58,8 @@ onMounted(focusPassword)
         <span translate="no">CueEchoes</span>
       </p>
       <h1 class="text-3xl font-bold">登入通知管理</h1>
-      <p v-if="session.expired" role="status">工作階段已結束，請重新登入。</p>
+      <p v-if="session.passwordChanged" role="status">密碼已更換，所有裝置已登出。請用新密碼登入。</p>
+      <p v-else-if="session.expired" role="status">工作階段已結束，請重新登入。</p>
 
       <form ref="form" class="grid gap-4" @submit.prevent="submit">
         <!-- 帳號固定，不需要輸入；保留給密碼管理員辨識要填入哪一組密碼。 -->

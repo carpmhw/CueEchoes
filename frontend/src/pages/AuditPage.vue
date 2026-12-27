@@ -30,6 +30,7 @@ interface AuditPage {
 }
 
 const actions: Record<string, string> = {
+  'admin.password.change': '更換管理員密碼', 'admin.password.recover': '離線復原管理員密碼',
   'users.create': '建立帳號', 'users.password': '重設密碼', 'users.delete': '刪除帳號', 'acl.set': '設定規則', 'acl.remove': '移除規則',
   'tokens.others.create': '建立不到期的 Token', 'tokens.others.create-expiring': '建立會到期的 Token', 'tokens.others.revoke': '撤銷 Token',
   'message.publish': '發送測試通知',
@@ -72,14 +73,14 @@ async function loadMore() {
 
 <template>
   <PageHeader title="操作紀錄" :pending="pending" :problem="problem" :time="data && '由新到舊，時間為台北時間'" @reload="reload" />
-  <p class="mb-3">從後台修改 ntfy 的每一次操作。直接在 ntfy 主機上做的變更不會出現在這裡。</p>
+  <p class="mb-3">包含管理員密碼異動及從後台修改 ntfy 的操作。直接在 ntfy 主機上做的變更不會出現在這裡。</p>
   <label class="mb-4 flex min-h-10 w-fit items-center gap-2.5 pointer-coarse:min-h-11">
     <input v-model="unresolved" type="checkbox" name="unresolved" class="size-4.5">
     只看需要核對的項目
   </label>
   <template v-if="data">
     <p v-if="data.onlyUnresolved && data.entries.length" class="mb-3">
-      這些操作可能已經生效。請到<RouterLink to="/accounts" class="text-primary underline underline-offset-4">帳號</RouterLink>核對現況，再決定是否重做；測試通知直接重新測試即可。紀錄會保留原樣，不會因為核對過而改變。
+      管理員密碼異動請核對追蹤碼與登入結果。ntfy 操作請到<RouterLink to="/accounts" class="text-primary underline underline-offset-4">帳號</RouterLink>核對現況，再決定是否重做；測試通知直接重新測試即可。紀錄會保留原樣，不會因為核對過而改變。
     </p>
     <p v-if="data.entries.length === 0">{{ data.onlyUnresolved ? '沒有需要核對的項目。' : '還沒有任何操作。' }}</p>
     <ul v-else>

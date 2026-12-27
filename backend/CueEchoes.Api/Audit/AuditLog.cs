@@ -12,11 +12,20 @@ public sealed record AuditTarget(string Username, string? Topic = null, string? 
 public sealed record AuditPage(IReadOnlyList<AuditEntry> Entries, long? Next);
 
 /// <summary>
-/// 稽核紀錄的唯一出入口。每次使用獨立的資料庫工作階段，儲存失敗才不會影響後續操作。
+/// 上游異動各自獨立寫入；本機改密的結案則須加入密碼交易。
 /// </summary>
 public sealed class AuditLog(IDbContextFactory<AdminDbContext> databases, IConfiguration configuration, TimeProvider time, ILogger<AuditLog> logger)
 {
     public const int PageSize = 50;
+
+    /// <summary>讓本機密碼與結案一起提交，失敗由交易擁有者回滾。</summary>
+    public async Task CompletePasswordAsync(AdminDbContext db, AuditEntry entry, AuditOutcome outcome)
+    {
+        entry.Outcome = outcome;
+        entry.CompletedAt = time.GetUtcNow();
+        db.AuditEntries.Update(entry);
+        await db.SaveChangesAsync();
+    }
 
     private readonly TimeSpan retention = configuration.GetValue("Audit:RetentionDays", 90) is >= 1 and <= 3650 and var days
         ? TimeSpan.FromDays(days)
@@ -25,7 +34,7 @@ public sealed class AuditLog(IDbContextFactory<AdminDbContext> databases, IConfi
     /// <summary>
     /// 記錄即將進行的異動。傳回 null 代表沒有存成功，呼叫端不可送出變更。
     /// </summary>
-    public async Task<AuditEntry?> BeginAsync(string actor, string action, AuditTarget target)
+    public async Task<AuditEntry?> BeginAsync(string actor, string action, AuditTarget target, bool prune = true)
     {
         var entry = new AuditEntry
         {
@@ -41,7 +50,9 @@ public sealed class AuditLog(IDbContextFactory<AdminDbContext> databases, IConfi
         try
         {
             await using var db = await databases.CreateDbContextAsync();
-            await RemoveExpiredAsync(db);
+            // 離線命令不載入部署設定，交回正常服務依實際保留期限清理。
+            if (prune)
+                await RemoveExpiredAsync(db);
             db.AuditEntries.Add(entry);
             await db.SaveChangesAsync();
             return entry;

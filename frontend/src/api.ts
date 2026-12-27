@@ -6,6 +6,7 @@ export class ApiError extends Error {
     readonly retryAfter = 0,
     /** 後台寫給使用者看的說明，只有後台自己拒絕的請求才有。 */
     readonly detail = '',
+    readonly trackingId?: string,
   ) {
     super(`${status} ${code}`)
   }
@@ -35,7 +36,8 @@ export async function send<T>(method: string, path: string, antiforgeryToken: st
     throw new ApiError(response.status, 'invalid-response')
   }
   if (response.ok) return content as T
-  throw new ApiError(response.status, content?.code ?? 'unknown', Number(response.headers.get('Retry-After') ?? 0), content?.code ? content.title : '')
+  throw new ApiError(response.status, content?.code ?? 'unknown', Number(response.headers.get('Retry-After') ?? 0),
+    content?.code ? content.title : '', content?.trackingId)
 }
 
 /** 轉成使用者看得懂的說明與下一步。 */

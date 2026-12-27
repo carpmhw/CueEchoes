@@ -19,6 +19,7 @@ public sealed class AdminDbContext(DbContextOptions<AdminDbContext> options) : I
     {
         base.OnModelCreating(builder);
         var utc = new ValueConverter<DateTimeOffset, long>(v => v.ToUnixTimeMilliseconds(), v => DateTimeOffset.FromUnixTimeMilliseconds(v));
+        builder.Entity<IdentityUser>().Property<DateTimeOffset?>("LastSuccessfulLoginAt").HasConversion(utc);
         builder.Entity<AuditEntry>(entry =>
         {
             entry.Property(e => e.StartedAt).HasConversion(utc);
