@@ -69,9 +69,17 @@ export interface Capability {
   manual: string | null
 }
 
+/** 本機登錄的主題。未填的欄位是空字串或空陣列；帳號只是預期用途，不代表實際授權。 */
 export interface TopicNote {
   name: string
   description: string
+  serviceName: string
+  category: string
+  tags: string[]
+  environment: string
+  importance: keyof typeof importances
+  publishers: string[]
+  subscribers: string[]
 }
 
 /** 各種失敗的下一步。原因由後端說明，這裡只補上管理員可以做什麼。 */
@@ -100,6 +108,9 @@ export const permissions: Record<string, string> = {
   'write-only': '唯寫',
   'deny-all': '拒絕',
 }
+
+/** 主題重要度，依此順序顯示。 */
+export const importances = { '': '未指定', low: '低', normal: '一般', high: '高' }
 
 const roles: Record<string, string> = { admin: '管理員', user: '一般帳號' }
 

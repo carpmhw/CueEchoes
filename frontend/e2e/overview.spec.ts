@@ -122,3 +122,135 @@ test('只用鍵盤登錄與移除主題，萬用規則分開列出', async ({ pa
   await expect(page.getByRole('button', { name: '復原' })).toBeFocused()
   await expect(page.getByText('還沒有登錄任何主題')).toBeVisible()
 })
+
+test('只用鍵盤登錄完整資料與復原，兩類提醒都能帶主題到權限檢查', async ({ page, ntfy }, info) => {
+  ntfy.users = [
+    { username: 'boss', role: 'admin' },
+    { username: 'nas', role: 'user', grants: [{ topic: 'Todo', permission: 'read-write' }, { topic: 'to*', permission: 'read-only' }] },
+    { username: '*', role: 'anonymous', default_access: 'deny-all' },
+  ]
+  const account = `nas-${'a'.repeat(60)}`
+  const link = (name: string) => page.getByRole('link', { name: `檢查權限 ${name}`, exact: true })
+  const stored = async () => (await page.request.get('/api/topics')).json()
+  const written: string[] = []
+  page.on('request', (request) => request.method() !== 'GET' && written.push(`${request.method()} ${new URL(request.url()).pathname}`))
+  await page.goto('/topics')
+  await expect(async () => {
+    await page.getByRole('button', { name: '重新整理' }).click()
+    await expect(link('Todo')).toBeVisible({ timeout: 1000 })
+  }).toPass()
+  await page.reload()
+  await expect(link('Todo')).toBeVisible()
+
+  await tabTo(page, page.getByLabel('主題名稱'))
+  // 依焦點順序逐欄輸入；清單欄位的 Enter 是換行，不會送出表單。
+  for (const text of ['todo', '家庭待辦', 'NextCueX', '生活', '正式']) {
+    await page.keyboard.type(text)
+    await page.keyboard.press('Tab')
+  }
+  await expect(page.getByLabel('重要度')).toBeFocused()
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Tab')
+  await expect(page.getByLabel('標籤')).toBeFocused()
+  await page.keyboard.type('長'.repeat(32))
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('Home 重要')
+  // 瀏覽器只保證多行欄位的游標可見，整個欄位可能略超出畫面，因此這裡只確認焦點順序。
+  for (const label of ['發送帳號', '訂閱帳號']) {
+    await page.keyboard.press('Tab')
+    await expect(page.getByLabel(label)).toBeFocused()
+    await page.keyboard.type(account)
+  }
+  await tabTo(page, page.getByRole('button', { name: '登錄', exact: true }))
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('已登錄「todo」')).toBeVisible()
+
+  const before = await stored()
+  expect(before).toEqual([{
+    name: 'todo', description: '家庭待辦', serviceName: 'NextCueX', category: '生活', environment: '正式', importance: 'high',
+    tags: ['長'.repeat(32), 'Home 重要'], publishers: [account], subscribers: [account],
+  }])
+  await expect(link('todo')).toBeVisible()
+  await expectAccessible(page)
+  await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-主題-目錄.png`, fullPage: true })
+
+  await page.reload()
+  await expect(link('todo')).toBeVisible()
+  await tabTo(page, page.getByRole('button', { name: '移除 todo' }))
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: '復原' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('已復原「todo」')).toBeVisible()
+  expect(await stored()).toEqual(before)
+
+  for (const name of ['Todo', 'todo']) {
+    await page.goto('/topics')
+    await expect(link(name)).toBeVisible()
+    // 從前一個區塊的最後一個按鈕開始，確認兩側的連結都在焦點順序內。
+    await page.getByRole('button', { name: '登錄', exact: true }).focus()
+    await tabTo(page, link(name))
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(`/permissions?topic=${name}`)
+    await expect(page.getByLabel('按主題反查')).toHaveValue(name)
+  }
+
+  await page.goto('/topics')
+  await page.getByRole('button', { name: '移除 todo' }).click()
+  await expect(page.getByText('還沒有登錄任何主題')).toBeVisible()
+  // 只有本機目錄的寫入，ntfy 沒有收到任何變更。
+  expect(written).toEqual(['PUT /api/topics/todo', 'DELETE /api/topics/todo', 'PUT /api/topics/todo', 'DELETE /api/topics/todo'])
+  expect(ntfy.writes).toEqual([])
+})
+
+test('三筆登錄的總數不受同名規則、搜尋與 ntfy 斷線影響', async ({ page, ntfy }) => {
+  ntfy.users = [
+    { username: 'boss', role: 'admin' },
+    { username: 'nas', role: 'user', grants: [{ topic: 'Todo', permission: 'read-write' }] },
+    { username: 'ups', role: 'user', grants: [{ topic: 'Todo', permission: 'read-only' }] },
+    { username: '*', role: 'anonymous', default_access: 'deny-all' },
+  ]
+  const registered = async () => (await (await page.request.get('/api/topics')).json()).length
+  const written: string[] = []
+  page.on('request', (request) => request.method() !== 'GET' && written.push(`${request.method()} ${new URL(request.url()).pathname}`))
+  await page.goto('/topics')
+  for (const name of ['nas', 'todo', 'Todo']) {
+    await page.getByLabel('主題名稱').fill(name)
+    await page.getByLabel('用途說明').fill(name === 'nas' ? '硬碟' : '待辦')
+    await page.keyboard.press('Enter')
+    await expect(page.getByText(`已登錄「${name}」`)).toBeVisible()
+  }
+  await refreshUntil(page, '共 2 條規則')
+  await expect(page.getByText('共 3 筆登錄')).toBeVisible()
+  expect(await registered()).toBe(3)
+
+  await page.getByLabel('搜尋登錄').fill('硬碟')
+  await expect(page.getByText('符合 1 筆，共 3 筆登錄')).toBeVisible()
+  ntfy.offline = true
+  await refreshUntil(page, '可能已經變更')
+  await expect(page.getByText('暫時無法核對')).toBeVisible()
+  await expect(page.getByText('符合 1 筆，共 3 筆登錄')).toBeVisible()
+  await expect(page.getByRole('link', { name: '檢查權限' })).toHaveCount(0)
+  expect(await registered()).toBe(3)
+
+  await page.getByLabel('搜尋登錄').fill('')
+  for (const name of ['nas', 'todo', 'Todo']) {
+    await page.getByRole('button', { name: `移除 ${name}`, exact: true }).click()
+    await expect(page.getByText(`已移除「${name}」`)).toBeVisible()
+  }
+  expect(await registered()).toBe(0)
+  expect(written).toEqual([...['nas', 'todo', 'Todo'].map((name) => `PUT /api/topics/${name}`), ...['nas', 'todo', 'Todo'].map((name) => `DELETE /api/topics/${name}`)])
+  expect(ntfy.writes).toEqual([])
+})
+
+test('ntfy 版本未經驗證時暫停核對，恢復後重新列出', async ({ page, ntfy }) => {
+  ntfy.version = '2.40.0'
+  await page.goto('/topics')
+  await refreshUntil(page, '上游版本 2.40.0 未經驗證')
+  await expect(page.getByText('暫時無法核對')).toBeVisible()
+  await expect(page.getByRole('link', { name: '檢查權限' })).toHaveCount(0)
+  await expect(page.getByText('共 3 條規則')).toBeVisible()
+
+  ntfy.reset()
+  await refreshUntil(page, '有具名規則但未登錄：1 個')
+  await expect(page.getByRole('link', { name: '檢查權限 todo', exact: true })).toBeVisible()
+})

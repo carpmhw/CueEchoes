@@ -197,7 +197,7 @@ docker compose up -d --wait cueechoes
 
 | 檔案 | 內容 |
 |---|---|
-| `data.tar` | 管理員帳號、操作紀錄、主題用途、Token 備註 |
+| `data.tar` | 管理員帳號、操作紀錄、主題目錄（含帳號註記）、Token 備註 |
 | `keys.tar` | Data Protection 金鑰、自簽憑證與私鑰 |
 | `env` | 當時的 `.env` |
 | `image`、`image-id` | 當時的映像標籤與 digest |

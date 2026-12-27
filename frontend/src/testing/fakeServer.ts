@@ -7,6 +7,10 @@ const at = '2026-12-25T06:03:00Z'
 /** 剛成功取得的資料。 */
 export const fresh = <T>(value: T): Reading<T> => ({ state: 'ok', reason: null, lastValue: value, lastSuccessAt: at })
 
+/** 主題登錄，未指定的欄位和後台一樣是空字串或空陣列。 */
+export const topicNote = (name: string, description: string, more: Partial<TopicNote> = {}): TopicNote =>
+  ({ name, description, serviceName: '', category: '', tags: [], environment: '', importance: '', publishers: [], subscribers: [], ...more })
+
 /** 正常連線時各端點的內容，測試再改壞其中一項。 */
 function healthy() {
   return {
@@ -56,7 +60,7 @@ function healthy() {
     '/api/test-notifications': { topics: ['lab-alerts', 'lab-home'], disabledReason: null as string | null },
     '/api/audit?unresolved=false': { entries: [] as unknown[], next: null as number | null, retentionDays: 90 },
     '/api/audit?unresolved=true': { entries: [] as unknown[], next: null as number | null, retentionDays: 90 },
-    '/api/topics': [{ name: 'todo', description: '待辦提醒' }] as TopicNote[],
+    '/api/topics': [topicNote('todo', '待辦提醒')],
   }
 }
 
@@ -84,6 +88,8 @@ export function useFakeServer({ authenticated = false } = {}) {
     changes: [] as { call: string; body: unknown }[],
     /** 儲存主題說明時失敗。 */
     rejectSave: false,
+    /** 主題內容不符規則時後台的說明。 */
+    rejectTopic: '',
     topicsUnavailable: false,
     /** 拒絕儲存 Token 備註的回應；函式可以直接丟出例外來模擬斷線。 */
     rejectNote: undefined as (() => Response) | undefined,
@@ -134,9 +140,17 @@ export function useFakeServer({ authenticated = false } = {}) {
     if (path === '/api/topics' && server.topicsUnavailable) return problem(503)
     if (path.startsWith('/api/topics/')) {
       if (init.method === 'PUT' && server.rejectSave) return problem(500)
+      if (init.method === 'PUT' && server.rejectTopic) return Response.json({ code: 'invalid-topic', title: server.rejectTopic }, { status: 400 })
       const name = decodeURIComponent(path.slice('/api/topics/'.length))
+      const old = server.content['/api/topics'].find((topic) => topic.name === name)
       server.content['/api/topics'] = server.content['/api/topics'].filter((topic) => topic.name !== name)
-      if (init.method === 'PUT') server.content['/api/topics'].push({ name, ...JSON.parse(init.body as string) })
+      if (init.method === 'PUT') {
+        const body = JSON.parse(init.body as string) as Partial<TopicNote>
+        server.changes.push({ call, body })
+        // 省略或 null 的欄位保留舊值，因此漏送欄位的復原會在測試中遺失資料。
+        const sent = Object.fromEntries(Object.entries(body).filter(([, value]) => value !== null))
+        server.content['/api/topics'].push({ ...old ?? topicNote(name, ''), ...sent, name })
+      }
       return new Response(null, { status: 204 })
     }
     const noted = /^\/api\/users\/([^/]+)\/tokens\/([^/]+)\/note$/.exec(path)

@@ -52,7 +52,6 @@ export function describeError(error: unknown): string {
   if (error.status === 429) return `嘗試次數過多，請在 ${error.retryAfter} 秒後再試。`
   if (error.code === 'invalid-password') return '密碼不正確。'
   if (error.code === 'antiforgery') return '頁面閒置過久，剛才的操作沒有執行，請再試一次。'
-  if (error.code === 'invalid-topic') return '主題名稱或說明不符合規則，沒有儲存。'
   if (error.code === 'invalid-response') return '收到的不是管理後台的回應，請確認網路或代理設定後再試。'
   if (error.detail) return error.detail
   return `後台發生錯誤（${error.status}），請稍後再試。`

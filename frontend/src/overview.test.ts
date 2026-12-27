@@ -3,7 +3,7 @@ import { beforeEach, expect, test } from 'vitest'
 import manifest from '../../backend/CueEchoes.Api/Ntfy/capabilities/ntfy-v2.39.0.json'
 import { manuals, manualVersion } from './manuals'
 import type { Reading } from './ntfy'
-import { fresh, useFakeServer } from './testing/fakeServer'
+import { fresh, topicNote, useFakeServer } from './testing/fakeServer'
 import { open, resetApp, settle } from './testing/openApp'
 
 beforeEach(resetApp)
@@ -151,7 +151,7 @@ test('真正沒有規則時明確說明', async () => {
 test('登錄的主題與萬用規則分開呈現，保留原始樣式且不加總', async () => {
   useFakeServer({ authenticated: true })
   const { app } = await open('/topics')
-  const [topics, rules] = app.findAll('section')
+  const [topics, , rules] = app.findAll('section')
 
   expect(topics!.findAll('li').map((item) => item.get('p').text())).toEqual(['todo'])
   expect(topics!.text()).not.toContain('nas_*')
@@ -208,7 +208,320 @@ test('復原失敗時保留復原按鈕，可以再試', async () => {
 
   server.rejectSave = false
   await press(app, '復原')
-  expect(server.content['/api/topics']).toEqual([{ name: 'todo', description: '待辦提醒' }])
+  expect(server.content['/api/topics']).toEqual([topicNote('todo', '待辦提醒')])
+})
+
+/** 每個欄位都有內容的登錄；同一個帳號同時列為發送與訂閱。 */
+const detailed = topicNote('todo', '待辦提醒', {
+  serviceName: 'NextCueX', category: '生活', tags: ['家庭', 'Home 重要'], environment: '正式', importance: 'high', publishers: ['nas', 'ops'], subscribers: ['ops', 'Phone'],
+})
+
+/** 填寫主題表單的欄位，清單每行一項。 */
+async function fillTopic(app: VueWrapper, values: Record<string, string>) {
+  for (const [field, value] of Object.entries(values)) await app.get(`#topic-${field}`).setValue(value)
+}
+
+/** 送出主題表單。 */
+async function submitTopic(app: VueWrapper) {
+  await app.get('form').trigger('submit')
+  await settle()
+}
+
+/** 目前列出的主題名稱。 */
+const listedTopics = (app: VueWrapper) => app.findAll('[data-topic]').map((item) => item.get('p').text())
+
+/** 登錄數的整段說明。 */
+const topicCount = (app: VueWrapper) => app.get('#topic-count').text()
+
+test('ntfy 沒有回應時仍能登錄全部欄位，移除後完整復原', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/topics'] = []
+  server.holdPath = '/api/accounts'
+  server.hold = new Promise(() => {})
+  const { app } = await open('/topics')
+
+  await fillTopic(app, {
+    name: 'todo', description: '待辦提醒', service: 'NextCueX', category: '生活', environment: '正式', importance: 'high',
+    tags: ' 家庭 \n\nHome 重要\n', publishers: 'nas\nops', subscribers: 'ops\nPhone',
+  })
+  await submitTopic(app)
+  expect({ name: 'todo', ...server.changes.at(-1)!.body as object }).toEqual(detailed)
+  expect((app.get('#topic-tags').element as HTMLTextAreaElement).value).toBe('')
+
+  const shown = app.get('[data-topic]').text()
+  for (const text of ['NextCueX', '生活', '正式', '高', '家庭', 'Home 重要', 'nas', 'ops', 'Phone']) expect(shown).toContain(text)
+  expect(app.text()).toContain('不代表帳號存在、實際訂閱或已獲授權')
+
+  await press(app, '移除 todo')
+  expect(server.content['/api/topics']).toEqual([])
+  await press(app, '復原')
+  expect(server.content['/api/topics']).toEqual([detailed])
+  expect(app.get('[data-topic]').text()).toBe(shown)
+})
+
+test('只有用途的登錄把其他欄位標為未指定', async () => {
+  useFakeServer({ authenticated: true })
+  const { app } = await open('/topics')
+
+  expect(app.findAll('[data-topic] dd').map((value) => value.text())).toEqual(Array(7).fill('未指定'))
+})
+
+test('編輯帶入完整內容，取消不影響清單，清空後送出空值', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/topics'] = [detailed]
+  const { app } = await open('/topics')
+  const shown = app.get('[data-topic]').text()
+  const value = (field: string) => (app.get(`#topic-${field}`).element as HTMLInputElement).value
+
+  await press(app, '編輯 todo')
+  expect(['service', 'category', 'environment', 'importance', 'tags', 'publishers', 'subscribers'].map(value))
+    .toEqual(['NextCueX', '生活', '正式', 'high', '家庭\nHome 重要', 'nas\nops', 'ops\nPhone'])
+  await fillTopic(app, { service: '改過', tags: '改過', publishers: '' })
+  await press(app, '取消修改')
+  expect(app.get('[data-topic]').text()).toBe(shown)
+  expect(['service', 'tags', 'publishers', 'importance'].map(value)).toEqual(['', '', '', ''])
+  expect(server.changes).toEqual([])
+
+  await press(app, '編輯 todo')
+  await fillTopic(app, { service: '', category: '', environment: '', importance: '', tags: '', publishers: '', subscribers: '' })
+  await submitTopic(app)
+  expect(server.content['/api/topics']).toEqual([topicNote('todo', '待辦提醒')])
+})
+
+test('復原失敗後再試仍送出移除前的完整內容', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/topics'] = [detailed]
+  const { app } = await open('/topics')
+  await press(app, '移除 todo')
+  server.rejectSave = true
+  await press(app, '復原')
+  expect(server.content['/api/topics']).toEqual([])
+
+  server.rejectSave = false
+  await press(app, '復原')
+  expect(server.content['/api/topics']).toEqual([detailed])
+})
+
+test('移除後下一個操作失敗，仍能復原移除的內容', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/topics'] = [detailed]
+  const { app } = await open('/topics')
+  await press(app, '移除 todo')
+
+  server.rejectTopic = '標籤最多 20 個。'
+  await fillTopic(app, { name: 'nas', description: '硬碟警告' })
+  await submitTopic(app)
+  expect(app.get('form [role=alert]').text()).toBe('標籤最多 20 個。')
+
+  server.rejectTopic = ''
+  await press(app, '復原')
+  expect(server.content['/api/topics']).toEqual([detailed])
+})
+
+test('後台拒絕時說明是哪一欄，並保留已輸入的內容', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.rejectTopic = '標籤最多 20 個，每個 1 到 32 個字元。'
+  const { app } = await open('/topics')
+  await fillTopic(app, { name: 'nas', description: '硬碟警告', tags: '太長' })
+  await submitTopic(app)
+
+  expect(app.get('form [role=alert]').text()).toBe('標籤最多 20 個，每個 1 到 32 個字元。')
+  expect((app.get('#topic-tags').element as HTMLTextAreaElement).value).toBe('太長')
+  expect(listedTopics(app)).toEqual(['todo'])
+})
+
+test.each([
+  ['名稱', 'TOD'], ['用途', '待辦'], ['服務名稱', 'nextcuex'], ['分類', '生活'], ['標籤', 'home 重'], ['環境', '正式'],
+  ['重要度', '高'], ['重要度代碼', 'HIGH'], ['發送帳號', 'NAS'], ['訂閱帳號', ' phone '],
+])('以%s搜尋主題', async (_, query) => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/topics'] = [topicNote('other', '無關'), detailed]
+  const { app } = await open('/topics')
+
+  await app.get('#topic-query').setValue(query)
+
+  expect(listedTopics(app)).toEqual(['todo'])
+})
+
+test('搜尋不影響登錄總數、重名檢查與 ntfy 的規則', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/topics'] = [topicNote('nas', '硬碟'), topicNote('todo', '待辦', { subscribers: ['Ops'] }), topicNote('ups', '電力')]
+  const { app } = await open('/topics')
+  expect(topicCount(app)).toBe('共 3 筆登錄')
+
+  await app.get('#topic-query').setValue('ops')
+  expect(listedTopics(app)).toEqual(['todo'])
+  expect(topicCount(app)).toBe('符合 1 筆，共 3 筆登錄')
+
+  await app.get('#topic-query').setValue('不存在')
+  expect(listedTopics(app)).toEqual([])
+  expect(app.text()).toContain('查無符合的登錄')
+  expect(app.text()).not.toContain('還沒有登錄任何主題')
+  expect(topicCount(app)).toBe('符合 0 筆，共 3 筆登錄')
+  expect(app.findAll('tbody tr')).toHaveLength(3)
+
+  await fillTopic(app, { name: 'nas', description: '不該蓋掉' })
+  await submitTopic(app)
+  expect(app.get('form [role=alert]').text()).toContain('已經登錄過')
+
+  await app.get('#topic-query').setValue('')
+  expect(listedTopics(app)).toEqual(['nas', 'todo', 'ups'])
+  expect(topicCount(app)).toBe('共 3 筆登錄')
+})
+
+test('登錄讀取失敗時不顯示為零，只有真正的空清單才是零', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.topicsUnavailable = true
+  const { app } = await open('/topics')
+  expect(topicCount(app)).toBe('登錄數無法取得')
+  expect(app.text()).not.toContain('還沒有登錄任何主題')
+  expect(app.findAll('tbody tr')).toHaveLength(3)
+
+  server.topicsUnavailable = false
+  server.content['/api/topics'] = []
+  await press(app, '重新整理')
+  expect(topicCount(app)).toBe('共 0 筆登錄')
+  expect(app.text()).toContain('還沒有登錄任何主題')
+
+  // 舊清單仍可查看，但不能當成目前的數量。
+  server.content['/api/topics'] = [detailed]
+  await press(app, '重新整理')
+  server.topicsUnavailable = true
+  await press(app, '重新整理')
+  expect(listedTopics(app)).toEqual(['todo'])
+  expect(topicCount(app)).toBe('登錄數無法取得，以下是上次讀到的內容')
+})
+
+/** 核對區塊兩側列出的主題；暫停核對時沒有清單，為 undefined。 */
+const gaps = (app: VueWrapper) => ['#unregistered', '#without-rule'].map((id) =>
+  app.find(id).exists() ? app.findAll(`${id} li [translate=no]`).map((name) => name.text()) : undefined)
+
+/** 一條手動設定的規則。 */
+const rule = (topic: string, permission = 'read-write', username = 'nas') => ({ username, topic, permission, provisioned: false })
+
+test('以完整名稱雙向核對，重複規則只列一次且不展開萬用樣式', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/topics'] = [topicNote('todo', '待辦'), topicNote('nas', '硬碟')]
+  server.content['/api/acl'] = fresh({ defaultAccess: 'read-write', rules: [
+    rule('Todo'), rule('Todo', 'read-only', 'ups'), rule('nas', 'deny-all'), rule('to*'), rule('alerts', 'write-only', '*'),
+    { ...rule('backup'), provisioned: true },
+  ] })
+  const { app } = await open('/topics')
+
+  expect(gaps(app)).toEqual([['Todo', 'alerts', 'backup'], ['todo']])
+  expect(app.get('#without-rule').text()).toContain('萬用規則或預設權限仍可能適用')
+  expect(app.findAll('#unregistered a, #without-rule a').map((link) => link.attributes('href')))
+    .toEqual(['/permissions?topic=Todo', '/permissions?topic=alerts', '/permissions?topic=backup', '/permissions?topic=todo'])
+  expect(app.findAll('tbody tr')).toHaveLength(6)
+})
+
+test('沒有任何規則時，搜尋中移除與復原仍依完整清單核對', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/topics'] = [topicNote('nas', '硬碟'), topicNote('todo', '待辦')]
+  server.content['/api/acl'] = fresh({ defaultAccess: 'deny-all', rules: [] })
+  const { app } = await open('/topics')
+  await app.get('#topic-query').setValue('待辦')
+  expect(gaps(app)).toEqual([[], ['nas', 'todo']])
+
+  await press(app, '移除 todo')
+  expect(gaps(app)).toEqual([[], ['nas']])
+  await press(app, '復原')
+  expect(gaps(app)).toEqual([[], ['nas', 'todo']])
+
+  await fillTopic(app, { name: 'alerts', description: '警報' })
+  await submitTopic(app)
+  expect(gaps(app)).toEqual([[], ['alerts', 'nas', 'todo']])
+})
+
+test.each([
+  ['timeout', 'ntfy 逾時未回應。'], ['malformed', '權限規則清單回應格式與實測版本不符。'],
+] as const)('規則狀態為 %s 時即使有舊值也暫停核對，恢復後重新列出', async (state, reason) => {
+  const server = useFakeServer({ authenticated: true })
+  const current = server.content['/api/acl']
+  server.content['/api/topics'] = [topicNote('nas', '硬碟')]
+  const { app } = await open('/topics')
+  expect(gaps(app)).toEqual([['todo'], ['nas']])
+
+  server.content['/api/acl'] = failed(current, state, reason, true)
+  await press(app, '重新整理')
+  expect(gaps(app)).toEqual([undefined, undefined])
+  expect(app.get('#reconcile').text()).toContain(`暫時無法核對。${reason}`)
+  expect(app.findAll('tbody tr')).toHaveLength(3)
+  expect(listedTopics(app)).toEqual(['nas'])
+
+  server.content['/api/acl'] = current
+  await press(app, '重新整理')
+  expect(gaps(app)).toEqual([['todo'], ['nas']])
+})
+
+test.each([
+  ['unverified', '上游版本 2.40.0 未經驗證。'], ['timeout', '讀取版本沒有完成。'],
+] as const)('規則正常但版本狀態為 %s 時暫停核對，仍可查看規則', async (state, reason) => {
+  const server = useFakeServer({ authenticated: true })
+  const verified = server.content['/api/status'].version
+  server.content['/api/topics'] = [topicNote('nas', '硬碟')]
+  server.content['/api/status'].version = { ...verified, state, reason }
+  const { app } = await open('/topics')
+
+  expect(gaps(app)).toEqual([undefined, undefined])
+  expect(app.get('#reconcile').text()).toContain(`暫時無法核對。${reason}`)
+  expect(app.findAll('tbody tr')).toHaveLength(3)
+
+  server.content['/api/status'].version = verified
+  await press(app, '重新整理')
+  expect(gaps(app)).toEqual([['todo'], ['nas']])
+})
+
+test('任一側讀取中或讀取失敗時撤下提醒', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const { app } = await open('/topics')
+  expect(gaps(app)).toEqual([[], []])
+
+  server.topicsUnavailable = true
+  await press(app, '重新整理')
+  expect(gaps(app)).toEqual([undefined, undefined])
+  expect(app.get('#reconcile').text()).toContain('暫時無法核對。本機登錄讀取失敗')
+
+  server.topicsUnavailable = false
+  let release = () => {}
+  server.holdPath = '/api/accounts'
+  server.hold = new Promise((resolve) => { release = resolve })
+  await press(app, '重新整理')
+  expect(gaps(app)).toEqual([undefined, undefined])
+  expect(app.get('#reconcile').text()).toContain('正在讀取')
+  release()
+  await settle()
+  expect(gaps(app)).toEqual([[], []])
+
+  server.holdPath = '/api/topics'
+  server.hold = new Promise((resolve) => { release = resolve })
+  await press(app, '重新整理')
+  expect(gaps(app)).toEqual([undefined, undefined])
+  release()
+  await settle()
+  expect(gaps(app)).toEqual([[], []])
+
+  server.offline = true
+  await press(app, '重新整理')
+  expect(gaps(app)).toEqual([undefined, undefined])
+  expect(app.findAll('tbody tr')).toHaveLength(3)
+})
+
+test('登錄數只看本機清單，搜尋與規則中斷都不影響，也沒有上游變更', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/topics'] = [topicNote('nas', '硬碟'), topicNote('todo', '待辦')]
+  server.content['/api/acl'] = fresh({ defaultAccess: 'deny-all', rules: [rule('todo'), rule('todo', 'read-only', 'ups')] })
+  const { app } = await open('/topics')
+  await fillTopic(app, { name: 'ups', description: '電力' })
+  await submitTopic(app)
+  expect(topicCount(app)).toBe('共 3 筆登錄')
+
+  await app.get('#topic-query').setValue('電力')
+  server.content['/api/acl'] = failed(server.content['/api/acl'], 'unreachable', '無法連線到 ntfy。')
+  await press(app, '重新整理')
+  expect(topicCount(app)).toBe('符合 1 筆，共 3 筆登錄')
+  expect(server.content['/api/topics']).toHaveLength(3)
+  expect(server.calls.filter((call) => !call.startsWith('GET '))).toEqual(['PUT /api/topics/ups'])
 })
 
 test('較早送出的更新晚到時，不會蓋掉剛登錄的主題', async () => {
@@ -256,7 +569,7 @@ test('帳號清單是舊資料時標明時間', async () => {
 
 test('ntfy 沒有回應時仍能立即維護主題說明', async () => {
   const server = useFakeServer({ authenticated: true })
-  server.holdPath = '/api/acl'
+  server.holdPath = '/api/accounts'
   server.hold = new Promise(() => {})
   const { app } = await open('/topics')
 
