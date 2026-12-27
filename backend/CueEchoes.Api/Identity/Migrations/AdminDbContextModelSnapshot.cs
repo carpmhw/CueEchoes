@@ -66,6 +66,27 @@ namespace CueEchoes.Api.Identity.Migrations
                     b.ToTable("AuditEntries");
                 });
 
+            modelBuilder.Entity("CueEchoes.Api.Audit.AuditReview", b =>
+                {
+                    b.Property<long>("AuditEntryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Decision")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ReviewedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Reviewer")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("AuditEntryId");
+
+                    b.ToTable("AuditReviews");
+                });
+
             modelBuilder.Entity("CueEchoes.Api.Topics.TopicNote", b =>
                 {
                     b.Property<string>("Name")
@@ -209,6 +230,15 @@ namespace CueEchoes.Api.Identity.Migrations
                     b.HasKey("UserId", "LoginProvider", "Name");
 
                     b.ToTable("AspNetUserTokens", (string)null);
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Audit.AuditReview", b =>
+                {
+                    b.HasOne("CueEchoes.Api.Audit.AuditEntry", null)
+                        .WithOne()
+                        .HasForeignKey("CueEchoes.Api.Audit.AuditReview", "AuditEntryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserClaim<string>", b =>

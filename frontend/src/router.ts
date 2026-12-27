@@ -4,6 +4,7 @@ import { createRouter, type RouterHistory } from 'vue-router'
 import AdminLayout from './layouts/AdminLayout.vue'
 import AccountsPage from './pages/AccountsPage.vue'
 import AuditPage from './pages/AuditPage.vue'
+import AuditDetailPage from './pages/AuditDetailPage.vue'
 import HomePage from './pages/HomePage.vue'
 import LoginPage from './pages/LoginPage.vue'
 import SettingsPage from './pages/SettingsPage.vue'
@@ -34,6 +35,7 @@ export function createAppRouter(history: RouterHistory) {
           { path: 'topics', component: TopicsPage, meta: { title: '主題與規則' } },
           { path: 'test', component: TestPage, meta: { title: '測試通知' } },
           { path: 'audit', component: AuditPage, meta: { title: '操作紀錄' } },
+          { path: 'audit/:id(\\d+)', component: AuditDetailPage, meta: { title: '操作詳情' } },
           { path: 'settings', component: SettingsPage, meta: { title: '設定' } },
         ],
       },

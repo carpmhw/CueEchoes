@@ -43,7 +43,8 @@ function healthy() {
       ] as Capability[],
     },
     '/api/test-notifications': { topics: ['lab-alerts', 'lab-home'], disabledReason: null as string | null },
-    '/api/audit?unresolved=false': { entries: [] as unknown[], next: null as number | null },
+    '/api/audit?unresolved=false': { entries: [] as unknown[], next: null as number | null, retentionDays: 90 },
+    '/api/audit?unresolved=true': { entries: [] as unknown[], next: null as number | null, retentionDays: 90 },
     '/api/topics': [{ name: 'todo', description: '待辦提醒' }] as TopicNote[],
   }
 }
@@ -122,7 +123,9 @@ export function useFakeServer({ authenticated = false } = {}) {
       if (init.method === 'PUT') server.content['/api/topics'].push({ name, ...JSON.parse(init.body as string) })
       return new Response(null, { status: 204 })
     }
-    if (init.method !== 'GET' && /^\/api\/(users|acl|test-notifications)/.test(path)) {
+    if (path.startsWith('/api/audit/export?')) return server.reply()
+    if (init.method === 'GET' && /^\/api\/audit\/\d+$/.test(path) && !(path in server.content)) return problem(404)
+    if (init.method !== 'GET' && /^\/api\/(users|acl|test-notifications|audit)/.test(path)) {
       server.changes.push({ call, body: init.body ? JSON.parse(init.body as string) : undefined })
       return server.reply()
     }

@@ -20,12 +20,13 @@ const password = ref('')
 const confirmation = ref('')
 const pending = ref(false)
 const error = ref('')
+const trackingId = ref('')
 const invalid = ref('')
 
 /** 確認值只在本頁比對；連線中斷時可能已提交，不自動重試。 */
 async function submit() {
   if (pending.value) return
-  error.value = invalid.value = ''
+  error.value = invalid.value = trackingId.value = ''
   if (password.value !== confirmation.value) {
     invalid.value = 'confirm'
     error.value = '兩次輸入的新密碼不一致，請重新確認。'
@@ -43,7 +44,8 @@ async function submit() {
         invalid.value = 'new'
         error.value = '請依規則輸入不同的新密碼。'
       } else if (cause.code === 'storage-failed') {
-        error.value = '無法儲存密碼。' + (cause.trackingId ? `請核對操作紀錄，追蹤碼：${cause.trackingId}` : '請檢查後台資料庫。')
+        trackingId.value = cause.trackingId ?? ''
+        error.value = '無法儲存密碼。' + (trackingId.value ? '請核對操作紀錄，追蹤碼：' : '請檢查後台資料庫。')
       } else if (!cause.status || cause.code === 'invalid-response' || cause.status >= 500) {
         error.value = '更換結果未確認。連線恢復後，請先核對登入狀態與操作紀錄。'
       } else error.value = describeError(cause)
@@ -101,7 +103,7 @@ const options = computed(() => [
       <Input id="confirm" v-model="confirmation" name="confirmation" autocomplete="new-password" type="password" required
         :aria-invalid="invalid === 'confirm'" :aria-describedby="invalid === 'confirm' ? 'change-error' : undefined" />
     </div>
-    <p v-if="error" id="change-error" role="alert" class="text-destructive">{{ error }}</p>
+    <p v-if="error" id="change-error" role="alert" class="text-destructive">{{ error }}<RouterLink v-if="trackingId" :to="{ path: '/audit', query: { trackingId } }" class="underline">{{ trackingId }}</RouterLink></p>
     <Button type="submit" class="justify-self-start" :aria-disabled="pending">{{ pending ? '更換中…' : '更換密碼' }}</Button>
   </form>
 </template>

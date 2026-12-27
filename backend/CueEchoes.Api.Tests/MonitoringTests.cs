@@ -116,6 +116,7 @@ public sealed class MonitoringTests : IAsyncLifetime
         await browser.SendAsync("GET", $"/{marker}/page");
         await lab.Open().SendAsync("GET", "/api/accounts");
         await lab.Open().LoginAsync($"{marker}-password");
+        await browser.SendAsync("GET", $"/api/audit/export?format=json&account={marker}");
         lab.ExecuteSql("DROP TABLE AuditEntries");
         await browser.SendAsync("GET", "/api/audit");
 

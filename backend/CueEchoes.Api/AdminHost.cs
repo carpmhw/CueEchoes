@@ -27,6 +27,8 @@ public static class AdminHost
     public static WebApplicationBuilder CreateBuilder(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
+        // 框架的請求起訖訊息含完整查詢字串，即使開啟詳細診斷也不記錄。
+        builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
         var services = builder.Services;
         // 資料庫被其他程式鎖定時預設等 30 秒，期間所有變更都會排隊，因此縮短。
         services.AddDbContextFactory<AdminDbContext>(options => options.UseSqlite($"Data Source={builder.Configuration["Database:Path"]};Default Timeout=5"));

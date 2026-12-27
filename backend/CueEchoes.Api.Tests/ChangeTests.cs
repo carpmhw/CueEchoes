@@ -307,7 +307,8 @@ public sealed class ChangeTests : IAsyncLifetime
 
         Assert.Equal("succeeded", (string?)result["outcome"]);
         Assert.False((bool)result["auditSaved"]!);
-        Assert.Equal("pending", (string?)Assert.Single(await ListAuditAsync("?unresolved=true"))!["outcome"]);
+        Assert.Empty(await ListAuditAsync("?unresolved=true"));
+        Assert.Equal("pending", (string?)Assert.Single(await ListAuditAsync("?outcome=pending"))!["outcome"]);
         Assert.Single(ntfy.Writes);
     }
 
@@ -463,7 +464,7 @@ public sealed class ChangeTests : IAsyncLifetime
         Assert.False(lab.ReadDatabase().Contains(Secret), "資料庫含有密碼。");
         Assert.False(lab.Log.Text.Contains(Secret), "日誌含有密碼。");
         Assert.True(lab.ReadDatabase().Contains("users.password"), "應讀得到稽核內容。");
-        Assert.Equal(["action", "actor", "completedAt", "id", "outcome", "permission", "received", "startedAt", "token", "topic", "trackingId", "username"],
+        Assert.Equal(["action", "actor", "completedAt", "id", "outcome", "permission", "received", "review", "startedAt", "token", "topic", "trackingId", "unresolved", "username"],
             (await ListAuditAsync())[0]!.AsObject().Select(p => p.Key).Order());
     }
 

@@ -23,6 +23,8 @@ WORKDIR /app
 # 資料與金鑰分開保存。新的資料卷會沿用這裡的擁有者與權限。
 RUN install -d -o "$APP_UID" -g "$APP_UID" -m 0700 /data /keys
 COPY --from=backend /app ./
+# 報表以台北日曆切日；精簡執行映像沒有時區資料。
+COPY --from=backend /usr/share/zoneinfo/Asia/Taipei /usr/share/zoneinfo/Asia/Taipei
 ENV Database__Path=/data/admin.db \
     DataProtection__Path=/keys \
     Admin__PasswordFile=/run/secrets/admin-password \

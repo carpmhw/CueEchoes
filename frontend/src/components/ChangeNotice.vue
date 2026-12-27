@@ -19,7 +19,7 @@ onMounted(() => notice.value!.focus())
         核對前不要重做。到<RouterLink to="/audit" class="text-primary underline underline-offset-4">操作紀錄</RouterLink>可以查看這次送出的內容。
       </p>
       <p v-if="!result.auditSaved">這次的結果沒有存入操作紀錄，請自行記下追蹤碼。</p>
-      <p v-if="result.trackingId" class="text-muted-foreground">追蹤碼 <span class="font-mono wrap-anywhere" translate="no">{{ result.trackingId }}</span></p>
+      <p v-if="result.trackingId">追蹤碼 <RouterLink :to="{ path: '/audit', query: { trackingId: result.trackingId } }" class="text-primary underline"><span class="font-mono wrap-anywhere" translate="no">{{ result.trackingId }}</span></RouterLink></p>
     </div>
   </div>
 </template>

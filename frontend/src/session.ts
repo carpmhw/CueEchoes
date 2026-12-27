@@ -61,9 +61,9 @@ async function finishSession(passwordChanged: boolean) {
 }
 
 /** 登入後所有功能共用的請求方式。收到 401 代表工作階段已結束，由路由帶回登入頁。 */
-export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function request<T>(method: string, path: string, body?: unknown, attachment?: string): Promise<T> {
   try {
-    return await sendWithToken<T>(method, path, body)
+    return attachment ? await send<T>(method, path, '', body, attachment) : await sendWithToken<T>(method, path, body)
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) Object.assign(session, { authenticated: false, expired: true })
     throw error

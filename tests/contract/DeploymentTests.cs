@@ -32,6 +32,11 @@ public sealed class DeploymentTests(LabImage image) : IClassFixture<LabImage>, I
         await browser.SignInAsync(admin.Password);
         Assert.True((bool)(await browser.GetFromJsonAsync<JsonNode>("/api/status"))!["manageable"]!);
         Assert.Contains("CueEchoes", await browser.GetStringAsync("/login"));
+        // 用測試環境列管的隨機識別字，讓後續日誌檢查也涵蓋代理的查詢字串與來源頁。
+        var marker = admin.NewPassword();
+        using var export = new HttpRequestMessage(HttpMethod.Get, $"/api/audit/export?format=json&topic={marker}");
+        export.Headers.Referrer = new Uri(admin.Entrance, $"/audit?topic={marker}");
+        (await browser.SendAsync(export)).EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.MovedPermanently, (await browser.GetAsync(admin.PlainEntrance)).StatusCode);
 
         // 直接連到主機埠，或從 ntfy 所在的網路冒充代理，都不能使用。

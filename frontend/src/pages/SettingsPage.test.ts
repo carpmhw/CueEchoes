@@ -44,6 +44,7 @@ test.each(['確認不符', '錯密碼', '斷線', '成功', '稽核失敗'])('�
   } else {
     expect(router.currentRoute.value.path).toBe('/settings')
     expect(app.get('[role=alert]').text()).toContain(scenario === '斷線' ? '結果未確認' : scenario === '錯密碼' ? '現用密碼不正確' : 'ABC123')
+    if (scenario === '稽核失敗') expect(app.get('[role=alert] a').attributes('href')).toBe('/audit?trackingId=ABC123')
   }
 })
 

@@ -259,6 +259,8 @@ public sealed class TokenTests : IAsyncLifetime
         Assert.False(new[] { list, audit, lab.ReadDatabase(), lab.Log.Text }.Any(text => text.Contains(leaked)), "用途中的明文沒有遮罩。");
         Assert.Equal("nas tk_…", (string?)JsonNode.Parse(list)!["tokens"]!["lastValue"]![0]!["label"]);
         Assert.Contains("nas tk_…", (string?)JsonNode.Parse(audit)!["entries"]![0]!["token"]);
+        foreach (var path in new[] { "/api/audit/1", "/api/audit/export?format=json", "/api/audit/export?format=csv" })
+            Assert.False((await browser.Http.GetStringAsync(path)).Contains(leaked), "稽核回應含有明文。");
     }
 
     [Theory]
