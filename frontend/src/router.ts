@@ -9,6 +9,7 @@ import HomePage from './pages/HomePage.vue'
 import LoginPage from './pages/LoginPage.vue'
 import SettingsPage from './pages/SettingsPage.vue'
 import TestPage from './pages/TestPage.vue'
+import TokenInventoryPage from './pages/TokenInventoryPage.vue'
 import TokensPage from './pages/TokensPage.vue'
 import TopicsPage from './pages/TopicsPage.vue'
 import { session } from './session'
@@ -31,7 +32,8 @@ export function createAppRouter(history: RouterHistory) {
         children: [
           { path: '', component: HomePage, meta: { title: '總覽' } },
           { path: 'accounts', component: AccountsPage, meta: { title: '帳號' } },
-          { path: 'accounts/:username/tokens', name: 'tokens', component: TokensPage, props: true, meta: { title: 'Token' } },
+          { path: 'accounts/:username/tokens', name: 'tokens', component: TokensPage, props: true, meta: { title: '帳號的 Token' } },
+          { path: 'tokens', component: TokenInventoryPage, meta: { title: 'Token' } },
           { path: 'topics', component: TopicsPage, meta: { title: '主題與規則' } },
           { path: 'test', component: TestPage, meta: { title: '測試通知' } },
           { path: 'audit', component: AuditPage, meta: { title: '操作紀錄' } },

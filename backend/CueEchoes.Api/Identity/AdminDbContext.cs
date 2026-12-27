@@ -1,4 +1,5 @@
 using CueEchoes.Api.Audit;
+using CueEchoes.Api.Ntfy;
 using CueEchoes.Api.Topics;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
@@ -12,6 +13,8 @@ public sealed class AdminDbContext(DbContextOptions<AdminDbContext> options) : I
 {
     public DbSet<TopicNote> TopicNotes => Set<TopicNote>();
 
+    public DbSet<TokenNote> TokenNotes => Set<TokenNote>();
+
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
     public DbSet<AuditReview> AuditReviews => Set<AuditReview>();
 
@@ -21,6 +24,7 @@ public sealed class AdminDbContext(DbContextOptions<AdminDbContext> options) : I
         base.OnModelCreating(builder);
         var utc = new ValueConverter<DateTimeOffset, long>(v => v.ToUnixTimeMilliseconds(), v => DateTimeOffset.FromUnixTimeMilliseconds(v));
         builder.Entity<IdentityUser>().Property<DateTimeOffset?>("LastSuccessfulLoginAt").HasConversion(utc);
+        builder.Entity<TokenNote>().HasKey(n => new { n.Username, n.TokenId });
         builder.Entity<AuditReview>(review =>
         {
             review.HasKey(r => r.AuditEntryId);

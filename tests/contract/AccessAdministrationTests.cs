@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using CueEchoes.Api.Ntfy;
 using CueEchoes.ContractTests.Lab;
 using static CueEchoes.ContractTests.Lab.LabHttp;
 
@@ -108,6 +109,51 @@ public sealed class AccessAdministrationTests : IAsyncLifetime
         Assert.True(console.Log.Contains($"/api/users/{name}/tokens"), "沒有收到請求日誌。");
         Assert.False(console.Log.Contains(retired) || console.Log.Contains(kept), "後台日誌含有明文。");
         await lab.SaveReportAsync("tokens.jsonl");
+    }
+
+    [Fact]
+    public async Task 換發時新舊都能發布_撤舊後只有舊的失效且盤點與備註隨之更新()
+    {
+        const string name = "grafana-test";
+        const string topic = "lab-alerts";
+        await ExpectAsync("succeeded", "POST", "/api/users", new { username = name, password = lab.NewPassword() });
+        await ExpectAsync("succeeded", "PUT", "/api/acl", new { username = name, topic, permission = "write-only", version = await GetVersionAsync(name) });
+        var version = await GetVersionAsync(name);
+        // 三枚用途相同，只有識別碼能區分要撤銷的對象。
+        var clients = new Dictionary<string, HttpClient>();
+        var secrets = new List<string>();
+        foreach (var (key, days) in new (string, int?)[] { ("old", 5), ("other", null), ("new", 30) })
+        {
+            var secret = (string)(await ExpectAsync("succeeded", "POST", $"/api/users/{name}/tokens", new { label = "grafana", expiresInDays = days, version }))["secret"]!;
+            secrets.Add(secret);
+            clients[key] = lab.WithToken(secret);
+        }
+        var old = NtfyToken.Identify(secrets[0]);
+        using (var request = new HttpRequestMessage(HttpMethod.Put, $"/api/users/{name}/tokens/{old}/note") { Content = JsonContent.Create(new { note = "客廳的 NAS" }) })
+            Assert.Equal(HttpStatusCode.NoContent, (await browser.SendAsync(request)).StatusCode);
+
+        var text = await browser.GetStringAsync("/api/tokens");
+        var inventory = JsonNode.Parse(text)!;
+        Assert.False(secrets.Any(text.Contains), "盤點含有明文。");
+        Assert.Equal("complete", (string?)inventory["state"]);
+        Assert.DoesNotContain(inventory["items"]!.AsArray(), i => (string?)i!["username"] == NtfyLab.AdminName);
+        Assert.Contains(inventory["items"]!.AsArray(), i => (string?)i!["username"] == NtfyLab.ManagedName && (bool)i["token"]!["provisioned"]!);
+        Assert.Equal([old], inventory["items"]!.AsArray().Where(i => i!["note"] is not null).Select(i => (string)i!["token"]!["id"]!));
+
+        foreach (var client in clients.Values)
+            Assert.Equal("200", (await PublishAsync(client, topic)).Result);
+
+        await ExpectAsync("succeeded", "DELETE", $"/api/users/{name}/tokens/{old}");
+
+        Assert.Equal("401/40101", (await PublishAsync(clients["old"], topic)).Result);
+        Assert.Equal("200", (await PublishAsync(clients["new"], topic)).Result);
+        Assert.Equal("200", (await PublishAsync(clients["other"], topic)).Result);
+        var left = (await browser.GetFromJsonAsync<JsonNode>("/api/tokens"))!["items"]!.AsArray().Where(i => (string?)i!["username"] == name).ToList();
+        Assert.Equal(secrets.Skip(1).Select(NtfyToken.Identify).Order(), left.Select(i => (string)i!["token"]!["id"]!).Order());
+        Assert.All(left, i => Assert.Null(i!["note"]));
+        Assert.False(secrets.Any(console.Log.Contains), "後台日誌含有明文。");
+        Assert.DoesNotContain("客廳的 NAS", console.Log + await browser.GetStringAsync("/api/audit"));
+        await lab.SaveReportAsync("rotation.jsonl");
     }
 
     [Fact]

@@ -87,6 +87,23 @@ namespace CueEchoes.Api.Identity.Migrations
                     b.ToTable("AuditReviews");
                 });
 
+            modelBuilder.Entity("CueEchoes.Api.Ntfy.TokenNote", b =>
+                {
+                    b.Property<string>("Username")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TokenId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Username", "TokenId");
+
+                    b.ToTable("TokenNotes");
+                });
+
             modelBuilder.Entity("CueEchoes.Api.Topics.TopicNote", b =>
                 {
                     b.Property<string>("Name")

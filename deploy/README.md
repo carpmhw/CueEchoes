@@ -145,7 +145,7 @@ docker compose exec -T cueechoes cat /keys/https/cueechoes.crt > cueechoes.crt
 
 ## 開放修改功能
 
-在 `.env` 把需要的 `Writes__*` 改成 `true`，再執行 `docker compose up -d --wait`。需要暫停所有修改時，把 `Writes__ReadOnly` 改成 `true`；主題用途只存在後台，仍可編輯。
+在 `.env` 把需要的 `Writes__*` 改成 `true`，再執行 `docker compose up -d --wait`。需要暫停所有修改時，把 `Writes__ReadOnly` 改成 `true`；主題用途與 Token 備註只存在後台，仍可編輯。
 
 `Writes__SendTest` 另外需要專用的測試主題與兩個一般帳號，在 ntfy 的部署目錄建立：
 
@@ -197,7 +197,7 @@ docker compose up -d --wait cueechoes
 
 | 檔案 | 內容 |
 |---|---|
-| `data.tar` | 管理員帳號、操作紀錄、主題用途 |
+| `data.tar` | 管理員帳號、操作紀錄、主題用途、Token 備註 |
 | `keys.tar` | Data Protection 金鑰、自簽憑證與私鑰 |
 | `env` | 當時的 `.env` |
 | `image`、`image-id` | 當時的映像標籤與 digest |

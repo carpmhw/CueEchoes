@@ -1,14 +1,43 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using CueEchoes.Api.Audit;
+using CueEchoes.Api.Identity;
+using Microsoft.EntityFrameworkCore;
 
 namespace CueEchoes.Api.Ntfy;
 
 /// <summary>建立 Token。ExpiresInDays 必須明確指定，null 代表不到期。Version 是畫面上看到的帳號版本。</summary>
 public sealed record CreateTokenRequest(string Label, int? ExpiresInDays, string Version);
 
+/// <summary>一枚 Token 的本機備註，空白代表清除。</summary>
+public sealed record TokenNoteRequest(string Note);
+
 /// <summary>一個帳號的 Token 與能否管理。能力依該帳號的實際查詢結果判定。</summary>
 public sealed record TokensView(NtfyUser? User, Reading<IReadOnlyList<NtfyToken>> Tokens, IReadOnlyList<Capability> Capabilities);
+
+/// <summary>盤點的完整程度。Unavailable 代表無法判定，不可當成沒有 Token。</summary>
+public enum InventoryState
+{
+    Complete,
+    Partial,
+    Unavailable,
+}
+
+/// <summary>對外的六個欄位，不含明文，因此整份盤點完成前不會同時持有所有帳號的明文。</summary>
+public sealed record MaskedToken(string Id, string Masked, string Label, DateTimeOffset? ExpiresAt, DateTimeOffset? LastAccessAt, bool Provisioned);
+
+/// <summary>盤點中的一枚 Token。Note 是後台自己的備註，與上游的用途無關。</summary>
+public sealed record TokenInventoryItem(string Username, MaskedToken Token, string? Note);
+
+/// <summary>沒有查詢成功的帳號。Manual 是人工步驟的錨點。</summary>
+public sealed record TokenInventoryFailure(string Username, ReadState State, string Reason, string? Manual);
+
+/// <summary>
+/// 所有一般帳號的 Token。AsOf 是判斷到期的共同基準；TotalAccounts 為 null 代表連帳號清單都沒有取得。
+/// </summary>
+public sealed record TokenInventory(
+    DateTimeOffset AsOf, InventoryState State, int? TotalAccounts, int CheckedAccounts,
+    IReadOnlyList<TokenInventoryFailure> Failures, string? Reason, IReadOnlyList<TokenInventoryItem> Items);
 
 /// <summary>服務 Token 的查詢、建立與撤銷。明文只在建立當次回應，其餘都只有遮罩。</summary>
 public static partial class TokenEndpoints
@@ -19,6 +48,42 @@ public static partial class TokenEndpoints
     /// <summary>註冊端點。上游不支援修改到期時間，因此沒有對應的路由，原因由能力清單說明。</summary>
     public static void MapTokenEndpoints(this IEndpointRouteBuilder routes)
     {
+        // 會逐一查詢每個帳號，只供使用者主動開啟；總覽的狀態與能力清單不經過這裡。
+        routes.MapGet("/api/tokens", async (HttpContext context, NtfyObserver ntfy, AdminDbContext db) =>
+        {
+            var inventory = await ntfy.ObserveInventoryAsync(context.RequestAborted);
+            var notes = await db.TokenNotes.AsNoTracking().ToDictionaryAsync(n => (n.Username, n.TokenId), n => n.Note);
+            return inventory with { Items = [.. inventory.Items.Select(i => i with { Note = notes.GetValueOrDefault((i.Username, i.Token.Id)) })] };
+        });
+
+        // 只寫入後台資料庫，因此不受寫入開關限制，也不經過 ChangeService；仍要確認目標存在，備註才不會掛在打錯的對象上。
+        routes.MapPut("/api/users/{username}/tokens/{id}/note", async (string username, string id, TokenNoteRequest request, NtfyObserver ntfy, AdminDbContext db) =>
+        {
+            if (!NotePattern().IsMatch(request.Note))
+                return await ChangeEndpoints.Invalid("備註最多 256 個字元，而且不能包含換行、控制字元或 Token。");
+            var now = await ntfy.ObserveTokensAsync(username, fresh: true);
+            if (now.Users.State == ReadState.Ok && now.Users.LastValue!.FirstOrDefault(u => u.Username == username) is not { Role: "user" })
+                return ChangeService.Refuse(new Refusal(StatusCodes.Status409Conflict, "changed", "這個帳號已經不存在或不是一般帳號，沒有儲存備註。請重新整理。"));
+            if (now.Tokens.State != ReadState.Ok)
+                return ChangeService.Refuse(new Refusal(StatusCodes.Status503ServiceUnavailable, "unverifiable", $"無法確認這枚 Token 是否存在，沒有儲存備註。{now.Tokens.Reason}"));
+            if (now.Tokens.LastValue!.All(t => t.Id != id))
+                return ChangeService.Refuse(new Refusal(StatusCodes.Status409Conflict, "changed", "這枚 Token 已經不存在，沒有儲存備註。請重新整理。"));
+
+            var note = request.Note.Trim();
+            var existing = await db.TokenNotes.FindAsync(username, id);
+            if (note.Length == 0)
+            {
+                if (existing is not null)
+                    db.TokenNotes.Remove(existing);
+            }
+            else if (existing is not null)
+                existing.Note = note;
+            else
+                db.TokenNotes.Add(new TokenNote { Username = username, TokenId = id, Note = note });
+            await db.SaveChangesAsync();
+            return Results.NoContent();
+        });
+
         routes.MapGet("/api/users/{username}/tokens", async (string username, NtfyObserver ntfy, WriteSwitches switches) =>
         {
             var now = await ntfy.ObserveTokensAsync(username);
@@ -85,4 +150,7 @@ public static partial class TokenEndpoints
     // 用途會存入稽核並顯示在清單，誤貼的明文不可留下。
     [GeneratedRegex(@"\A(?!.*tk_)[^\p{Cc}]{1,64}\z")]
     private static partial Regex LabelPattern();
+
+    [GeneratedRegex(@"\A(?!.*tk_)[^\p{Cc}]{0,256}\z")]
+    private static partial Regex NotePattern();
 }

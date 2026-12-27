@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef } from 'vue'
 import type { ChangeResult } from '@/changes'
 import ChangeNotice from '@/components/ChangeNotice.vue'
 import ManualSteps from '@/components/ManualSteps.vue'
@@ -22,29 +22,133 @@ const protection = computed(() => data.value?.user ? describeProtection(data.val
 const disabled = computed(() => data.value!.capabilities.filter((capability) => !capability.enabled))
 
 /** 開啟中的對話框，沒有 token 時為建立。每次都換新的 key，理由與帳號頁相同。 */
-const dialog = shallowRef<{ user: NtfyUser; token?: NtfyToken }>()
+const dialog = shallowRef<{ user: NtfyUser; token?: NtfyToken; replacing?: NtfyToken }>()
 const opened = ref(0)
 const result = shallowRef<ChangeResult>()
 
+/**
+ * 進行中的換發，只記得要換掉哪一枚與目前步驟，離開頁面就消失。後台無法知道使用端是否已經切換，
+ * 因此建立與撤銷維持兩次獨立的操作，不合併也不自動接續。取消建立後會停在 create，沒有任何作用。
+ */
+const rotation = shallowRef<{ id: string; masked: string; step: 'create' | 'switch' }>()
+const verified = ref(false)
+const checking = ref(false)
+const rotationProblem = ref('')
+const rotationNotice = ref('')
+const notice = useTemplateRef('notice')
+const rotatable = computed(() => rotation.value?.step !== 'switch' && data.value!.enabled.has('tokens.others.create') && data.value!.enabled.has('tokens.others.revoke'))
+const stopped = '換發已停止，舊的 Token 沒有撤銷。請先核對清單是否多出新的 Token，確認後可以單獨撤銷不需要的那一枚。'
+
 /** 開啟對話框，同時收起上一次的結果。 */
-function open(token?: NtfyToken) {
+function show(next: NonNullable<typeof dialog.value>) {
   result.value = undefined
-  dialog.value = { user: data.value!.user!, token }
+  dialog.value = next
   opened.value++
 }
 
-/** 顯示結果並重新讀取，畫面才會是核對用的現況。 */
+/** 單獨建立或撤銷。換發中的引導隨之結束，否則可能在剛撤銷新的之後又撤銷舊的。這次可能就是撤銷舊的，因此只提醒核對。 */
+function open(token?: NtfyToken) {
+  rotationNotice.value = rotation.value?.step === 'switch' ? '換發引導已結束。這個帳號可能有兩枚有效的 Token，請核對清單。' : ''
+  rotation.value = undefined
+  show({ user: data.value!.user!, token })
+}
+
+/** 開始換發，先建立新的 Token。 */
+function rotate(token: NtfyToken) {
+  rotation.value = { id: token.id, masked: token.masked, step: 'create' }
+  rotationNotice.value = ''
+  show({ user: data.value!.user!, replacing: token })
+}
+
+/** 結束引導並說明原因。原本的按鈕會消失，因此把焦點移到說明。 */
+async function stop(reason: string) {
+  rotation.value = undefined
+  rotationNotice.value = reason
+  await nextTick()
+  notice.value?.focus()
+}
+
+/** 顯示結果並重新讀取，畫面才會是核對用的現況。只有確認建立成功且留下紀錄時，換發才進入切換步驟。 */
 function finish(outcome: ChangeResult) {
   result.value = outcome
+  const current = rotation.value
+  rotation.value = undefined
+  if (current?.step === 'create') {
+    if (outcome.outcome === 'succeeded' && outcome.auditSaved) {
+      rotation.value = { ...current, step: 'switch' }
+      verified.value = false
+      rotationProblem.value = ''
+    } else rotationNotice.value = stopped
+  }
   void reload()
 }
+
+/** 關閉對話框。取消撤銷後要重新確認使用端的狀況，不沿用先前的勾選。 */
+function dismiss() {
+  dialog.value = undefined
+  verified.value = false
+}
+
+/** 使用者確認已切換後，以剛讀到的現況重新核對舊的那一枚，才開啟撤銷確認。等待期間引導可能已經結束。 */
+async function proceed() {
+  if (!verified.value || checking.value) return
+  const current = rotation.value!
+  checking.value = true
+  rotationProblem.value = ''
+  await reload()
+  checking.value = false
+  if (rotation.value !== current || !verified.value) return
+  const { user, tokens, enabled } = data.value!
+  const target = tokens.lastValue?.find((token) => token.id === current.id)
+  if (pending.value || problem.value || tokens.state !== 'ok') rotationProblem.value = '無法確認舊 Token 的現況，沒有撤銷。請稍後再試。'
+  else if (!target) await stop('舊的 Token 已經不存在，不需要再撤銷。請核對清單是否符合預期。')
+  else if (protection.value || target.provisioned) await stop('舊的 Token 由 ntfy 的設定檔維護，沒有撤銷。請修改設定檔。')
+  else if (!enabled.has('tokens.others.revoke')) rotationProblem.value = '撤銷目前停用，舊的 Token 沒有撤銷。原因列在這一頁的「停用的操作」。'
+  else show({ user: user!, token: target })
+}
+
+/**
+ * 離開網頁時結束換發，瀏覽器的「上一頁」還原後才不會接著撤銷，因此連撤銷確認一起關閉；它可能已經送出，不能說成沒有撤銷。
+ * 建立中的對話框留給它自己丟棄明文。這裡比對話框先登記，明文還沒保存時也會先停止。
+ */
+function abandon() {
+  if (!rotation.value || (rotation.value.step === 'create' && !dialog.value)) return
+  const revoking = rotation.value.step === 'switch' && dialog.value !== undefined
+  rotation.value = undefined
+  rotationNotice.value = revoking ? '換發已停止，撤銷可能已經送出。請先核對清單與操作紀錄，不要直接重做。' : stopped
+  if (revoking) dialog.value = undefined
+}
+onMounted(() => window.addEventListener('pagehide', abandon))
+onUnmounted(() => window.removeEventListener('pagehide', abandon))
 </script>
 
 <template>
   <p class="mb-2"><RouterLink to="/accounts" class="text-primary underline underline-offset-4 pointer-coarse:inline-block pointer-coarse:py-2">回到帳號</RouterLink></p>
   <PageHeader :title="`「${username}」的 Token`" class="wrap-anywhere" :pending="pending" :problem="problem" :time="data?.tokens.lastSuccessAt ? `資料時間 ${formatTime(data.tokens.lastSuccessAt)}` : undefined" @reload="reload" />
   <ChangeNotice v-if="result" :key="result.trackingId ?? ''" :result="result" />
+  <p v-if="rotationNotice" ref="notice" tabindex="-1" class="mb-4 rounded-md border bg-card p-3">{{ rotationNotice }}</p>
   <template v-if="data">
+    <section v-if="rotation?.step === 'switch'" class="mb-6 rounded-md border bg-card p-4" aria-labelledby="rotation-heading">
+      <h2 id="rotation-heading" class="mb-2 text-lg font-bold">換發 <span class="font-mono" translate="no">{{ rotation.masked }}</span>：切換使用端</h2>
+      <p>新的 Token 已經建立，舊的仍然有效。接下來由你在使用端完成：</p>
+      <ol class="my-2 grid list-decimal gap-1 pl-5">
+        <li>把新的 Token 填入實際使用舊 Token 的服務。</li>
+        <li>確認該服務可以如預期發送或接收。「最近使用」時間或後台的測試通知都不能代替這個步驟。</li>
+        <li>在這裡繼續，另外確認撤銷舊的 Token。</li>
+      </ol>
+      <p class="text-muted-foreground">離開或重新載入這個頁面會結束引導，兩枚都會繼續有效，請回到清單核對。</p>
+      <form class="mt-3 grid gap-3" aria-labelledby="rotation-heading" @submit.prevent="proceed">
+        <label class="flex items-start gap-2.5 pointer-coarse:py-2">
+          <input v-model="verified" type="checkbox" name="verified" required class="mt-1.5 size-4.5 shrink-0">
+          我已在實際使用的服務換成新的 Token，並確認可以正常收發
+        </label>
+        <p v-if="rotationProblem" role="alert" class="text-destructive">{{ rotationProblem }}</p>
+        <div class="flex flex-wrap gap-2 *:max-w-full *:whitespace-normal">
+          <Button type="submit" :aria-disabled="checking">{{ checking ? '正在核對…' : '繼續撤銷舊的 Token' }}</Button>
+          <Button type="button" variant="outline" @click="stop(stopped)">先保留兩枚</Button>
+        </div>
+      </form>
+    </section>
     <ReadingNotice :reading="data.tokens" />
     <template v-if="data.tokens.lastValue">
       <p v-if="protection" class="mb-4">{{ protection }}</p>
@@ -69,7 +173,10 @@ function finish(outcome: ChangeResult) {
             </div>
             <template v-if="!protection">
               <span v-if="token.provisioned" class="text-muted-foreground">由設定檔維護</span>
-              <Button v-else-if="data.enabled.has('tokens.others.revoke')" variant="destructive" size="sm" :aria-label="`撤銷 ${token.label} ${token.masked}`" @click="open(token)">撤銷</Button>
+              <div v-else class="flex flex-wrap gap-2">
+                <Button v-if="rotatable" variant="outline" size="sm" :aria-label="`換發 ${token.label} ${token.masked}`" @click="rotate(token)">換發</Button>
+                <Button v-if="data.enabled.has('tokens.others.revoke')" variant="destructive" size="sm" :aria-label="`撤銷 ${token.label} ${token.masked}`" @click="open(token)">撤銷</Button>
+              </div>
             </template>
           </li>
         </ul>
@@ -86,6 +193,6 @@ function finish(outcome: ChangeResult) {
       </ul>
       <ManualSteps :anchor="disabled.find((capability) => capability.manual)?.manual ?? null" />
     </section>
-    <TokenDialog v-if="dialog" :key="opened" v-bind="dialog" @done="finish" @reload="reload" @close="dialog = undefined" />
+    <TokenDialog v-if="dialog" :key="opened" v-bind="dialog" @done="finish" @reload="reload" @close="dismiss" />
   </template>
 </template>

@@ -8,6 +8,7 @@ import { signOut } from '@/session'
 const links = [
   { to: '/', label: '總覽' },
   { to: '/accounts', label: '帳號' },
+  { to: '/tokens', label: 'Token' },
   { to: '/topics', label: '主題與規則' },
   { to: '/test', label: '測試通知' },
   { to: '/audit', label: '操作紀錄' },

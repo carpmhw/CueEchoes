@@ -11,7 +11,7 @@ public sealed class MonitoringTests : IAsyncLifetime
 {
     /// <summary>所有功能區，新增功能時才會增加。</summary>
     private static readonly string[] Areas =
-        ["accounts", "acl", "audit", "capabilities", "other", "session", "status", "test-notifications", "topics", "users", "web"];
+        ["accounts", "acl", "audit", "capabilities", "other", "session", "status", "test-notifications", "tokens", "topics", "users", "web"];
 
     private readonly StubNtfyClient ntfy = new();
     private readonly int port = FindFreePort();

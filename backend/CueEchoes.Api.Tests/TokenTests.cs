@@ -70,7 +70,9 @@ public sealed class TokenTests : IAsyncLifetime
 
     [Theory]
     [InlineData(null, "tokens.others.create")]
+    [InlineData(1, "tokens.others.create-expiring")]
     [InlineData(30, "tokens.others.create-expiring")]
+    [InlineData(3650, "tokens.others.create-expiring")]
     public async Task 建立時只有當次回應含明文(int? days, string operation)
     {
         var response = await CreateAsync("ups", " grafana ", days);
@@ -184,6 +186,26 @@ public sealed class TokenTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task 唯讀總開關優先於個別開放的項目()
+    {
+        lab.Settings["Writes:ReadOnly"] = "true";
+        await SignInAsync();
+
+        await AssertRefusedAsync(HttpStatusCode.Forbidden, "operation-disabled", await CreateAsync("ups", "x", null));
+        await AssertRefusedAsync(HttpStatusCode.Forbidden, "operation-disabled", await RevokeAsync("ups", NtfyToken.Identify(Secrets()[0])));
+    }
+
+    [Fact]
+    public async Task 上游版本未經驗證時可以查看但不能變更()
+    {
+        ntfy.Version = Reply(200, """{"version":"2.40.0","commit":"abcdef0","date":""}""");
+
+        Assert.Equal("ok", (string?)(await GetAsync("/api/users/ups/tokens"))["tokens"]!["state"]);
+        await AssertRefusedAsync(HttpStatusCode.Forbidden, "operation-disabled", await CreateAsync("ups", "x", null));
+        await AssertRefusedAsync(HttpStatusCode.Forbidden, "operation-disabled", await RevokeAsync("ups", NtfyToken.Identify(Secrets()[0])));
+    }
+
+    [Fact]
     public async Task 達到上限時不建立以免刪除其他服務的Token()
     {
         ntfy.Tokens = Reply(200, new JsonArray([.. Enumerable.Range(0, 60).Select(i => NewToken($"service-{i}"))]).ToJsonString());
@@ -286,6 +308,7 @@ public sealed class TokenTests : IAsyncLifetime
         ntfy.OnWrite = () => ntfy.Tokens = new ProbeResult(null, null, ReadState.Timeout);
 
         Assert.Equal("unknown", (string?)(await ReadAsync(await RevokeAsync("ups", NtfyToken.Identify(Secrets()[0]))))["outcome"]);
+        Assert.Single(ntfy.Writes);
     }
 
     [Theory]
@@ -296,6 +319,7 @@ public sealed class TokenTests : IAsyncLifetime
         ntfy.Applies = applies;
 
         Assert.Equal(expected, (string?)(await ReadAsync(await RevokeAsync("ups", NtfyToken.Identify(Secrets()[0]))))["outcome"]);
+        Assert.Single(ntfy.Writes);
     }
 
     [Fact]
