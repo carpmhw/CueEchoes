@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
 import { expectAccessible, expectFocusVisible, tabTo, test } from './fixtures'
 
 const newPassword = 'e2e-new-password'
@@ -110,9 +111,44 @@ test('逾時且無法核對時顯示未知與追蹤碼，只送出一次', async
   const code = await page.getByText('追蹤碼').locator('span').innerText()
   expect(ntfy.writes).toEqual(['PUT /v1/users'])
 
-  await page.getByRole('main').getByRole('link', { name: '操作紀錄' }).click()
+  await page.getByRole('link', { name: code }).press('Enter')
+  await expect(page.getByLabel('追蹤碼')).toHaveValue(code)
+  await page.getByLabel('帳號', { exact: true }).fill('ups')
+  await page.getByLabel('帳號', { exact: true }).press('Enter')
+  await expect(page).toHaveURL(/account=ups/)
   await page.getByLabel('只看需要核對的項目').check()
   await expect(page.getByRole('main').getByRole('listitem').filter({ hasText: code })).toContainText('未知，需要核對')
+  await expect(page).toHaveURL(/unresolved=true/)
+  await page.getByRole('link', { name: '查看詳情' }).press('Enter')
+  await page.waitForURL(/\/audit\/\d+/)
+  await page.reload()
+  await expect(page.getByText('原始結果：未知，需要核對')).toBeVisible()
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
+  await page.getByRole('button', { name: '未生效' }).press('Enter')
+  await expect(page.getByRole('button', { name: '取消' })).toBeFocused()
+  await expectAccessible(page)
+  expect(await page.getByRole('dialog').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+  await tabTo(page, page.getByRole('button', { name: '確認儲存' }))
+  await page.keyboard.press('Enter')
+  await expect(page.getByText(/未生效 · admin/)).toBeVisible()
+  await expect(page.getByText('原始結果：未知')).toBeVisible()
+  await page.getByRole('link', { name: '返回操作紀錄' }).press('Enter')
+  await expect(page.getByText('沒有需要核對的項目。')).toBeVisible()
+  await page.getByLabel('只看需要核對的項目').uncheck()
+  await expect(page.getByText('人工核對：未生效')).toBeVisible()
+  for (const format of ['csv', 'json']) {
+    const ready = page.waitForEvent('download')
+    await page.getByRole('button', { name: `下載 ${format.toUpperCase()}` }).press('Enter')
+    const file = await ready
+    expect(file.suggestedFilename()).toBe(`audit.${format}`)
+    const content = await readFile(await file.path(), 'utf8')
+    expect(content).toContain(code)
+    expect(content).toContain('notApplied')
+    expect(content).not.toContain(newPassword)
+    await file.delete()
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
+  expect(ntfy.writes).toEqual(['PUT /v1/users'])
 })
 
 test('放大文字後表單與操作紀錄沒有橫向捲動', async ({ page }) => {

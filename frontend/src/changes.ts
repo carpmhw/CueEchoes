@@ -1,6 +1,7 @@
 import { ApiError } from './api'
 import type { AccessRule, NtfyUser } from './ntfy'
 import { request } from './session'
+import { matchRules } from './permissions'
 
 /** 後台送出變更後的結果。trackingId 為 null 代表連後台的回應都沒有收到。 */
 export interface ChangeResult {
@@ -38,22 +39,7 @@ export async function submitChange(method: string, path: string, body?: unknown)
   return { outcome: 'unknown', trackingId: null, message: '沒有收到後台的回應，無法確認這項變更是否執行。', auditSaved: true, secret: null }
 }
 
-/** ntfy 保存規則時會在底線前加上跳脫字元，比較長度時也計算在內。 */
-const storedLength = (rule: AccessRule) => rule.topic.replaceAll('_', '\\_').length
-
-/** 能否寫入，用於長度相同時的比較。 */
-const writable = (rule: AccessRule) => Number(rule.permission === 'read-write' || rule.permission === 'write-only')
-
-/**
- * 找出帳號對一個主題實際套用的規則，順序與 ntfy v2.39.0 相同：帳號自己的規則先於所有人的規則，
- * 其次是較長的樣式，再來是可以寫入的規則，都相同時是萬用規則。因此精確規則不一定優先。
- */
-export function findEffectiveRule(rules: AccessRule[], username: string, topic: string): AccessRule | undefined {
-  for (const owner of [username, '*']) {
-    const [best] = rules
-      .filter((rule) => rule.username === owner && new RegExp(`^${rule.topic.replaceAll('*', '.*')}$`).test(topic))
-      .sort((a, b) => storedLength(b) - storedLength(a) || writable(b) - writable(a) || Number(a.topic === topic) - Number(b.topic === topic))
-    if (best) return best
-  }
-  return undefined
+/** 表單與唯讀檢查共用優先順序，平手時不可誤報回退預設。 */
+export function findEffectiveRule(rules: AccessRule[], username: string, topic: string) {
+  return matchRules(rules, username, topic).winner
 }

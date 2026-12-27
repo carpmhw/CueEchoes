@@ -95,6 +95,10 @@ CUEECHOES_TLS_KEY=/run/secrets/tls.key
 CUEECHOES_ALLOWED_SOURCES=192.168.1.0/24,100.64.0.0/10
 ```
 
+直接 HTTPS 的 Compose 在 `CUEECHOES_ALLOWED_SOURCES` 未設定或為空字串時會傳入 `private`。若直接設定後端的 `Access:AllowedSources`，未設定或空字串代表後台不額外限制來源。
+
+每項前後可以留空白，例如 `private, 100.64.0.0/10`。後台收到純空白、只有逗號或含空項目的清單（例如 `,private`、`private,`、`private,,100.64.0.0/10`、`private, ,100.64.0.0/10`）會拒絕啟動，並在日誌指出 `Access:AllowedSources`。
+
 > [!IMPORTANT]
 > - Docker 發布的埠不受 `ufw` 的一般規則限制。需要以防火牆阻擋時，依 [Docker 的說明](https://docs.docker.com/engine/network/packet-filtering-firewalls/)設定 `DOCKER-USER`。
 > - 不要綁定 IPv6 位址，也不要使用 rootless Docker。兩者可能讓所有連線看起來都來自內網，來源限制與登入限流會失效。
@@ -141,7 +145,7 @@ docker compose exec -T cueechoes cat /keys/https/cueechoes.crt > cueechoes.crt
 
 ## 開放修改功能
 
-在 `.env` 把需要的 `Writes__*` 改成 `true`，再執行 `docker compose up -d --wait`。需要暫停所有修改時，把 `Writes__ReadOnly` 改成 `true`；主題用途只存在後台，仍可編輯。
+在 `.env` 把需要的 `Writes__*` 改成 `true`，再執行 `docker compose up -d --wait`。需要暫停所有修改時，把 `Writes__ReadOnly` 改成 `true`；主題用途與 Token 備註只存在後台，仍可編輯。
 
 `Writes__SendTest` 另外需要專用的測試主題與兩個一般帳號，在 ntfy 的部署目錄建立：
 
@@ -163,18 +167,25 @@ docker compose exec ntfy ntfy token add --label=cueechoes-test cueechoes-receive
 | ntfy 管理 Token | 建立新的 Token，覆寫 `ntfy-token`，在總覽確認正常後，以 `ntfy token remove <管理員帳號> <舊 Token>` 撤銷舊的。不必重新啟動 |
 | 測試 Token | 覆寫對應的檔案，發送一次測試後撤銷舊的。不必重新啟動 |
 | Nginx 的 TLS 憑證 | 更新 Nginx 的憑證並重新載入，與後台無關 |
-| 後台的自備憑證 | **先**取代 `tls.key`，**再**取代 `tls.crt`，約 10 秒後核對瀏覽器顯示的是新憑證。不必重新啟動；順序相反時可能繼續使用舊憑證，重新啟動即可 |
+| 後台的自備憑證 | **先**取代 `tls.key`，**再**取代 `tls.crt`，約 10 秒後核對瀏覽器顯示的是新憑證。不必重新啟動，但切換時新連線可能短暫中斷；順序相反時可能繼續使用舊憑證，重新啟動即可 |
 | 後台的自簽憑證 | 自動更新。懷疑私鑰外洩時執行 `docker compose exec cueechoes rm -r /keys/https`，再執行 `docker compose restart` |
-| 管理員密碼 | 沒有修改功能。需要更換時先備份，再刪除資料庫重新初始化，操作紀錄與主題用途也會一併清除 |
+| 管理員密碼 | 在「設定」輸入現用密碼、新密碼及確認。成功後所有裝置均須重新登入。忘記密碼時依下節復原 |
 | Data Protection 金鑰 | 自動輪替。懷疑外洩時停止後台、清空金鑰卷再啟動，自簽憑證也會重新產生 |
 
-重新初始化：先重新建立 `admin-password`，再執行以下指令。
+## 忘記管理員密碼
+
+只有能在部署主機操作本機 Docker 及資料卷的人能復原。限制這些權限與備份的存取。請使用已正常啟動並完成資料庫升級的版本，在 `deploy/` 的互動終端依序執行。腳本依停止容器的 `Database__Path` 選取 `/data` 卷內的資料庫。保留停止的容器，不要執行 `down`、刪庫或清除資料卷。初始化檔無法覆寫既有帳號。
 
 ```bash
-./data.sh backup ~/cueechoes-before-reset --keep-stopped
-docker compose run --rm --no-deps --entrypoint sh cueechoes -c 'rm -f /data/admin.db*'
-docker compose up -d --wait
+./data.sh backup ~/cueechoes-before-reset-$(date +%Y%m%d-%H%M%S) --keep-stopped
+./recover-admin.sh
+# 確認顯示重設成功並記下追蹤碼後才啟動
+docker compose up -d --wait cueechoes
 ```
+
+備份須使用新目錄。兩次輸入相同的單行新密碼（至少 12 字元，須與原密碼不同，前後空白會保留）。輸入不回顯，按 Esc 取消。不要透過參數、環境變數、檔案或管線提供密碼。復原容器沒有網路，只掛載後台資料卷。重啟後以新密碼登入，核對操作紀錄、主題用途與憑證；原工作階段已失效，ntfy 收發與帳號權限不受影響。
+
+命令失敗時先檢查服務是否停止、資料卷權限、磁碟空間及映像與資料庫版本。若中斷或結果不明，保留備份，依追蹤碼核對操作紀錄及登入結果，勿直接重送。必要時用 `./data.sh restore <備份目錄>` 回復相符映像和資料。**還原會帶回備份時的密碼與稽核紀錄**，請先限制入口，確認或重新更換密碼後再開放。
 
 ## 備份
 
@@ -186,7 +197,7 @@ docker compose up -d --wait
 
 | 檔案 | 內容 |
 |---|---|
-| `data.tar` | 管理員帳號、操作紀錄、主題用途 |
+| `data.tar` | 管理員帳號、操作紀錄、主題用途、Token 備註 |
 | `keys.tar` | Data Protection 金鑰、自簽憑證與私鑰 |
 | `env` | 當時的 `.env` |
 | `image`、`image-id` | 當時的映像標籤與 digest |
@@ -198,6 +209,8 @@ docker compose up -d --wait
 - ntfy 的資料要另外備份。
 
 ## 升級
+
+停止後台前，先檢查來源清單，移除多餘的逗號與空項目。若沒有留下有效項目，請明確填入 `private` 或允許的網段，並確認管理員的位址在允許範圍內。
 
 ```bash
 ./data.sh backup ~/cueechoes-before-upgrade --keep-stopped

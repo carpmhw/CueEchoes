@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using CueEchoes.ContractTests.Lab;
 using static CueEchoes.ContractTests.Lab.LabHttp;
@@ -32,6 +33,11 @@ public sealed class DeploymentTests(LabImage image) : IClassFixture<LabImage>, I
         await browser.SignInAsync(admin.Password);
         Assert.True((bool)(await browser.GetFromJsonAsync<JsonNode>("/api/status"))!["manageable"]!);
         Assert.Contains("CueEchoes", await browser.GetStringAsync("/login"));
+        // 用測試環境列管的隨機識別字，讓後續日誌檢查也涵蓋代理的查詢字串與來源頁。
+        var marker = admin.NewPassword();
+        using var export = new HttpRequestMessage(HttpMethod.Get, $"/api/audit/export?format=json&topic={marker}");
+        export.Headers.Referrer = new Uri(admin.Entrance, $"/audit?topic={marker}");
+        (await browser.SendAsync(export)).EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.MovedPermanently, (await browser.GetAsync(admin.PlainEntrance)).StatusCode);
 
         // 直接連到主機埠，或從 ntfy 所在的網路冒充代理，都不能使用。
@@ -261,9 +267,20 @@ public sealed class DeploymentTests(LabImage image) : IClassFixture<LabImage>, I
 
         var started = await admin.InspectAsync("{{.State.StartedAt}}");
         var second = admin.WriteCustomCertificate();
-        for (var attempt = 0; attempt < 40 && await admin.ReadFingerprintAsync() != second; attempt++)
+        // Kestrel 會先關閉再重新開啟端點，期間連線失敗時繼續等待；逾時仍不是新憑證才算失敗。
+        var current = first;
+        for (var attempt = 0; attempt < 40 && current != second; attempt++)
+        {
             await Task.Delay(500);
-        Assert.Equal(second, await admin.ReadFingerprintAsync());
+            try
+            {
+                current = await admin.ReadFingerprintAsync();
+            }
+            catch (Exception e) when (e is SocketException or IOException)
+            {
+            }
+        }
+        Assert.Equal(second, current);
         Assert.Equal(started, await admin.InspectAsync("{{.State.StartedAt}}"));
 
         // 私鑰不符，以及檔名打錯。

@@ -7,10 +7,11 @@ interface SessionState {
 }
 
 /** 目前的登入狀態。expired 用來區分被動結束與主動登出。 */
-export const session = reactive({ loaded: false, authenticated: false, expired: false })
+export const session = reactive({ loaded: false, authenticated: false, expired: false, passwordChanged: false })
 
 // 只留在記憶體，不寫入瀏覽器儲存空間。
 let antiforgeryToken = ''
+let anonymousRefresh: Promise<void> | undefined
 
 /** 向後台確認登入狀態並取得屬於目前身分的防偽權杖。 */
 export async function refreshSession() {
@@ -21,8 +22,10 @@ export async function refreshSession() {
 
 /** 以密碼登入。防偽權杖綁定身分，登入後要重新取得。 */
 export async function signIn(password: string) {
+  if (!antiforgeryToken) await (anonymousRefresh ?? refreshSession())
   await sendWithToken('POST', '/api/session', { password })
   session.expired = false
+  session.passwordChanged = false
   await refreshSession()
 }
 
@@ -33,19 +36,34 @@ export async function signOut() {
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 401)) throw error
   }
-  Object.assign(session, { authenticated: false, expired: false })
+  await finishSession(false)
+}
+
+/** 成功改密已在伺服器撤銷所有票證，無須再送登出。 */
+export async function changePassword(currentPassword: string, newPassword: string) {
+  await request('POST', '/api/session/password', { currentPassword, newPassword })
+  await finishSession(true)
+}
+
+/** 登入頁立即可用，若此時送出登入則共用同一次匿名查詢，避免舊回應蓋掉新身分。 */
+async function finishSession(passwordChanged: boolean) {
+  antiforgeryToken = ''
+  Object.assign(session, { authenticated: false, expired: false, passwordChanged })
   try {
-    await refreshSession()
+    anonymousRefresh = refreshSession()
+    await anonymousRefresh
   } catch (error) {
     // 已經登出，只是還沒取得新權杖；下次登入時會再換新，不可回報成登出失敗。
     if (!(error instanceof ApiError)) throw error
+  } finally {
+    anonymousRefresh = undefined
   }
 }
 
 /** 登入後所有功能共用的請求方式。收到 401 代表工作階段已結束，由路由帶回登入頁。 */
-export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function request<T>(method: string, path: string, body?: unknown, attachment?: string): Promise<T> {
   try {
-    return await sendWithToken<T>(method, path, body)
+    return attachment ? await send<T>(method, path, '', body, attachment) : await sendWithToken<T>(method, path, body)
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) Object.assign(session, { authenticated: false, expired: true })
     throw error

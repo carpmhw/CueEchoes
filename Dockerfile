@@ -6,6 +6,7 @@ RUN npm ci --no-audit --no-fund
 COPY frontend ./
 # 型別檢查包含測試，其中一項會讀取後端的能力清單。
 COPY backend/CueEchoes.Api/Ntfy/capabilities /src/backend/CueEchoes.Api/Ntfy/capabilities
+COPY tests/contract/permission-cases.json /src/tests/contract/permission-cases.json
 RUN npm run build
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0-alpine@sha256:044eb0d119adb0b9f8a2a9ad039742d61aa70ff17a8e9d67648464250da0193e AS backend
@@ -23,6 +24,8 @@ WORKDIR /app
 # 資料與金鑰分開保存。新的資料卷會沿用這裡的擁有者與權限。
 RUN install -d -o "$APP_UID" -g "$APP_UID" -m 0700 /data /keys
 COPY --from=backend /app ./
+# 報表以台北日曆切日；精簡執行映像沒有時區資料。
+COPY --from=backend /usr/share/zoneinfo/Asia/Taipei /usr/share/zoneinfo/Asia/Taipei
 ENV Database__Path=/data/admin.db \
     DataProtection__Path=/keys \
     Admin__PasswordFile=/run/secrets/admin-password \

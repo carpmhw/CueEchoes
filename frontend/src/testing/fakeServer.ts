@@ -1,5 +1,6 @@
 import { vi } from 'vitest'
 import type { AccessList, Capability, NtfyToken, NtfyUser, Reading, Status, TopicNote } from '@/ntfy'
+import type { TokenInventory } from '@/tokenInventory'
 
 const at = '2026-12-25T06:03:00Z'
 
@@ -9,6 +10,7 @@ export const fresh = <T>(value: T): Reading<T> => ({ state: 'ok', reason: null, 
 /** 正常連線時各端點的內容，測試再改壞其中一項。 */
 function healthy() {
   return {
+    '/api/session/security': { lastSuccessfulLoginAt: at as string | null },
     '/api/status': {
       observedAt: at, upstream: 'http://ntfy', manageable: true,
       health: fresh(true), version: fresh('2.39.0'), users: fresh(3), rules: fresh(3),
@@ -41,8 +43,19 @@ function healthy() {
         { id: 'tokens.others.change-expiry', title: '變更他人 Token 的到期時間', kind: 'write', enabled: false, reason: '上游沒有提供。', manual: 'cli-token' },
       ] as Capability[],
     },
+    // 只有後端回傳的欄位；各期限的數量由前端計算。
+    '/api/tokens': {
+      asOf: at, state: 'complete', totalAccounts: 2, checkedAccounts: 2, failures: [], reason: null,
+      items: [
+        { username: 'nas', note: null, token: { id: 'cc33', masked: 'tk_…5678', label: 'backup', expiresAt: '2026-12-30T06:03:00Z', lastAccessAt: '2026-12-15T06:02:59Z', provisioned: true } },
+        { username: 'ups', note: '客廳 NAS', token: { id: 'aa11', masked: 'tk_…wxyz', label: 'nas-backup', expiresAt: null, lastAccessAt: '2026-12-24T07:00:00Z', provisioned: false } },
+        { username: 'ups', note: null, token: { id: 'bb22', masked: 'tk_…1234', label: '', expiresAt: '2027-01-20T00:00:00Z', lastAccessAt: null, provisioned: false } },
+        { username: 'ups', note: null, token: { id: 'dd44', masked: 'tk_…9999', label: 'old', expiresAt: at, lastAccessAt: '2026-12-26T00:00:00Z', provisioned: false } },
+      ],
+    } as Omit<TokenInventory, 'counts'>,
     '/api/test-notifications': { topics: ['lab-alerts', 'lab-home'], disabledReason: null as string | null },
-    '/api/audit?unresolved=false': { entries: [] as unknown[], next: null as number | null },
+    '/api/audit?unresolved=false': { entries: [] as unknown[], next: null as number | null, retentionDays: 90 },
+    '/api/audit?unresolved=true': { entries: [] as unknown[], next: null as number | null, retentionDays: 90 },
     '/api/topics': [{ name: 'todo', description: '待辦提醒' }] as TopicNote[],
   }
 }
@@ -71,6 +84,9 @@ export function useFakeServer({ authenticated = false } = {}) {
     changes: [] as { call: string; body: unknown }[],
     /** 儲存主題說明時失敗。 */
     rejectSave: false,
+    topicsUnavailable: false,
+    /** 拒絕儲存 Token 備註的回應；函式可以直接丟出例外來模擬斷線。 */
+    rejectNote: undefined as (() => Response) | undefined,
     generation: 1,
     calls: [] as string[],
     content: healthy(),
@@ -82,8 +98,11 @@ export function useFakeServer({ authenticated = false } = {}) {
     if (server.intercepted) return new Response('<html>', { headers: { 'Content-Type': 'text/html' } })
     const call = `${init.method} ${path}`
     server.calls.push(call)
-    if (call === 'GET /api/session')
-      return Response.json({ authenticated: server.authenticated, antiforgeryToken: `token-${server.generation}` })
+    if (call === 'GET /api/session') {
+      const response = Response.json({ authenticated: server.authenticated, antiforgeryToken: `token-${server.generation}` })
+      if (server.holdPath === path) await server.hold
+      return response
+    }
     if (call === 'POST /api/session' && server.limited) return problem(429, undefined, { 'Retry-After': '42' })
     if (call !== 'POST /api/session' && !server.authenticated) return problem(401)
     if (init.method !== 'GET' && new Headers(init.headers).get('X-CSRF-TOKEN') !== `token-${server.generation}`) {
@@ -91,6 +110,15 @@ export function useFakeServer({ authenticated = false } = {}) {
       return problem(400, 'antiforgery')
     }
     if (call === 'POST /api/session' && JSON.parse(init.body as string).password !== 'right password') return problem(401, 'invalid-password')
+    if (call === 'POST /api/session/password') {
+      server.changes.push({ call, body: JSON.parse(init.body as string) })
+      const result = server.reply()
+      if (result.status === 204) {
+        server.authenticated = false
+        server.generation++
+      }
+      return result
+    }
     if (path === '/api/session') {
       server.authenticated = init.method === 'POST'
       server.generation++
@@ -99,9 +127,11 @@ export function useFakeServer({ authenticated = false } = {}) {
     }
     // 內容在收到請求時就決定，之後才放行的回應會是舊資料。
     const content = path === '/api/accounts'
-      ? { users: server.content['/api/users'], access: server.content['/api/acl'], capabilities: server.content['/api/capabilities'] }
+      ? { users: server.content['/api/users'], access: server.content['/api/acl'], capabilities: server.content['/api/capabilities'],
+        observedAt: server.content['/api/status'].observedAt, upstreamVersion: server.content['/api/status'].version }
       : server.content[path as keyof typeof server.content] ?? { ok: true }
     if (server.holdPath ? path === server.holdPath : true) await server.hold
+    if (path === '/api/topics' && server.topicsUnavailable) return problem(503)
     if (path.startsWith('/api/topics/')) {
       if (init.method === 'PUT' && server.rejectSave) return problem(500)
       const name = decodeURIComponent(path.slice('/api/topics/'.length))
@@ -109,7 +139,19 @@ export function useFakeServer({ authenticated = false } = {}) {
       if (init.method === 'PUT') server.content['/api/topics'].push({ name, ...JSON.parse(init.body as string) })
       return new Response(null, { status: 204 })
     }
-    if (init.method !== 'GET' && /^\/api\/(users|acl|test-notifications)/.test(path)) {
+    const noted = /^\/api\/users\/([^/]+)\/tokens\/([^/]+)\/note$/.exec(path)
+    if (noted) {
+      const body = JSON.parse(init.body as string) as { note: string }
+      server.changes.push({ call, body })
+      if (server.rejectNote) return server.rejectNote()
+      const inventory = server.content['/api/tokens']
+      server.content['/api/tokens'] = { ...inventory, items: inventory.items.map((item) =>
+        item.username === decodeURIComponent(noted[1]!) && item.token.id === noted[2] ? { ...item, note: body.note.trim() || null } : item) }
+      return new Response(null, { status: 204 })
+    }
+    if (path.startsWith('/api/audit/export?')) return server.reply()
+    if (init.method === 'GET' && /^\/api\/audit\/\d+$/.test(path) && !(path in server.content)) return problem(404)
+    if (init.method !== 'GET' && /^\/api\/(users|acl|test-notifications|audit)/.test(path)) {
       server.changes.push({ call, body: init.body ? JSON.parse(init.body as string) : undefined })
       return server.reply()
     }

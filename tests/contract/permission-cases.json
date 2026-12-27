@@ -1,0 +1,15 @@
+[
+  {"topic":"p13-default","user":"lab-user","rules":[],"source":"default","read":"deny","write":"deny"},
+  {"topic":"p13-admin","user":"lab-admin","rules":[["*","p13-admin","deny-all"]],"source":"admin","read":"allow","write":"allow"},
+  {"topic":"p13-anon","user":"*","rules":[["*","p13-anon","read-only"]],"source":"p13-anon","read":"allow","write":"deny"},
+  {"topic":"p13-own","user":"lab-user","rules":[["*","p13-own","read-only"],["lab-user","p13-o*","write-only"]],"source":"p13-o*","read":"deny","write":"allow"},
+  {"topic":"p13_a","user":"lab-user","rules":[["lab-user","p13_a","deny-all"],["lab-user","p13*a","read-write"]],"source":"p13_a","read":"deny","write":"deny"},
+  {"topic":"p13Xb","user":"lab-user","rules":[["lab-user","p13_b","read-write"]],"source":"default","read":"deny","write":"deny"},
+  {"topic":"p13-Case","user":"lab-user","rules":[["lab-user","p13-case","read-write"]],"source":"default","read":"deny","write":"deny"},
+  {"topic":"p13-long","user":"lab-user","rules":[["lab-user","p13-l*","deny-all"],["lab-user","p13-lo*g","read-write"]],"source":"p13-lo*g","read":"allow","write":"allow"},
+  {"topic":"p13-wide","user":"lab-user","rules":[["lab-user","p13-wide","deny-all"],["lab-user","p13-wid*","write-only"]],"source":"p13-wid*","read":"deny","write":"allow"},
+  {"topic":"p13-same","user":"lab-user","rules":[["lab-user","p13-sam*","read-only"],["lab-user","p13-same","deny-all"]],"source":"p13-sam*","read":"allow","write":"deny"},
+  {"topic":"p13-tie","user":"lab-user","rules":[["lab-user","p13-ti*","read-only"],["lab-user","p13-t*e","deny-all"]],"source":"unknown","read":"unknown","write":"unknown"},
+  {"topic":"p13-edit","user":"lab-user","rules":[["*","p13-edit","read-only"]],"source":"p13-edit","read":"allow","write":"deny",
+   "changes":[["write-only","deny","allow"],["deny-all","deny","deny"],["remove","allow","deny"]]}
+]

@@ -115,7 +115,7 @@ public static partial class ChangeEndpoints
     private static Refusal? CheckRule(AccessRule? rule) => rule is { Provisioned: true } ? Protected("這條規則由 ntfy 的設定檔維護，請修改設定檔。") : null;
 
     /// <summary>受保護的對象。</summary>
-    private static Refusal Protected(string message) => new(StatusCodes.Status403Forbidden, "protected", message);
+    internal static Refusal Protected(string message) => new(StatusCodes.Status403Forbidden, "protected", message);
 
     /// <summary>輸入不符合規則，尚未連線到上游。</summary>
     internal static Task<IResult> Invalid(string message) =>

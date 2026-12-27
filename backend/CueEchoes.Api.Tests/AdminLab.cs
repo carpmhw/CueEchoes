@@ -61,15 +61,35 @@ public sealed class AdminLab : IAsyncDisposable
     /// <summary>所有層級的日誌，用來確認沒有寫出密碼。</summary>
     public FakeLog Log { get; } = new();
 
-    private string DatabasePath => Path.Combine(directory, "data", "admin.db");
+    public string DatabasePath => Path.Combine(directory, "data", "admin.db");
+
+    public IServiceProvider Services => app!.Services;
+    public Action<IServiceCollection>? Configure { get; set; }
+
+    /// <summary>保留資料卷，供升級及離線復原測試使用。</summary>
+    public async Task StopAsync()
+    {
+        if (app is not null)
+            await app.DisposeAsync();
+        app = null;
+    }
+
+    /// <summary>以獨立連線確認已提交的值，避免讀到追蹤中的實體。</summary>
+    public object? Scalar(string sql)
+    {
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={DatabasePath};Mode=ReadWrite");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return command.ExecuteScalar();
+    }
 
     private string WebRoot => Path.Combine(directory, "wwwroot");
 
     /// <summary>啟動後台並傳回拒絕啟動的原因；重複呼叫代表以同一份資料重新啟動。</summary>
     public async Task<string?> StartAsync()
     {
-        if (app is not null)
-            await app.DisposeAsync();
+        await StopAsync();
         var builder = AdminHost.CreateBuilder([
             $"--webroot={WebRoot}", $"--Database:Path={DatabasePath}", $"--Admin:PasswordFile={PasswordFile}",
             // 設定檔平常只留警告，這裡全部打開才檢查得到詳細層級的外洩。
@@ -77,6 +97,7 @@ public sealed class AdminLab : IAsyncDisposable
             .. Settings.Select(s => $"--{s.Key}={s.Value}")]);
         builder.WebHost.UseTestServer();
         builder.Services.AddSingleton<TimeProvider>(Time);
+        Configure?.Invoke(builder.Services);
         if (Ntfy is not null)
             builder.Services.AddSingleton(Ntfy);
         builder.Logging.ClearProviders().AddProvider(Log);
@@ -142,7 +163,7 @@ public sealed class AdminLab : IAsyncDisposable
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT COUNT(*) FROM AuditEntries";
         command.ExecuteScalar();
-        return string.Concat(Directory.GetFiles(Path.GetDirectoryName(DatabasePath)!).Select(file =>
+        return string.Concat(Directory.GetFiles(Path.GetDirectoryName(DatabasePath)!).Where(file => file != DatabasePath + ".lock").Select(file =>
         {
             using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var reader = new StreamReader(stream, System.Text.Encoding.Latin1);
@@ -153,8 +174,7 @@ public sealed class AdminLab : IAsyncDisposable
     /// <summary>停止後台並刪除暫存資料。</summary>
     public async ValueTask DisposeAsync()
     {
-        if (app is not null)
-            await app.DisposeAsync();
+        await StopAsync();
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         Directory.Delete(directory, recursive: true);
     }

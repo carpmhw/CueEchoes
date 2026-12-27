@@ -1,5 +1,5 @@
-import type { VueWrapper } from '@vue/test-utils'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { enableAutoUnmount, type VueWrapper } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { useFakeServer } from './testing/fakeServer'
 import { open, resetApp, settle } from './testing/openApp'
 
@@ -7,6 +7,7 @@ const path = '/api/users/ups/tokens'
 const secret = 'tk_abcdefghijklmnopqrstuvwxyz012'
 
 beforeEach(resetApp)
+enableAutoUnmount(afterEach)
 
 /** 登入並開啟 ups 的 Token 頁。 */
 async function openTokens() {
@@ -220,3 +221,248 @@ test('換成另一個帳號時不沿用前一個帳號的資料', async () => {
   expect(app.get('h1').text()).toBe('「nas」的 Token')
   expect(app.get('main').text()).toContain('這個帳號沒有任何 Token')
 })
+
+describe('換發', () => {
+  const rotate = '換發 nas-backup tk_…wxyz'
+  /** 等待人工驗證的引導，不存在時代表已經結束。 */
+  const guide = (app: VueWrapper) => app.find('section[aria-labelledby="rotation-heading"]')
+  /** 實際送出的撤銷。 */
+  const deletions = (server: ReturnType<typeof useFakeServer>) => server.changes.filter((change) => change.call.startsWith('DELETE'))
+
+  /** 填妥並送出新的 Token，回應可以改壞其中幾項。 */
+  async function replace(app: VueWrapper, server: ReturnType<typeof useFakeServer>, result = {}) {
+    server.reply = () => Response.json({ outcome: 'succeeded', trackingId: 'ABC123', message: '後台的說明。', auditSaved: true, secret, ...result })
+    await press(app, rotate)
+    await app.get('#token-label').setValue('nas-backup-2027')
+    await app.get('input[value=never]').setValue()
+    await submit(app)
+  }
+
+  /** 完成建立並保存明文，停在等待人工驗證。 */
+  async function reachSwitch() {
+    const context = await openTokens()
+    await replace(context.app, context.server)
+    await press(context.app, '我已保存，關閉')
+    context.server.reply = () => Response.json({ outcome: 'succeeded', trackingId: 'DEF456', message: '後台的說明。', auditSaved: true, secret: null })
+    return context
+  }
+
+  /** 勾選已驗證並繼續，回報是否開啟撤銷確認。 */
+  async function verify(app: VueWrapper) {
+    await guide(app).get('input[type=checkbox]').setValue(true)
+    await guide(app).get('form').trigger('submit')
+    await settle()
+    return app.find('dialog').exists()
+  }
+
+  test('保存、人工驗證並另行確認後，只撤銷原本那一枚一次', async () => {
+    const { app, server } = await openTokens()
+    await press(app, rotate)
+    expect(app.get('dialog').text()).toMatch(/換發.*nas-backup.*tk_…wxyz/s)
+    expect((app.get('#token-label').element as HTMLInputElement).value).toBe('')
+    await press(app, '取消')
+    await replace(app, server)
+    expect(app.get('dialog').text()).toContain(secret)
+    expect(guide(app).exists()).toBe(false)
+    await press(app, '我已保存，關閉')
+
+    const text = guide(app).text()
+    expect(text).toContain('tk_…wxyz')
+    expect(text).toContain('實際使用')
+    expect(text).toContain('「最近使用」時間或後台的測試通知都不能代替')
+    expect(document.documentElement.outerHTML).not.toContain(secret)
+    server.calls = []
+    expect(await verify(app)).toBe(true)
+    // 先重新讀取現況，再開啟另一個確認。
+    expect(server.calls).toEqual([`GET ${path}`])
+    expect(app.get('dialog').text().replace(/\s+/g, ' ')).toMatch(/撤銷「ups」的 Token.*nas-backup.*tk_…wxyz.*無法復原/)
+    expect(deletions(server)).toEqual([])
+    server.reply = () => Response.json({ outcome: 'succeeded', trackingId: 'DEF456', message: '後台的說明。', auditSaved: true, secret: null })
+    await submit(app)
+
+    expect(server.changes).toEqual([
+      { call: `POST ${path}`, body: { label: 'nas-backup-2027', expiresInDays: null, version: 'ups-1' } },
+      { call: `DELETE ${path}/aa11`, body: undefined },
+    ])
+    expect(guide(app).exists()).toBe(false)
+  })
+
+  test('沒有勾選已驗證時不能繼續', async () => {
+    const { app, server } = await reachSwitch()
+    expect((guide(app).get('form').element as HTMLFormElement).checkValidity()).toBe(false)
+    await guide(app).get('form').trigger('submit')
+    await settle()
+    expect(app.find('dialog').exists()).toBe(false)
+    expect(deletions(server)).toEqual([])
+  })
+
+  test.each([
+    ['稽核沒有保存', { auditSaved: false }],
+    ['結果未知但有明文', { outcome: 'unknown' }],
+    ['結果未知且沒有明文', { outcome: 'unknown', secret: null }],
+    ['建立失敗', { outcome: 'failed', secret: null }],
+  ])('%s時停止引導並提示核對', async (_, result) => {
+    const { app, server } = await openTokens()
+    await replace(app, server, result)
+    if ('secret' in result === false) await press(app, '我已保存，關閉')
+
+    expect(guide(app).exists()).toBe(false)
+    expect(app.get('main').text()).toMatch(/換發已停止，舊的 Token 沒有撤銷。.*核對/)
+    expect(server.changes).toHaveLength(1)
+    expect(deletions(server)).toEqual([])
+  })
+
+  test('連後台的回應都沒有收到時不重送也不撤銷', async () => {
+    const { app, server } = await openTokens()
+    await press(app, rotate)
+    await app.get('#token-label').setValue('new')
+    await app.get('input[value=never]').setValue()
+    server.reply = () => { throw new TypeError('Failed to fetch') }
+    await submit(app)
+    expect(server.changes).toHaveLength(1)
+    expect(guide(app).exists()).toBe(false)
+    expect(app.get('main').text()).toContain('換發已停止')
+  })
+
+  test('已達上限時說明原因，不先撤舊騰出名額', async () => {
+    const { app, server } = await openTokens()
+    server.reply = () => Response.json({ code: 'token-limit', title: '這個帳號已經有 60 枚 Token。' }, { status: 409 })
+    await press(app, rotate)
+    await app.get('#token-label').setValue('new')
+    await app.get('input[value=never]').setValue()
+    await submit(app)
+    expect(app.get('dialog [role=alert]').text()).toContain('60 枚')
+    await press(app, '取消')
+    expect(guide(app).exists()).toBe(false)
+    expect(deletions(server)).toEqual([])
+  })
+
+  test('取消撤銷後要重新確認才能再繼續，結束引導時不撤銷', async () => {
+    const { app, server } = await reachSwitch()
+    expect(await verify(app)).toBe(true)
+    await press(app, '取消')
+    expect((guide(app).get('input[type=checkbox]').element as HTMLInputElement).checked).toBe(false)
+
+    await press(app, '先保留兩枚')
+    expect(guide(app).exists()).toBe(false)
+    expect(app.get('main').text()).toContain('換發已停止，舊的 Token 沒有撤銷。')
+    expect(deletions(server)).toEqual([])
+  })
+
+  test.each([
+    ['已經消失', (view: View) => { view.tokens.lastValue = view.tokens.lastValue!.slice(1) }, '已經不存在'],
+    ['改由設定檔維護', (view: View) => { view.tokens.lastValue![0]!.provisioned = true }, '設定檔'],
+    ['帳號改由設定檔維護', (view: View) => { view.user!.provisioned = true }, '設定檔'],
+    ['撤銷被停用', (view: View) => { view.capabilities.find((c) => c.id === 'tokens.others.revoke')!.enabled = false }, '停用'],
+    ['讀不到現況', (view: View) => { Object.assign(view.tokens, { state: 'timeout', reason: '逾時。' }) }, '無法確認'],
+  ])('驗證後發現舊的%s時不開啟撤銷', async (_, spoil, reason) => {
+    const { app, server } = await reachSwitch()
+    const view = structuredClone(server.content[path])
+    spoil(view)
+    server.content[path] = view
+
+    expect(await verify(app)).toBe(false)
+    expect(app.get('main').text()).toContain(reason)
+    expect(deletions(server)).toEqual([])
+  })
+
+  test('重新讀取失敗時不以舊清單撤銷，恢復後可以再試', async () => {
+    const { app, server } = await reachSwitch()
+    server.offline = true
+    expect(await verify(app)).toBe(false)
+    expect(app.get('main').text()).toContain('無法確認')
+    server.offline = false
+    expect(await verify(app)).toBe(true)
+    expect(deletions(server)).toEqual([])
+  })
+
+  test('離頁後引導消失，回來只剩獨立撤銷', async () => {
+    const { app, server, router } = await reachSwitch()
+    expect(guide(app).text()).toContain('離開或重新載入這個頁面會結束引導')
+    await router.push('/accounts')
+    await settle()
+    await router.push('/accounts/ups/tokens')
+    await settle()
+    expect(guide(app).exists()).toBe(false)
+    expect(deletions(server)).toEqual([])
+  })
+
+  test.each(['保存明文前', '等待驗證時'])('%s離開網頁，還原後不會繼續引導', async (moment) => {
+    const { app, server } = moment === '等待驗證時' ? await reachSwitch() : await openTokens()
+    if (moment === '保存明文前') await replace(app, server)
+    window.dispatchEvent(new Event('pagehide'))
+    await settle()
+
+    expect(guide(app).exists()).toBe(false)
+    expect(app.get('main').text()).toContain('換發已停止')
+    expect(document.documentElement.outerHTML).not.toContain(secret)
+    expect(deletions(server)).toEqual([])
+  })
+
+  test('撤銷確認開啟時離開網頁，還原後不能接著撤銷', async () => {
+    const { app, server } = await reachSwitch()
+    expect(await verify(app)).toBe(true)
+    window.dispatchEvent(new Event('pagehide'))
+    await settle()
+
+    expect(app.find('dialog').exists()).toBe(false)
+    expect(guide(app).exists()).toBe(false)
+    expect(app.get('main').text()).toContain('換發已停止')
+    expect(deletions(server)).toEqual([])
+  })
+
+  test('撤銷送出後離開網頁，不宣稱沒有撤銷', async () => {
+    const { app, server } = await reachSwitch()
+    await verify(app)
+    let release = () => {}
+    server.hold = new Promise((resolve) => { release = resolve })
+    server.holdPath = `${path}/aa11`
+    await submit(app)
+    window.dispatchEvent(new Event('pagehide'))
+    release()
+    await settle()
+
+    expect(app.get('main').text()).toContain('撤銷可能已經送出')
+    expect(app.get('main').text()).not.toContain('沒有撤銷')
+    expect(deletions(server)).toHaveLength(1)
+  })
+
+  test.each([
+    ['結束引導', (app: VueWrapper) => press(app, '先保留兩枚')],
+    ['取消勾選', (app: VueWrapper) => guide(app).get('input[type=checkbox]').setValue(false)],
+  ])('核對現況期間%s時不開啟撤銷', async (_, interrupt) => {
+    const { app, server } = await reachSwitch()
+    let release = () => {}
+    server.hold = new Promise((resolve) => { release = resolve })
+    server.holdPath = path
+    await verify(app)
+    await interrupt(app)
+    release()
+    await settle()
+
+    expect(app.find('dialog').exists()).toBe(false)
+    expect(deletions(server)).toEqual([])
+  })
+
+  test('引導期間仍可獨立緊急撤銷，之後引導不再繼續', async () => {
+    const { app, server } = await reachSwitch()
+    await press(app, '撤銷  tk_…1234')
+    expect(guide(app).exists()).toBe(false)
+    expect(app.get('main').text()).toContain('可能有兩枚有效的 Token')
+    await submit(app)
+    expect(deletions(server)).toEqual([{ call: `DELETE ${path}/bb22`, body: undefined }])
+  })
+
+  test.each([
+    ['設定檔維護', (view: View) => { view.tokens.lastValue![0]!.provisioned = true }],
+    ['不能建立', (view: View) => { view.capabilities.find((c) => c.id === 'tokens.others.create')!.enabled = false }],
+    ['不能撤銷', (view: View) => { view.capabilities.find((c) => c.id === 'tokens.others.revoke')!.enabled = false }],
+  ])('%s時沒有換發入口', async (_, spoil) => {
+    const server = useFakeServer({ authenticated: true })
+    spoil(server.content[path])
+    const { app } = await open('/accounts/ups/tokens')
+    expect(app.findAll('button').map((button) => button.attributes('aria-label'))).not.toContain(rotate)
+  })
+})
+
+type View = ReturnType<typeof useFakeServer>['content'][typeof path]

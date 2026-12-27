@@ -35,4 +35,10 @@ public sealed class AuditEntry
 
     /// <summary>測試通知是否由測試接收端收到，其他操作為 null。不代表手機已顯示。</summary>
     public bool? Received { get; set; }
+
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public AuditReview? Review { get; set; }
+
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public bool Unresolved { get; set; }
 }

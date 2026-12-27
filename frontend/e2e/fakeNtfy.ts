@@ -7,6 +7,7 @@ interface Token {
   token: string
   label: string
   expires: number
+  last_access?: number
 }
 
 export const users = [
@@ -96,8 +97,9 @@ export async function startFakeNtfy() {
       '/v1/health': { healthy: ntfy.healthy },
       '/v1/version': { version: '2.39.0', commit: '052c966', date: '' },
       '/v1/users': ntfy.users,
-      '/v1/users/tokens?username=ups': ntfy.tokens,
     }
+    const owner = /^\/v1\/users\/tokens\?username=(.+)$/.exec(request.url!)?.[1]
+    if (owner) content[request.url!] = ntfy.tokens.filter((item) => item.username === decodeURIComponent(owner))
     response.writeHead(ntfy.healthy || request.url !== '/v1/health' ? 200 : 503, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify(content[request.url!]))
   })

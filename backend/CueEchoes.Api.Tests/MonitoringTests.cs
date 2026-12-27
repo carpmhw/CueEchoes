@@ -11,7 +11,7 @@ public sealed class MonitoringTests : IAsyncLifetime
 {
     /// <summary>所有功能區，新增功能時才會增加。</summary>
     private static readonly string[] Areas =
-        ["accounts", "acl", "audit", "capabilities", "other", "session", "status", "test-notifications", "topics", "users", "web"];
+        ["accounts", "acl", "audit", "capabilities", "other", "session", "status", "test-notifications", "tokens", "topics", "users", "web"];
 
     private readonly StubNtfyClient ntfy = new();
     private readonly int port = FindFreePort();
@@ -116,6 +116,7 @@ public sealed class MonitoringTests : IAsyncLifetime
         await browser.SendAsync("GET", $"/{marker}/page");
         await lab.Open().SendAsync("GET", "/api/accounts");
         await lab.Open().LoginAsync($"{marker}-password");
+        await browser.SendAsync("GET", $"/api/audit/export?format=json&account={marker}");
         lab.ExecuteSql("DROP TABLE AuditEntries");
         await browser.SendAsync("GET", "/api/audit");
 

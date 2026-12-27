@@ -6,8 +6,8 @@ import { Label } from '@/components/ui/label'
 import { formatDate, type NtfyToken, type NtfyUser } from '@/ntfy'
 import ChangeDialog from './ChangeDialog.vue'
 
-/** 建立或撤銷一枚 Token，有 token 時為撤銷。開啟後內容固定。 */
-const { user, token } = defineProps<{ user: NtfyUser; token?: NtfyToken }>()
+/** 建立或撤銷一枚 Token，有 token 時為撤銷；replacing 是換發時要換掉的那一枚，這一步仍只建立新的。開啟後內容固定。 */
+const { user, token, replacing } = defineProps<{ user: NtfyUser; token?: NtfyToken; replacing?: NtfyToken }>()
 defineEmits<{ done: [ChangeResult]; reload: []; close: [] }>()
 
 const path = `/api/users/${encodeURIComponent(user.username)}/tokens`
@@ -30,7 +30,7 @@ async function send() {
 
 <template>
   <ChangeDialog
-    :heading="token ? `撤銷「${user.username}」的 Token` : `為「${user.username}」建立 Token`" :action="token ? '撤銷 Token' : '建立 Token'"
+    :heading="token ? `撤銷「${user.username}」的 Token` : `為「${user.username}」${replacing ? '換發' : '建立'} Token`" :action="token ? '撤銷 Token' : '建立 Token'"
     :destructive="token !== undefined" :safe="token !== undefined" :send="send" @done="$emit('done', $event)" @reload="$emit('reload')" @close="$emit('close')"
   >
     <template v-if="token">
@@ -53,6 +53,9 @@ async function send() {
       <p>已經連線的訂閱要等到中斷後才會停止接收。需要立即中斷時，請重新啟動 ntfy。</p>
     </template>
     <template v-else>
+      <p v-if="replacing" class="wrap-anywhere">
+        要換掉的是 <strong>{{ replacing.label || '沒有填寫用途' }}</strong> <span class="font-mono" translate="no">{{ replacing.masked }}</span>。這一步只建立新的 Token，舊的會繼續有效，等你確認切換完成後再另外撤銷。
+      </p>
       <p>Token 擁有這個帳號的所有權限。每個服務使用各自的 Token，之後才能單獨撤銷。</p>
       <div class="grid gap-1.5">
         <Label for="token-label">用途</Label>
@@ -73,7 +76,7 @@ async function send() {
       </fieldset>
       <div v-if="expiry === 'days'" class="grid gap-1.5">
         <Label for="token-days">天數</Label>
-        <p id="token-days-help" class="text-muted-foreground">1 到 3650 的整數。到期後服務會直接無法收發，不會事先提醒。</p>
+        <p id="token-days-help" class="text-muted-foreground">1 到 3650 的整數。到期後服務會直接無法收發，後台不會發送提醒，請定期到「Token」頁查看快到期的項目。</p>
         <Input id="token-days" v-model="days" type="number" name="token-days" inputmode="numeric" min="1" max="3650" step="1" required autocomplete="off" class="max-w-32" aria-describedby="token-days-help" />
         <p role="status" class="tabular-nums">{{ expiresAt && `約在 ${formatDate(expiresAt)} 到期` }}</p>
       </div>

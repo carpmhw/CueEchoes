@@ -136,16 +136,55 @@ public sealed partial class NtfyObserver(INtfyAdminClient client, CapabilityMani
                     : c)],
             };
 
-        var probe = await client.GetTokensAsync(username);
-        // 能力檢查只看欄位型別。任一枚的內容無法採用時整份視為格式不符，不能拋出例外，否則剛建立的明文會跟著遺失。
-        if (CapabilityEvaluator.Judge(manifest[TokenListOperation], probe).State == ReadState.Ok && !probe.Body!.AsArray().All(IsUsable))
-            probe = probe with { Body = null };
+        var (probe, tokens) = await ProbeTokensAsync(username);
         return now with
         {
-            Tokens = Reading<IReadOnlyList<NtfyToken>>.Empty.Update(
-                CapabilityEvaluator.Judge(manifest[TokenListOperation], probe), () => ReadTokens(probe.Body!), time.GetUtcNow()),
+            Tokens = tokens,
             Capabilities = CapabilityEvaluator.Evaluate(manifest, new Dictionary<string, ProbeResult>(probes) { [TokenListOperation] = probe }),
         };
+    }
+
+    /// <summary>
+    /// 盤點所有一般帳號的 Token。依序查詢：憑證被拒後用戶端會暫停送出，才不會同時消耗多次登入失敗額度。
+    /// 只採用這次成功的結果，明文在換到下一個帳號之前就已捨棄。瀏覽器離開後不再查詢其餘帳號。
+    /// </summary>
+    public async Task<TokenInventory> ObserveInventoryAsync(CancellationToken leaving)
+    {
+        var users = (await ObserveAsync(fresh: true)).Users;
+        if (users.State != ReadState.Ok)
+            return new TokenInventory(time.GetUtcNow(), InventoryState.Unavailable, null, 0, [], users.Reason, []);
+
+        List<TokenInventoryItem> items = [];
+        List<TokenInventoryFailure> failures = [];
+        var accounts = users.LastValue!.Where(u => u.Role == "user").ToList();
+        foreach (var account in accounts)
+        {
+            leaving.ThrowIfCancellationRequested();
+            var (_, tokens) = await ProbeTokensAsync(account.Username);
+            if (tokens.State == ReadState.Ok)
+                items.AddRange(tokens.LastValue!.Select(t => new TokenInventoryItem(
+                    account.Username, new MaskedToken(t.Id, t.Masked, t.Label, t.ExpiresAt, t.LastAccessAt, t.Provisioned), Note: null)));
+            else
+                failures.Add(new TokenInventoryFailure(account.Username, tokens.State, tokens.Reason!, manifest[TokenListOperation].Manual));
+        }
+        var state = failures.Count == 0 ? InventoryState.Complete
+            : failures.Count < accounts.Count ? InventoryState.Partial
+            : InventoryState.Unavailable;
+        return new TokenInventory(time.GetUtcNow(), state, accounts.Count, accounts.Count - failures.Count, failures,
+            state == InventoryState.Unavailable ? "所有一般帳號的 Token 都沒有查詢成功。" : null, items);
+    }
+
+    /// <summary>
+    /// 查詢一個帳號的 Token，單戶頁與盤點共用。能力檢查只看欄位型別；任一枚的內容無法採用時整份視為格式不符，
+    /// 不能拋出例外，否則剛建立的明文會跟著遺失。
+    /// </summary>
+    private async Task<(ProbeResult Probe, Reading<IReadOnlyList<NtfyToken>> Tokens)> ProbeTokensAsync(string username)
+    {
+        var probe = await client.GetTokensAsync(username);
+        if (CapabilityEvaluator.Judge(manifest[TokenListOperation], probe).State == ReadState.Ok && !probe.Body!.AsArray().All(IsUsable))
+            probe = probe with { Body = null };
+        return (probe, Reading<IReadOnlyList<NtfyToken>>.Empty.Update(
+            CapabilityEvaluator.Judge(manifest[TokenListOperation], probe), () => ReadTokens(probe.Body!), time.GetUtcNow()));
     }
 
     /// <summary>判定健康檢查的結果。狀態異常時 ntfy 會以 503 回報，與連不到服務是兩回事。</summary>

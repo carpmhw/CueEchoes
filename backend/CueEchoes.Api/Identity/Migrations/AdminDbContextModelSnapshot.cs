@@ -66,6 +66,44 @@ namespace CueEchoes.Api.Identity.Migrations
                     b.ToTable("AuditEntries");
                 });
 
+            modelBuilder.Entity("CueEchoes.Api.Audit.AuditReview", b =>
+                {
+                    b.Property<long>("AuditEntryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Decision")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ReviewedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Reviewer")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("AuditEntryId");
+
+                    b.ToTable("AuditReviews");
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Ntfy.TokenNote", b =>
+                {
+                    b.Property<string>("Username")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TokenId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Username", "TokenId");
+
+                    b.ToTable("TokenNotes");
+                });
+
             modelBuilder.Entity("CueEchoes.Api.Topics.TopicNote", b =>
                 {
                     b.Property<string>("Name")
@@ -97,6 +135,9 @@ namespace CueEchoes.Api.Identity.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("EmailConfirmed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("LastSuccessfulLoginAt")
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("LockoutEnabled")
@@ -206,6 +247,15 @@ namespace CueEchoes.Api.Identity.Migrations
                     b.HasKey("UserId", "LoginProvider", "Name");
 
                     b.ToTable("AspNetUserTokens", (string)null);
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Audit.AuditReview", b =>
+                {
+                    b.HasOne("CueEchoes.Api.Audit.AuditEntry", null)
+                        .WithOne()
+                        .HasForeignKey("CueEchoes.Api.Audit.AuditReview", "AuditEntryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserClaim<string>", b =>

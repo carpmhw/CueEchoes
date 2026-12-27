@@ -3,6 +3,44 @@ import { expectAccessible, password, tabTo, test } from './fixtures'
 
 const background = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor)
 
+test('改密後兩台裝置均須重新登入', async ({ browser, page, isolatedAdmin }) => {
+  const second = await browser.newPage({ ignoreHTTPSErrors: true })
+  try {
+    for (const device of [page, second]) {
+      await device.goto(`${isolatedAdmin}/settings`)
+      await device.getByLabel('管理員密碼').fill(password)
+      await device.keyboard.press('Enter')
+      await expect(device.getByRole('heading', { name: '設定' })).toBeVisible()
+    }
+    await expect(page.locator('time')).toContainText('GMT+8')
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await expectAccessible(page)
+    }
+    const next = `new-${password}`
+    await tabTo(page, page.getByLabel('現用密碼'))
+    await page.keyboard.type(password)
+    await tabTo(page, page.getByLabel('新密碼', { exact: true }))
+    await page.keyboard.type(next)
+    await tabTo(page, page.getByLabel('確認新密碼'))
+    await page.keyboard.type(next)
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('status')).toContainText('密碼已更換')
+    await expect(page.getByLabel('管理員密碼')).toHaveValue('')
+    await second.reload()
+    await expect(second.getByLabel('管理員密碼')).toBeVisible()
+    await page.keyboard.type(next)
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', { name: '總覽' })).toBeVisible()
+    for (const device of [page, second]) {
+      const stored = await device.evaluate(() => document.cookie + JSON.stringify(localStorage) + JSON.stringify(sessionStorage))
+      expect(stored.includes(password)).toBe(false)
+    }
+  } finally {
+    await second.close()
+  }
+})
+
 test('只用鍵盤登入、切換主題並登出', async ({ page }, info) => {
   await page.emulateMedia({ colorScheme: 'light' })
   await page.goto('/settings')

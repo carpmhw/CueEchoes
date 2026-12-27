@@ -1,8 +1,37 @@
-import { beforeEach, expect, test } from 'vitest'
-import { refreshSession, request, session, signIn, signOut } from './session'
+import { beforeEach, expect, test, vi } from 'vitest'
+import { changePassword, refreshSession, request, session, signIn, signOut } from './session'
 import { useFakeServer } from './testing/fakeServer'
 
 beforeEach(() => Object.assign(session, { loaded: false, authenticated: false, expired: false }))
+
+test('立即登入會等改密後的匿名權杖，不重複查詢', async () => {
+  const server = useFakeServer({ authenticated: true })
+  await refreshSession()
+  let release = () => {}
+  server.reply = () => {
+    server.hold = new Promise<void>(resolve => { release = resolve })
+    server.holdPath = '/api/session'
+    return new Response(null, { status: 204 })
+  }
+  const changing = changePassword('original phrase', 'right password')
+  await vi.waitFor(() => expect(session.authenticated).toBe(false))
+  const login = signIn('right password')
+  release()
+  await Promise.all([changing, login])
+  expect(server.calls.filter(call => call === 'GET /api/session')).toHaveLength(3)
+  expect(session.authenticated).toBe(true)
+})
+
+test('改密後直接取得匿名權杖，不另送登出', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.reply = () => new Response(null, { status: 204 })
+  await refreshSession()
+  await changePassword('original phrase', 'right password')
+  expect(session).toMatchObject({ authenticated: false, expired: false, passwordChanged: true })
+  expect(server.calls).toEqual(['GET /api/session', 'POST /api/session/password', 'GET /api/session'])
+  await signIn('right password')
+  expect(session).toMatchObject({ authenticated: true, passwordChanged: false })
+})
 
 test('登入後的變更帶上新身分的防偽權杖', async () => {
   useFakeServer()

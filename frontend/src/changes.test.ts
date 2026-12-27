@@ -75,6 +75,7 @@ test('建立帳號後顯示結果並重新讀取', async () => {
   expect(server.calls).toContain('GET /api/accounts')
   expect(app.find('dialog').exists()).toBe(false)
   expect(document.activeElement?.textContent).toMatch(/已完成.*追蹤碼 ABC123/)
+  expect(app.get('main a[href="/audit?trackingId=ABC123"]').text()).toContain('ABC123')
   // 密碼送出後不留在畫面。
   expect(document.body.innerHTML).not.toContain('a-long-password')
 })
@@ -235,11 +236,49 @@ test('等待期間重複送出只會執行一次', async () => {
   expect(server.changes).toHaveLength(1)
 })
 
+test('從待核對網址進入本機事件，詳情重載與返回仍保留條件', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const row = { id: 42, action: 'admin.password.recover', username: 'admin', actor: 'local-host', outcome: 'unknown',
+    startedAt: '2026-12-25T06:03:00Z', trackingId: 'ABCD', received: null, unresolved: true }
+  server.content['/api/audit?unresolved=true'] = { entries: [row], next: null, retentionDays: 17 }
+  Object.assign(server.content, { '/api/audit/42': row })
+  const { app, router } = await open('/audit?unresolved=true')
+  expect(app.text()).toContain('17 天')
+  await app.get('a[href="/audit/42?unresolved=true"]').trigger('click')
+  await settle()
+  expect(app.text()).toContain('離線復原管理員密碼')
+  expect(app.find('a[href="/audit?unresolved=true"]').exists()).toBe(true)
+  await router.push('/audit/43')
+  await settle()
+  expect(app.text()).toContain('已過期')
+  expect(app.text()).not.toContain('ABCD')
+  await router.push('/audit')
+  await settle()
+  expect(app.text()).toContain('還沒有任何操作')
+})
+
+test('過時分頁不混入新查詢', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/audit?unresolved=false'].next = 8
+  server.holdPath = '/api/audit?unresolved=false&before=8'
+  Object.assign(server.content, { [server.holdPath]: { entries: [{ id: 7, action: 'OLD', outcome: 'unknown', startedAt: '2026-01-01' }], next: null } })
+  let release!: () => void
+  server.hold = new Promise<void>(resolve => { release = resolve })
+  const { app, router } = await open('/audit')
+  await press(app, '顯示更早的紀錄')
+  await router.push('/audit?unresolved=true')
+  await settle()
+  release()
+  await settle()
+  expect(app.text()).toContain('沒有需要核對')
+  expect(app.text()).not.toContain('OLD')
+})
+
 test('操作紀錄顯示對象與結果，可以接續讀取', async () => {
   const server = useFakeServer({ authenticated: true })
   const entry = (id: number, outcome: string, more = {}) => ({
     id, trackingId: `T${id}`, actor: 'admin', action: 'users.password', username: 'ups', topic: null, permission: null, token: null, received: null,
-    startedAt: '2026-12-25T06:03:00+00:00', completedAt: null, outcome, ...more,
+    startedAt: '2026-12-25T06:03:00+00:00', completedAt: null, outcome, unresolved: ['pending', 'unknown'].includes(outcome), ...more,
   })
   Object.assign(server.content, {
     '/api/audit?unresolved=false': { entries: [entry(9, 'succeeded', { action: 'acl.set', topic: 'todo', permission: 'deny-all' })], next: 9 },

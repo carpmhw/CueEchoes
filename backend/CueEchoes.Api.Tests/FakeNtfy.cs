@@ -105,8 +105,14 @@ public sealed class StubNtfyClient : INtfyAdminClient
     /// <summary>建立 Token 時改用的回應，null 時正常回應。</summary>
     public string? CreatedBody { get; set; }
 
-    /// <summary>不論帳號都回傳同一份 Token 清單。</summary>
+    /// <summary>沒有個別指定的帳號都回傳這份 Token 清單。</summary>
     public ProbeResult Tokens { get; set; } = Reply(200, "[]");
+
+    /// <summary>個別帳號的 Token 查詢結果，用來模擬只有部分帳號失敗。</summary>
+    public Dictionary<string, ProbeResult> TokensByUser { get; } = [];
+
+    /// <summary>收到 Token 查詢之後、回應之前發生的事。</summary>
+    public Action OnTokenQuery { get; set; } = () => { };
 
     /// <summary>收到的變更，不含密碼。</summary>
     public List<string> Writes { get; } = [];
@@ -164,7 +170,8 @@ public sealed class StubNtfyClient : INtfyAdminClient
     public Task<ProbeResult> GetTokensAsync(string username)
     {
         TokenQueries.Add(username);
-        return Task.FromResult(Tokens);
+        OnTokenQuery();
+        return Task.FromResult(TokensByUser.GetValueOrDefault(username, Tokens));
     }
 
     /// <summary>成功時回應含明文，與上游相同。</summary>

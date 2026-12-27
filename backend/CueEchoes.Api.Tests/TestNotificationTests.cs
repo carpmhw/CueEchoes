@@ -360,6 +360,11 @@ public sealed class TestNotificationTests : IAsyncLifetime
         foreach (var secret in new[] { AdminToken, PublisherToken, SubscriberToken, "tk_listed00000000000000000000000" })
             Assert.False(new[] { audit, result.ToJsonString(), lab.ReadDatabase(), lab.Log.Text }.Any(text => text.Contains(secret)), "找得到明文憑證。");
         Assert.DoesNotContain("測試碼 ", lab.ReadDatabase());
+        foreach (var path in new[] { "/api/audit/1", "/api/audit/export?format=json", "/api/audit/export?format=csv" })
+        {
+            var content = await browser.Http.GetStringAsync(path);
+            Assert.False(new[] { AdminToken, PublisherToken, SubscriberToken, "測試碼 " }.Any(content.Contains), "稽核回應含有憑證或本文。");
+        }
     }
 
     [Theory]

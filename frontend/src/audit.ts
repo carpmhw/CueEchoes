@@ -1,0 +1,37 @@
+export interface AuditEntry {
+  id: number
+  trackingId: string
+  actor: string
+  action: string
+  username: string
+  topic: string | null
+  permission: string | null
+  token: string | null
+  startedAt: string
+  completedAt: string | null
+  received: boolean | null
+  outcome: 'pending' | 'succeeded' | 'failed' | 'unknown'
+  unresolved: boolean
+  review: { decision: 'applied' | 'notApplied'; reviewer: string; reviewedAt: string } | null
+}
+
+export const actions: Record<string, string> = {
+  'admin.password.change': '更換管理員密碼', 'admin.password.recover': '離線復原管理員密碼',
+  'users.create': '建立帳號', 'users.password': '重設密碼', 'users.delete': '刪除帳號', 'acl.set': '設定規則', 'acl.remove': '移除規則',
+  'tokens.others.create': '建立不到期的 Token', 'tokens.others.create-expiring': '建立會到期的 Token', 'tokens.others.revoke': '撤銷 Token',
+  'message.publish': '發送測試通知',
+}
+export const decisions = { applied: '已生效', notApplied: '未生效' }
+export const outcomes = {
+  succeeded: { tone: 'good', label: '成功' },
+  failed: { tone: 'bad', label: '失敗，沒有執行' },
+  unknown: { tone: 'warning', label: '未知' },
+  pending: { tone: 'warning', label: '尚無結果' },
+} as const
+
+/** 只依後端判斷是否已滿一分鐘，避免裝置時鐘誤差。 */
+export function outcomeLabel(entry: AuditEntry) {
+  if (entry.unresolved) return entry.outcome === 'pending' ? '沒有結果，需要核對' : '未知，需要核對'
+  if (entry.outcome === 'pending' && !entry.review) return '處理中'
+  return outcomes[entry.outcome].label
+}

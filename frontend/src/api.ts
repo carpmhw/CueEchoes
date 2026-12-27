@@ -6,13 +6,14 @@ export class ApiError extends Error {
     readonly retryAfter = 0,
     /** 後台寫給使用者看的說明，只有後台自己拒絕的請求才有。 */
     readonly detail = '',
+    readonly trackingId?: string,
   ) {
     super(`${status} ${code}`)
   }
 }
 
 /** 送出同源請求。只負責傳輸與錯誤轉換，登入狀態由 session 處理。 */
-export async function send<T>(method: string, path: string, antiforgeryToken: string, body?: unknown): Promise<T> {
+export async function send<T>(method: string, path: string, antiforgeryToken: string, body?: unknown, attachment?: string): Promise<T> {
   const headers: Record<string, string> = {}
   if (method !== 'GET') headers['X-CSRF-TOKEN'] = antiforgeryToken
   if (body !== undefined) headers['Content-Type'] = 'application/json'
@@ -21,9 +22,14 @@ export async function send<T>(method: string, path: string, antiforgeryToken: st
   let text: string
   try {
     response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+    if (attachment && response.ok) {
+      if (response.headers.get('Content-Type')?.split(';')[0] !== attachment) throw new ApiError(response.status, 'invalid-response')
+      return await response.blob() as T
+    }
     // 內容傳到一半也可能斷線，和沒有連上一樣處理。
     text = await response.text()
-  } catch {
+  } catch (error) {
+    if (error instanceof ApiError) throw error
     throw new ApiError(0, 'network')
   }
 
@@ -35,7 +41,8 @@ export async function send<T>(method: string, path: string, antiforgeryToken: st
     throw new ApiError(response.status, 'invalid-response')
   }
   if (response.ok) return content as T
-  throw new ApiError(response.status, content?.code ?? 'unknown', Number(response.headers.get('Retry-After') ?? 0), content?.code ? content.title : '')
+  throw new ApiError(response.status, content?.code ?? 'unknown', Number(response.headers.get('Retry-After') ?? 0),
+    content?.code ? content.title : '', content?.trackingId)
 }
 
 /** 轉成使用者看得懂的說明與下一步。 */

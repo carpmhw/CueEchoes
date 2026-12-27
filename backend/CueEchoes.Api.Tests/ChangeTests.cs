@@ -152,12 +152,29 @@ public sealed class ChangeTests : IAsyncLifetime
     [Fact]
     public async Task 帳號頁的規則與版本來自同一次查詢()
     {
+        Assert.Equal(HttpStatusCode.Unauthorized, (await lab.Open().Http.GetAsync("/api/accounts")).StatusCode);
         var page = await GetAsync("/api/accounts");
 
         Assert.Equal(1, ntfy.Calls);
+        Assert.Equal("2.39.0", (string?)page["upstreamVersion"]?["lastValue"]);
+        Assert.Equal("ok", (string?)page["upstreamVersion"]?["state"]);
+        Assert.Equal((string?)page["observedAt"], (string?)page["upstreamVersion"]!["lastSuccessAt"]);
+        Assert.Equal((string?)page["observedAt"], (string?)page["users"]!["lastSuccessAt"]);
         Assert.Equal((string?)page["users"]!["lastSuccessAt"], (string?)page["access"]!["lastSuccessAt"]);
         Assert.Equal(await GetVersionAsync("ups"), (string?)page["users"]!["lastValue"]!.AsArray().Single(u => (string?)u!["username"] == "ups")!["version"]);
         Assert.True((bool)page["capabilities"]!.AsArray().Single(c => (string?)c!["id"] == "acl.set")!["enabled"]!);
+
+        lab.Time.Advance(TimeSpan.FromSeconds(3));
+        ntfy.Version = Reply(200, """{"version":"2.40.0","commit":"052c966","date":""}""");
+        var unverified = await GetAsync("/api/accounts");
+        Assert.Equal("unverified", (string?)unverified["upstreamVersion"]!["state"]);
+        ntfy.Disconnect();
+        lab.Time.Advance(TimeSpan.FromSeconds(3));
+        var stale = await GetAsync("/api/accounts");
+        Assert.NotEqual("ok", (string?)stale["upstreamVersion"]!["state"]);
+        Assert.Equal("2.40.0", (string?)stale["upstreamVersion"]!["lastValue"]);
+        Assert.Equal((string?)unverified["observedAt"], (string?)stale["upstreamVersion"]!["lastSuccessAt"]);
+        Assert.NotEqual((string?)unverified["observedAt"], (string?)stale["observedAt"]);
     }
 
     /// <summary>送出後 ntfy 的內容變成這樣時，不能算成功。</summary>
@@ -307,7 +324,8 @@ public sealed class ChangeTests : IAsyncLifetime
 
         Assert.Equal("succeeded", (string?)result["outcome"]);
         Assert.False((bool)result["auditSaved"]!);
-        Assert.Equal("pending", (string?)Assert.Single(await ListAuditAsync("?unresolved=true"))!["outcome"]);
+        Assert.Empty(await ListAuditAsync("?unresolved=true"));
+        Assert.Equal("pending", (string?)Assert.Single(await ListAuditAsync("?outcome=pending"))!["outcome"]);
         Assert.Single(ntfy.Writes);
     }
 
@@ -463,7 +481,7 @@ public sealed class ChangeTests : IAsyncLifetime
         Assert.False(lab.ReadDatabase().Contains(Secret), "資料庫含有密碼。");
         Assert.False(lab.Log.Text.Contains(Secret), "日誌含有密碼。");
         Assert.True(lab.ReadDatabase().Contains("users.password"), "應讀得到稽核內容。");
-        Assert.Equal(["action", "actor", "completedAt", "id", "outcome", "permission", "received", "startedAt", "token", "topic", "trackingId", "username"],
+        Assert.Equal(["action", "actor", "completedAt", "id", "outcome", "permission", "received", "review", "startedAt", "token", "topic", "trackingId", "unresolved", "username"],
             (await ListAuditAsync())[0]!.AsObject().Select(p => p.Key).Order());
     }
 

@@ -1,11 +1,35 @@
 import AxeBuilder from '@axe-core/playwright'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { createInterface } from 'node:readline'
 import { expect, test as base, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { startFakeNtfy, type FakeNtfy } from './fakeNtfy'
 
 export const password = process.env.E2E_PASSWORD!
 
 // 內容安全政策擋下資源、或程式出錯時畫面可能看似正常，因此每項測試都檢查主控台。
-export const test = base.extend<{ consoleErrors: string[] }, { signedIn: Awaited<ReturnType<BrowserContext['storageState']>>; ntfy: FakeNtfy }>({
+export const test = base.extend<{ consoleErrors: string[]; isolatedAdmin: string }, { signedIn: Awaited<ReturnType<BrowserContext['storageState']>>; ntfy: FakeNtfy }>({
+  // 改密會清掉整個程序的票證。沿用臨時部署腳本，由 Kestrel 配置空閒埠。
+  isolatedAdmin: async ({}, use) => {
+    const server = spawn('bash', ['e2e/serve.sh'], {
+      env: { ...process.env, E2E_PORT: '0', E2E_WRITES: 'false', CUEECHOES_LAB_RUN: `${process.env.CUEECHOES_LAB_RUN}-password` },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    })
+    const stopped = once(server, 'exit')
+    try {
+      for await (const line of createInterface({ input: server.stdout })) {
+        const address = line.match(/Now listening on: (https:\/\/127\.0\.0\.1:\d+)/)
+        if (address) {
+          await use(address[1]!)
+          return
+        }
+      }
+      throw new Error('獨立後台無法啟動')
+    } finally {
+      server.kill('SIGTERM')
+      await stopped
+    }
+  },
   ntfy: [async ({}, use) => {
     const ntfy = await startFakeNtfy()
     await use(ntfy)

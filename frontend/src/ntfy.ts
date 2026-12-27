@@ -52,6 +52,14 @@ export interface AccessList {
   rules: AccessRule[]
 }
 
+/** 帳號指紋僅用於異動；唯讀推論使用同次觀測的上游版本。 */
+export interface Snapshot {
+  observedAt: string
+  upstreamVersion: Reading<string>
+  users: Reading<NtfyUser[]>
+  access: Reading<AccessList>
+}
+
 export interface Capability {
   id: string
   title: string

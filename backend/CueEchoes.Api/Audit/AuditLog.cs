@@ -9,14 +9,48 @@ namespace CueEchoes.Api.Audit;
 public sealed record AuditTarget(string Username, string? Topic = null, string? Permission = null, string? Token = null);
 
 /// <summary>一頁紀錄，由新到舊。Next 是下一頁的起點，沒有更多時為 null。</summary>
-public sealed record AuditPage(IReadOnlyList<AuditEntry> Entries, long? Next);
+public sealed record AuditPage(IReadOnlyList<AuditEntry> Entries, long? Next, int RetentionDays);
 
 /// <summary>
-/// 稽核紀錄的唯一出入口。每次使用獨立的資料庫工作階段，儲存失敗才不會影響後續操作。
+/// 上游異動各自獨立寫入；本機改密的結案則須加入密碼交易。
 /// </summary>
 public sealed class AuditLog(IDbContextFactory<AdminDbContext> databases, IConfiguration configuration, TimeProvider time, ILogger<AuditLog> logger)
 {
     public const int PageSize = 50;
+
+    // SQLite 寫入交易先取得寫鎖，讓第二位核對者看到前一筆已提交的結論。
+    public async Task<IResult> ReviewAsync(long id, string decision, string reviewer)
+    {
+        try
+        {
+            await using var db = await databases.CreateDbContextAsync();
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            var now = time.GetUtcNow();
+            var eligible = await Rows(db, now).Where(r => r.Entry.Id == id)
+                .Select(r => (bool?)r.Unresolved).SingleOrDefaultAsync();
+            if (eligible == null) return Results.NotFound();
+            if (eligible == false) return Results.Conflict();
+            var review = new AuditReview { AuditEntryId = id, Decision = decision, Reviewer = reviewer, ReviewedAt = now };
+            db.AuditReviews.Add(review);
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+            return Results.Created($"/api/audit/{id}", review);
+        }
+        catch (Exception error) when (error is DbException or DbUpdateException)
+        {
+            logger.LogError("無法保存事件 {Id} 的核對結論。", id);
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    /// <summary>讓本機密碼與結案一起提交，失敗由交易擁有者回滾。</summary>
+    public async Task CompletePasswordAsync(AdminDbContext db, AuditEntry entry, AuditOutcome outcome)
+    {
+        entry.Outcome = outcome;
+        entry.CompletedAt = time.GetUtcNow();
+        db.AuditEntries.Update(entry);
+        await db.SaveChangesAsync();
+    }
 
     private readonly TimeSpan retention = configuration.GetValue("Audit:RetentionDays", 90) is >= 1 and <= 3650 and var days
         ? TimeSpan.FromDays(days)
@@ -25,7 +59,7 @@ public sealed class AuditLog(IDbContextFactory<AdminDbContext> databases, IConfi
     /// <summary>
     /// 記錄即將進行的異動。傳回 null 代表沒有存成功，呼叫端不可送出變更。
     /// </summary>
-    public async Task<AuditEntry?> BeginAsync(string actor, string action, AuditTarget target)
+    public async Task<AuditEntry?> BeginAsync(string actor, string action, AuditTarget target, bool prune = true)
     {
         var entry = new AuditEntry
         {
@@ -41,7 +75,9 @@ public sealed class AuditLog(IDbContextFactory<AdminDbContext> databases, IConfi
         try
         {
             await using var db = await databases.CreateDbContextAsync();
-            await RemoveExpiredAsync(db);
+            // 離線命令不載入部署設定，交回正常服務依實際保留期限清理。
+            if (prune)
+                await RemoveExpiredAsync(db, entry.StartedAt);
             db.AuditEntries.Add(entry);
             await db.SaveChangesAsync();
             return entry;
@@ -78,25 +114,74 @@ public sealed class AuditLog(IDbContextFactory<AdminDbContext> databases, IConfi
     /// <summary>
     /// 由新到舊分頁。以編號而不是頁碼接續，查看期間有新紀錄也不會重複或遺漏。
     /// </summary>
-    public async Task<AuditPage> ListAsync(long? before, bool unresolved)
+    public async Task<AuditPage> ListAsync(AuditFilter filter)
+    {
+        var entries = await ReadAsync(filter, PageSize + 1);
+        return entries.Count > PageSize
+            ? new AuditPage(entries[..PageSize], entries[PageSize - 1].Id, retention.Days)
+            : new AuditPage(entries, null, retention.Days);
+    }
+
+    // 保留期與核對資訊在同一查詢中判斷，避免逐筆查資料庫。
+    private IQueryable<Row> Rows(AdminDbContext db, DateTimeOffset now) =>
+        from e in db.AuditEntries.AsNoTracking()
+        where e.StartedAt >= now - retention
+        join r in db.AuditReviews.AsNoTracking() on e.Id equals r.AuditEntryId into reviews
+        from review in reviews.DefaultIfEmpty()
+        select new Row
+        {
+            Entry = e, Review = review,
+            Unresolved = review == null && (e.Outcome == AuditOutcome.Unknown ||
+                e.Outcome == AuditOutcome.Pending && e.StartedAt <= now.AddSeconds(-60))
+        };
+
+    private sealed class Row
+    {
+        public required AuditEntry Entry { get; init; }
+        public AuditReview? Review { get; init; }
+        public bool Unresolved { get; init; }
+    }
+
+    // 總覽必須計入後續頁面，並可與同一時間的清單比對。
+    public async Task<int> CountUnresolvedAsync(DateTimeOffset now)
     {
         await using var db = await databases.CreateDbContextAsync();
-        await RemoveExpiredAsync(db);
-        var query = db.AuditEntries.AsNoTracking();
-        if (before is not null)
-            query = query.Where(e => e.Id < before);
-        if (unresolved)
-            query = query.Where(e => e.Outcome == AuditOutcome.Pending || e.Outcome == AuditOutcome.Unknown);
-        var entries = await query.OrderByDescending(e => e.Id).Take(PageSize + 1).ToListAsync();
-        return entries.Count > PageSize
-            ? new AuditPage(entries[..PageSize], entries[PageSize - 1].Id)
-            : new AuditPage(entries, null);
+        return await Rows(db, now).CountAsync(r => r.Unresolved);
+    }
+
+    // 先篩選再限制筆數，詳情以主鍵定位，不假設追蹤碼唯一。
+    public async Task<List<AuditEntry>> ReadAsync(AuditFilter? filter, int limit, long? id = null)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        var now = time.GetUtcNow();
+        await RemoveExpiredAsync(db, now);
+        var query = Rows(db, now);
+        if (id != null) query = query.Where(r => r.Entry.Id == id);
+        if (filter is { } f)
+        {
+            if (f.From != null) query = query.Where(r => r.Entry.StartedAt >= f.From);
+            if (f.Until != null) query = query.Where(r => r.Entry.StartedAt < f.Until);
+            if (f.Account != null) query = query.Where(r => r.Entry.Actor == f.Account || r.Entry.Username == f.Account);
+            if (f.Topic != null) query = query.Where(r => r.Entry.Topic == f.Topic);
+            if (f.Action != null) query = query.Where(r => r.Entry.Action == f.Action);
+            if (f.Outcome != null) query = query.Where(r => r.Entry.Outcome == f.Outcome);
+            if (f.TrackingId != null) query = query.Where(r => r.Entry.TrackingId.ToUpper() == f.TrackingId);
+            if (f.Unresolved) query = query.Where(r => r.Unresolved);
+            if (f.Before != null) query = query.Where(r => r.Entry.Id < f.Before);
+        }
+        var rows = await query.OrderByDescending(r => r.Entry.Id).Take(limit).ToListAsync();
+        foreach (var row in rows)
+        {
+            row.Entry.Review = row.Review;
+            row.Entry.Unresolved = row.Unresolved;
+        }
+        return rows.Select(r => r.Entry).ToList();
     }
 
     /// <summary>刪除超過保留期限的紀錄。在讀寫時順便進行，不另外常駐背景工作。</summary>
-    private async Task RemoveExpiredAsync(AdminDbContext db)
+    private async Task RemoveExpiredAsync(AdminDbContext db, DateTimeOffset now)
     {
-        var limit = time.GetUtcNow() - retention;
+        var limit = now - retention;
         await db.AuditEntries.Where(e => e.StartedAt < limit).ExecuteDeleteAsync();
     }
 }
