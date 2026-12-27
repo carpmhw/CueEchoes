@@ -9,7 +9,9 @@ import { useFetched } from '@/fetched'
 import { describeRole, formatDate, permissions, type Snapshot, type TopicNote } from '@/ntfy'
 import { editable, inspect, simulate, unavailable, verdict } from '@/permissions'
 import { request } from '@/session'
+import { useTime } from '@/workspace'
 
+const showTime = useTime()
 const route = useRoute()
 const router = useRouter()
 const { data, pending, problem, reload } = useFetched(async () => {
@@ -68,7 +70,7 @@ function select(key: 'account' | 'topic', event: Event) {
 
 <template>
   <PageHeader title="權限檢查" :pending="pending" :problem="problem" @reload="reload"
-    :time="data?.snapshot?.observedAt && `台北時間 ${formatDate(data.snapshot.observedAt)} 觀測 · ntfy ${data.snapshot.upstreamVersion?.lastValue ?? '版本未知'}`" />
+    :time="data?.snapshot?.observedAt && `觀測時間 ${showTime(data.snapshot.observedAt)} · ntfy ${data.snapshot.upstreamVersion?.lastValue ?? '版本未知'}`" />
   <p>選帳號查看已知主題，或選主題查看所有帳號與匿名使用者。只依當時的權限規則判斷，不保證通知送達。</p>
   <p class="mt-2 text-muted-foreground">主題來自本機登錄與精確規則。萬用樣式不展開，清單無法涵蓋所有使用中的主題。</p>
   <template v-if="data">

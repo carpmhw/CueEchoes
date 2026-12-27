@@ -19,7 +19,7 @@ const available = computed(() => props.capabilities.filter((capability) => capab
         <StateMark :tone="capability.enabled ? 'good' : 'bad'" class="mt-1.5" />
         <div class="min-w-0">
           <p>{{ capability.title }}<span class="sr-only">：{{ capability.enabled ? '可用' : '停用' }}</span></p>
-          <p v-if="capability.reason" class="text-muted-foreground">{{ capability.reason }}</p>
+          <p v-if="capability.reason" class="text-muted-foreground wrap-anywhere">{{ capability.reason }}</p>
           <ManualSteps :anchor="capability.manual" />
         </div>
       </li>

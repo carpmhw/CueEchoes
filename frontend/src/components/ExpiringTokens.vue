@@ -31,6 +31,7 @@ defineExpose({ pending })
           </p>
           <p v-else class="tabular-nums">已查詢全部 {{ data.totalAccounts }} 個帳號，不含已過期的 Token。</p>
         </template>
+        <!-- 外層會自動朗讀，因此固定用完整時間，不隨相對時間更新。 -->
         <p class="text-muted-foreground tabular-nums">查詢時間 {{ formatTime(data.asOf) }}</p>
       </div>
     </div>

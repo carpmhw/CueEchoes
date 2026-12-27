@@ -1,4 +1,5 @@
-import { beforeEach, expect, test } from 'vitest'
+import type { VueWrapper } from '@vue/test-utils'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { request } from './session'
 import { useFakeServer } from './testing/fakeServer'
 import { open, resetApp, settle } from './testing/openApp'
@@ -136,4 +137,105 @@ test('已登入時開啟登入頁會直接進入總覽', async () => {
   const { router } = await open('/login')
 
   expect(router.currentRoute.value.path).toBe('/')
+})
+
+/** 側欄；手機選單開啟時才另外掛到文件末端。 */
+const sidebar = (app: VueWrapper) => app.get('header')
+
+/** 依文字找按鈕並按下，也涵蓋掛在應用程式之外的對話框。 */
+async function press(name: string) {
+  [...document.querySelectorAll('button')].find((button) => button.textContent!.trim() === name)!.click()
+  await settle()
+}
+
+test('導覽依用途分組，子頁也標示所屬的入口', async () => {
+  useFakeServer({ authenticated: true })
+  const { app, router } = await open('/topics')
+  const nav = sidebar(app).get('nav[aria-label="主要功能"]')
+
+  expect(nav.findAll('ul').map((list) => [
+    list.attributes('aria-labelledby') ? document.getElementById(list.attributes('aria-labelledby')!)?.textContent?.trim() : '',
+    list.findAll('a').map((link) => link.text()),
+  ])).toEqual([
+    ['', ['總覽']], ['資源', ['帳號', '主題與規則', 'Token']], ['診斷', ['權限檢查', '測試通知']], ['管理', ['操作紀錄', '設定']],
+  ])
+  const current = () => nav.findAll('[aria-current]').map((link) => [link.text(), link.attributes('aria-current')])
+  expect(current()).toEqual([['主題與規則', 'page']])
+  await router.push('/accounts/ups/tokens')
+  await settle()
+  expect(current()).toEqual([['帳號', 'true']])
+})
+
+test('收合後每個入口仍有名稱，重新開啟網頁時記得選擇', async () => {
+  useFakeServer({ authenticated: true })
+  const first = await open('/topics')
+  await press('收合導覽')
+  expect(localStorage.getItem('sidebar')).toBe('collapsed')
+  expect(sidebar(first.app).findAll('nav a').map((link) => link.text())).toEqual(['總覽', '帳號', '主題與規則', 'Token', '權限檢查', '測試通知', '操作紀錄', '設定'])
+  expect(sidebar(first.app).get('[aria-current=page]').text()).toBe('主題與規則')
+  first.app.unmount()
+
+  const second = await open('/topics')
+  expect(sidebar(second.app).text()).not.toContain('收合導覽')
+  await press('展開導覽')
+  expect(sidebar(second.app).text()).toContain('收合導覽')
+  expect(localStorage.getItem('sidebar')).toBeNull()
+})
+
+test('瀏覽器不允許儲存時仍可收合與展開', async () => {
+  useFakeServer({ authenticated: true })
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new DOMException('denied', 'SecurityError') })
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('denied', 'SecurityError') })
+  try {
+    const { app } = await open('/topics')
+    await press('收合導覽')
+    expect(sidebar(app).text()).toContain('展開導覽')
+  } finally {
+    vi.restoreAllMocks()
+  }
+})
+
+test('手機選單可以切換頁面與登出，選擇後關閉', async () => {
+  useFakeServer({ authenticated: true })
+  const { app, router } = await open('/')
+  const menu = () => document.querySelector('[role=dialog]')
+  await press('選單')
+  expect(menu()?.textContent).toContain('操作紀錄')
+
+  menu()!.querySelector<HTMLAnchorElement>('a[href="/settings"]')!.click()
+  await settle()
+  expect(menu()).toBeNull()
+  expect(router.currentRoute.value.path).toBe('/settings')
+  expect(document.activeElement?.textContent).toBe('設定')
+
+  await press('選單')
+  ;[...menu()!.querySelectorAll('button')].find((button) => button.textContent!.trim() === '登出')!.click()
+  await settle()
+  expect(menu()).toBeNull()
+  expect(router.currentRoute.value.name).toBe('login')
+  expect(app.find('header').exists()).toBe(false)
+})
+
+test('子頁以麵包屑回到上一層，操作詳情保留原本的條件', async () => {
+  useFakeServer({ authenticated: true })
+  const { app, router } = await open('/accounts/ups/tokens')
+  const trail = () => app.find('nav[aria-label="麵包屑"]')
+  expect(trail().findAll('li').map((item) => item.text())).toEqual(['帳號', 'ups'])
+  expect(trail().get('[aria-current=page]').text()).toBe('ups')
+  expect(trail().get('a').attributes('href')).toBe('/accounts')
+
+  await router.push('/audit/42?unresolved=true')
+  await settle()
+  expect(trail().get('a').attributes('href')).toBe('/audit?unresolved=true')
+  await router.push('/settings')
+  await settle()
+  expect(trail().exists()).toBe(false)
+})
+
+test.each(['/accounts', '/accounts/ups/tokens', '/tokens?days=30', '/topics', '/permissions?topic=todo', '/test', '/audit?unresolved=true', '/audit/42', '/settings'])('既有網址 %s 照常開啟', async (path) => {
+  useFakeServer({ authenticated: true })
+  const { app, router } = await open(path)
+  expect(router.currentRoute.value.fullPath).toBe(path)
+  expect(app.get('a[href="#content"]').text()).toBe('跳到主要內容')
+  expect(app.findAll('h1')).toHaveLength(1)
 })

@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 import { users } from './fakeNtfy'
-import { expectAccessible, tabTo, test } from './fixtures'
+import { expectAccessible, tabTo, test, visit } from './fixtures'
 
 test.beforeEach(async ({ context, signedIn, ntfy }) => {
   ntfy.reset()
@@ -25,7 +25,7 @@ test('瀏覽器只連到後台，拿不到管理 Token', async ({ page, ntfy, ba
   await page.goto('/')
   await refreshUntil(page, '可以查看與修改')
   for (const name of ['帳號', '主題與規則', '測試通知', '操作紀錄', '設定']) {
-    await page.getByRole('link', { name, exact: true }).first().click()
+    await visit(page, name)
     await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
     await page.waitForLoadState('networkidle')
   }
@@ -53,7 +53,7 @@ test('規則不完整與離線時降級，恢復後回到正常', async ({ page,
 
   ntfy.offline = true
   await refreshUntil(page, '無法確認 ntfy 的狀態')
-  await page.getByRole('link', { name: '帳號', exact: true }).click()
+  await visit(page, '帳號')
   await expect(page.getByText('可能已經變更')).toBeVisible()
   await expectAccessible(page)
   await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-帳號-離線.png`, fullPage: true })
@@ -185,6 +185,8 @@ test('放大文字後帳號與主題頁沒有橫向捲動', async ({ page }) => 
 test('只用鍵盤登錄與移除主題，萬用規則分開列出', async ({ page }, info) => {
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.goto('/topics')
+  // 後台會短暫重用觀測結果，前一個測試留下的資料要先更新。
+  await refreshUntil(page, '共 3 條規則')
   await expect(page.getByRole('rowheader')).toHaveCount(3)
 
   await tabTo(page, page.getByLabel('主題名稱'))
@@ -300,11 +302,12 @@ test('三筆登錄的總數不受同名規則、搜尋與 ntfy 斷線影響', as
   const written: string[] = []
   page.on('request', (request) => request.method() !== 'GET' && written.push(`${request.method()} ${new URL(request.url()).pathname}`))
   await page.goto('/topics')
+  // 名稱只差大小寫，要用會區分大小寫的正規表示式比對。
   for (const name of ['nas', 'todo', 'Todo']) {
     await page.getByLabel('主題名稱').fill(name)
     await page.getByLabel('用途說明').fill(name === 'nas' ? '硬碟' : '待辦')
     await page.keyboard.press('Enter')
-    await expect(page.getByText(`已登錄「${name}」`)).toBeVisible()
+    await expect(page.getByText(new RegExp(`已登錄「${name}」`))).toBeVisible()
   }
   await refreshUntil(page, '共 2 條規則')
   await expect(page.getByText('共 3 筆登錄')).toBeVisible()
@@ -322,7 +325,7 @@ test('三筆登錄的總數不受同名規則、搜尋與 ntfy 斷線影響', as
   await page.getByLabel('搜尋登錄').fill('')
   for (const name of ['nas', 'todo', 'Todo']) {
     await page.getByRole('button', { name: `移除 ${name}`, exact: true }).click()
-    await expect(page.getByText(`已移除「${name}」`)).toBeVisible()
+    await expect(page.getByText(new RegExp(`已移除「${name}」`))).toBeVisible()
   }
   expect(await registered()).toBe(0)
   expect(written).toEqual([...['nas', 'todo', 'Todo'].map((name) => `PUT /api/topics/${name}`), ...['nas', 'todo', 'Todo'].map((name) => `DELETE /api/topics/${name}`)])

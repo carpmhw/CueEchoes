@@ -1,6 +1,6 @@
-import { expect } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
-import { expectAccessible, expectFocusVisible, tabTo, test } from './fixtures'
+import { expectAccessible, expectFocusVisible, tabTo, test, visit } from './fixtures'
 
 const newPassword = 'e2e-new-password'
 
@@ -65,7 +65,7 @@ test('只用鍵盤建立帳號、授權、移除並刪除', async ({ page, ntfy 
   await expect(page.locator('summary', { hasText: 'grafana-test' })).toHaveCount(0)
 
   expect(ntfy.writes).toEqual(['POST /v1/users', 'PUT /v1/users/access', 'DELETE /v1/users/access', 'DELETE /v1/users'])
-  await page.getByRole('link', { name: '操作紀錄' }).click()
+  await visit(page, '操作紀錄')
   await expect(page.getByRole('main').getByRole('listitem').first()).toContainText('刪除帳號')
   await expectAccessible(page)
   await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-操作紀錄.png`, fullPage: true })
@@ -108,11 +108,11 @@ test('逾時且無法核對時顯示未知與追蹤碼，只送出一次', async
   await expect(page.getByText('結果未知')).toBeVisible({ timeout: 8000 })
   await expectAccessible(page)
   await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-結果未知.png` })
-  const code = await page.getByText('追蹤碼').locator('span').innerText()
+  const code = await page.getByRole('main').getByText('追蹤碼').getByRole('link').innerText()
   expect(ntfy.writes).toEqual(['PUT /v1/users'])
 
   await page.getByRole('link', { name: code }).press('Enter')
-  await expect(page.getByLabel('追蹤碼')).toHaveValue(code)
+  await expect(page.getByLabel('追蹤碼', { exact: true })).toHaveValue(code)
   await page.getByLabel('帳號', { exact: true }).fill('ups')
   await page.getByLabel('帳號', { exact: true }).press('Enter')
   await expect(page).toHaveURL(/account=ups/)
@@ -132,7 +132,7 @@ test('逾時且無法核對時顯示未知與追蹤碼，只送出一次', async
   await page.keyboard.press('Enter')
   await expect(page.getByText(/未生效 · admin/)).toBeVisible()
   await expect(page.getByText('原始結果：未知')).toBeVisible()
-  await page.getByRole('link', { name: '返回操作紀錄' }).press('Enter')
+  await page.getByRole('navigation', { name: '麵包屑' }).getByRole('link').press('Enter')
   await expect(page.getByText('沒有需要核對的項目。')).toBeVisible()
   await page.getByLabel('只看需要核對的項目').uncheck()
   await expect(page.getByText('人工核對：未生效')).toBeVisible()
@@ -164,4 +164,159 @@ test('放大文字後表單與操作紀錄沒有橫向捲動', async ({ page }) 
   await expect(page.getByRole('main').getByRole('listitem').first()).toBeVisible()
   await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
+})
+
+/** 捨棄修改前的確認視窗。 */
+const discard = (page: Page) => page.getByRole('dialog', { name: '捨棄表單裡的修改？' })
+
+test('未送出的表單離開前先確認，取消後焦點回到原欄位', async ({ page, ntfy }, info) => {
+  await page.goto('/topics')
+  await page.getByRole('heading', { level: 1 }).waitFor()
+  await page.goto('/accounts')
+  await page.locator('summary', { hasText: 'ups' }).click()
+  await page.getByRole('link', { name: '查看 ups 的 Token' }).click()
+  await expect(page.getByRole('heading', { name: '「ups」的 Token' })).toBeVisible()
+  await page.getByRole('navigation', { name: '麵包屑' }).getByRole('link').click()
+  await expect(page.locator('[data-name="ups"]')).toBeFocused()
+
+  await tabTo(page, page.getByRole('button', { name: '為 ups 新增規則' }))
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('lab-draft')
+  // 瀏覽器的上一頁：確認視窗疊在表單之上，取消後網址與輸入都不變。
+  await page.goBack({ waitUntil: 'commit' }).catch(() => {})
+  await expect(discard(page)).toBeVisible()
+  await expect(page.getByRole('button', { name: '繼續編輯' })).toBeFocused()
+  await expectAccessible(page)
+  await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-捨棄確認.png` })
+  await page.keyboard.press('Enter')
+  await expect(discard(page)).toBeHidden()
+  await expect(page).toHaveURL('/accounts')
+  await expect(page.getByLabel('主題名稱')).toBeFocused()
+  await expect(page.getByLabel('主題名稱')).toHaveValue('lab-draft')
+
+  // 連按 Esc 時瀏覽器可能強制關閉表單，仍要看得到確認。
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog', { name: '為「ups」新增規則' })).toBeVisible()
+  if (!await discard(page).isVisible()) await page.getByRole('button', { name: '取消' }).click()
+  await page.getByRole('button', { name: '捨棄修改' }).click()
+  await expect(page.locator('dialog[open]')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '為 ups 新增規則' })).toBeFocused()
+  expect(ntfy.writes).toEqual([])
+})
+
+test('修改主題時從導覽離開，取消後回到編輯區，送出中離開只寫入一次', async ({ page }) => {
+  const written: string[] = []
+  page.on('request', (request) => request.method() !== 'GET' && written.push(`${request.method()} ${new URL(request.url()).pathname}`))
+  await page.goto('/topics')
+  await page.getByLabel('主題名稱').fill('lab-leave')
+  await page.getByLabel('用途說明').fill('原本')
+  await page.keyboard.press('Enter')
+  await page.getByRole('button', { name: '編輯 lab-leave' }).click()
+  await page.getByLabel('用途說明').fill('改過')
+  await visit(page, '權限檢查')
+  await page.getByRole('button', { name: '繼續編輯' }).click()
+  await expect(page).toHaveURL('/topics')
+  await expect(page).toHaveTitle('主題與規則 | CueEchoes')
+  await expect(page.getByLabel('用途說明')).toBeFocused()
+  await expect(page.getByLabel('用途說明')).toHaveValue('改過')
+  expect(written).toEqual(['PUT /api/topics/lab-leave'])
+
+  let release = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/api/topics/lab-leave', async (route) => {
+    await held
+    await route.continue()
+  })
+  await page.keyboard.press('Enter')
+  await expect.poll(() => written.length).toBe(2)
+  await visit(page, '權限檢查')
+  await expect(page.getByRole('heading', { level: 1, name: '權限檢查' })).toBeFocused()
+  const answered = page.waitForResponse('**/api/topics/lab-leave')
+  release()
+  await answered
+  await page.unroute('**/api/topics/lab-leave')
+
+  await page.goto('/topics')
+  await expect(page.locator('[data-name="lab-leave"]')).toContainText('改過')
+  await page.getByRole('button', { name: '移除 lab-leave' }).click()
+  await expect(page.getByText('已移除「lab-leave」')).toBeVisible()
+  expect(written).toEqual(['PUT /api/topics/lab-leave', 'PUT /api/topics/lab-leave', 'DELETE /api/topics/lab-leave'])
+})
+
+test('帳號分頁與條件在往返後保留，複製被拒絕時可以手選', async ({ page, ntfy }) => {
+  ntfy.users = [{ username: '*', role: 'anonymous', default_access: 'deny-all' }, ...Array.from({ length: 60 }, (_, index) => ({ username: `lab-${String(index + 1).padStart(2, '0')}`, role: 'user', grants: [] }))]
+  await page.goto('/accounts')
+  await expect(page.getByText('共 60 個帳號，目前是第 1–25 個')).toBeVisible()
+  await page.getByRole('heading', { level: 1 }).focus()
+  await page.getByRole('button', { name: '下一頁' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('目前是第 26–50 個')).toBeFocused()
+  await expectFocusVisible(page)
+  await expectAccessible(page)
+  await page.locator('[data-name="lab-30"]').click()
+  await page.getByRole('link', { name: '查看 lab-30 的 Token' }).press('Enter')
+  await expect(page.getByRole('heading', { name: '「lab-30」的 Token' })).toBeFocused()
+  await page.goBack()
+  await expect(page.locator('[data-name="lab-30"]')).toBeFocused()
+  await expect(page.getByText('目前是第 26–50 個')).toBeVisible()
+
+  // 換成一定會拒絕的剪貼簿，不依賴瀏覽器的權限設定。
+  await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new DOMException('denied', 'NotAllowedError')) })
+  await page.getByRole('button', { name: '複製帳號 lab-30' }).click()
+  await expect(page.getByText('請手動選取')).toBeVisible()
+  await page.evaluate(() => { document.documentElement.style.cssText = 'font-size: 200%; letter-spacing: 0.12em' })
+  const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  expect(await overflow()).toBeLessThanOrEqual(0)
+  // 上游缺少預設權限時，說明內含不能斷行的欄位名稱。
+  ntfy.users = [{ username: '*', role: 'anonymous' }, { username: 'lab-30', role: 'user', grants: [] }]
+  await expect(async () => {
+    await page.getByRole('button', { name: '重新整理' }).click()
+    await expect(page.getByText('可能已經變更')).toBeVisible({ timeout: 1000 })
+  }).toPass()
+  expect(await overflow()).toBeLessThanOrEqual(0)
+})
+
+test('連按上一頁時網址與畫面一致，選單也不會擋住確認', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('heading', { level: 1, name: '總覽' }).waitFor()
+  await visit(page, '權限檢查')
+  await expect(page.getByRole('heading', { level: 1, name: '權限檢查' })).toBeFocused()
+  await visit(page, '主題與規則')
+  await expect(page.getByRole('heading', { level: 1, name: '主題與規則' })).toBeFocused()
+  await page.getByLabel('用途說明').fill('lab-draft')
+  /** 按瀏覽器的上一頁，不等待導覽完成。 */
+  const back = () => page.evaluate(() => { history.back() })
+
+  // 選單或搜尋開著時按上一頁：確認視窗要能操作。
+  const menu = page.getByRole('button', { name: '選單', exact: true })
+  await (await menu.isVisible() ? menu : page.getByRole('button', { name: '搜尋' })).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await back()
+  await expect(discard(page)).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(1)
+  await back()
+  await page.waitForTimeout(200)
+  await page.getByRole('button', { name: '繼續編輯' }).click()
+  await expect(page).toHaveURL('/topics')
+  await expect(page.getByLabel('用途說明')).toBeFocused()
+  await expect(page.getByLabel('用途說明')).toHaveValue('lab-draft')
+
+  await back()
+  await expect(discard(page)).toBeVisible()
+  await back()
+  await page.waitForTimeout(200)
+  await page.getByRole('button', { name: '捨棄修改' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: '權限檢查' })).toBeFocused()
+  await expect(page).toHaveURL('/permissions')
+  // 捨棄後是真正的返回，可以再往前一頁與往後一頁。
+  await back()
+  await expect(page.getByRole('heading', { level: 1, name: '總覽' })).toBeFocused()
+  await expect(page).toHaveURL('/')
+
+  // 沒有修改時，換頁後選單或搜尋不會留在新頁上。
+  await (await menu.isVisible() ? menu : page.getByRole('button', { name: '搜尋' })).click()
+  await page.evaluate(() => { history.forward() })
+  await expect(page).toHaveURL('/permissions')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('heading', { level: 1, name: '權限檢查' })).toBeFocused()
 })

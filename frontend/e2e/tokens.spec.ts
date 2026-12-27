@@ -250,3 +250,26 @@ test('放大文字後盤點與換發引導沒有橫向捲動', async ({ page, nt
   await expect(guide(page)).toBeVisible()
   expect(await overflow()).toBeLessThanOrEqual(0)
 })
+
+test('未儲存的備註與 Token 表單離開前先確認，離頁後找不到草稿', async ({ page, ntfy }) => {
+  ntfy.tokens = [old]
+  await page.goto('/tokens')
+  await page.getByRole('button', { name: /^編輯備註：ups grafana/ }).click()
+  await page.getByLabel('備註', { exact: true }).fill('draft-note')
+  await page.getByRole('link', { name: 'ups', exact: true }).click()
+  await page.getByRole('button', { name: '繼續編輯' }).click()
+  await expect(page.getByLabel('備註', { exact: true })).toBeFocused()
+  await page.getByRole('link', { name: 'ups', exact: true }).click()
+  await page.getByRole('button', { name: '捨棄修改' }).click()
+  await expect(page.getByRole('heading', { name: '「ups」的 Token' })).toBeFocused()
+
+  await page.getByRole('button', { name: '建立 Token' }).click()
+  await page.getByLabel('用途').fill('draft-label')
+  await page.goBack({ waitUntil: 'commit' }).catch(() => {})
+  await page.getByRole('button', { name: '捨棄修改' }).click()
+  await expect(page).toHaveURL('/tokens')
+  await expect(page.locator('dialog[open]')).toHaveCount(0)
+  const kept = await page.evaluate(() => document.documentElement.outerHTML + JSON.stringify([{ ...localStorage }, { ...sessionStorage }, history.state]))
+  expect(kept).not.toMatch(/draft-(note|label)/)
+  expect(ntfy.writes).toEqual([])
+})

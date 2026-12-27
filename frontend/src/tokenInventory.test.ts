@@ -254,6 +254,8 @@ describe('全域頁', () => {
     await press(app, edit)
     await app.get('#token-note').setValue('改掉')
     await press(app, '取消')
+    await app.get('[aria-labelledby=discard-heading]').findAll('button')[1]!.trigger('click')
+    await settle()
     expect(server.changes).toEqual([])
     expect(rows(app)[1]).toContain('客廳 NAS')
     expect(document.activeElement?.getAttribute('aria-label')).toBe(edit)

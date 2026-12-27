@@ -9,6 +9,8 @@ export function useFetched<T>(load: () => Promise<T>) {
   const data = shallowRef<T>()
   const problem = ref('')
   const pending = ref(false)
+  /** 最近一次成功讀取的本機時間，供內容本身沒有附上時間的頁面使用。 */
+  const readAt = ref('')
 
   let latest = 0
 
@@ -24,11 +26,14 @@ export function useFetched<T>(load: () => Promise<T>) {
       failure = describeError(error)
     }
     if (turn !== latest) return
-    if (!failure) data.value = result
+    if (!failure) {
+      data.value = result
+      readAt.value = new Date().toISOString()
+    }
     problem.value = failure
     pending.value = false
   }
 
   onMounted(reload)
-  return { data, problem, pending, reload }
+  return { data, problem, pending, readAt, reload }
 }

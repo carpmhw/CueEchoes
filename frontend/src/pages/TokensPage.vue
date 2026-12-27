@@ -8,8 +8,11 @@ import ReadingNotice from '@/components/ReadingNotice.vue'
 import TokenDialog from '@/components/TokenDialog.vue'
 import { Button } from '@/components/ui/button'
 import { useFetched } from '@/fetched'
-import { describeProtection, formatDate, formatTime, type Capability, type NtfyToken, type NtfyUser, type Reading } from '@/ntfy'
+import { describeProtection, formatDate, type Capability, type NtfyToken, type NtfyUser, type Reading } from '@/ntfy'
 import { request } from '@/session'
+import { useTime } from '@/workspace'
+
+const showTime = useTime()
 
 /** 一個帳號的 Token。後台只提供遮罩後的內容，明文只在建立當次由對話框顯示。 */
 const { username } = defineProps<{ username: string }>()
@@ -123,8 +126,7 @@ onUnmounted(() => window.removeEventListener('pagehide', abandon))
 </script>
 
 <template>
-  <p class="mb-2"><RouterLink to="/accounts" class="text-primary underline underline-offset-4 pointer-coarse:inline-block pointer-coarse:py-2">回到帳號</RouterLink></p>
-  <PageHeader :title="`「${username}」的 Token`" class="wrap-anywhere" :pending="pending" :problem="problem" :time="data?.tokens.lastSuccessAt ? `資料時間 ${formatTime(data.tokens.lastSuccessAt)}` : undefined" @reload="reload" />
+  <PageHeader :title="`「${username}」的 Token`" class="wrap-anywhere" :pending="pending" :problem="problem" :time="data?.tokens.lastSuccessAt ? `資料時間 ${showTime(data.tokens.lastSuccessAt)}` : undefined" @reload="reload" />
   <ChangeNotice v-if="result" :key="result.trackingId ?? ''" :result="result" />
   <p v-if="rotationNotice" ref="notice" tabindex="-1" class="mb-4 rounded-md border bg-card p-3">{{ rotationNotice }}</p>
   <template v-if="data">

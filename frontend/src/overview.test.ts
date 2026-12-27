@@ -63,8 +63,8 @@ test('離線時說明下一步，舊數字附上當時的時間', async () => {
 
   expect(app.text()).toContain('無法確認 ntfy 的狀態')
   // 時間固定以台北顯示。
-  expect(app.text()).toMatch(/查詢時間 12\/25\s15:00:00/)
-  expect(row(app, '帳號')).toMatch(/無法取得.*上次成功 12\/25\s14:03:00，當時是 3 個/)
+  expect(app.text()).toMatch(/查詢時間 2026\/12\/25\s15:00:00/)
+  expect(row(app, '帳號')).toMatch(/無法取得.*上次成功 2026\/12\/25\s14:03:00 \S+，當時是 3 個/)
   expect(app.findAll('#ntfy-status li')).toHaveLength(1)
   // 本機摘要不受 ntfy 影響。
   expect(row(app, '待核對')).toContain('51 筆')
@@ -115,7 +115,7 @@ test('本機摘要列出待處理數量與最近操作，連往相同條件的�
   expect(row(app, '待核對')).toContain('51 筆')
   expect(row(app, '近 24 小時失敗')).toContain('2 筆')
   expect(row(app, '已登錄主題')).toContain('1 個')
-  expect(app.get('#local-summary').text()).toMatch(/統計時間 12\/25\s14:03:00/)
+  expect(app.get('#local-summary').text()).toMatch(/統計時間 2026\/12\/25\s14:03:00/)
   expect(app.findAll('#local-summary a').map((link) => link.attributes('href'))).toEqual(['/audit?unresolved=true', '/topics', '/audit'])
   const [latest, second] = app.findAll('#local-summary li').map((item) => item.text())
   expect(latest).toMatch(/建立帳號.*未知.*12\/25\s14:02:00.*ABC123/)
@@ -148,7 +148,7 @@ test('等待 ntfy 時先顯示本機摘要，能力未知不提示可以修改',
   expect(hints(app).every((hint) => hint.includes('正在確認'))).toBe(true)
   expect(app.text()).not.toContain('項可用')
   await resume()
-  expect(app.get('main [role=status]').text()).toBe('各區分別標示資料時間')
+  expect(app.get('main [role=status]').text()).toBe('後台已回應')
   expect(app.text()).toContain('可以查看與修改')
 })
 
@@ -184,8 +184,8 @@ test('更新失敗時舊數字附上時間，舊的能力清單不再顯示', as
   server.offline = true
   await press(app, '重新整理')
 
-  expect(row(app, '待核對')).toMatch(/無法取得.*上次統計 12\/25\s14:03:00，當時是 51 筆/)
-  expect(row(app, '帳號')).toMatch(/無法取得.*上次成功 12\/25\s14:03:00，當時是 3 個/)
+  expect(row(app, '待核對')).toMatch(/無法取得.*上次統計 2026\/12\/25\s14:03:00 \S+，當時是 51 筆/)
+  expect(row(app, '帳號')).toMatch(/無法取得.*上次成功 2026\/12\/25\s14:03:00 \S+，當時是 3 個/)
   expect(app.text()).not.toMatch(/可以查看|項可用/)
   expect(hints(app).every((hint) => hint.includes('無法確認'))).toBe(true)
 })
@@ -259,7 +259,7 @@ test('只有按下檢查才查詢各帳號的 Token，整頁更新不重查', as
   expect(scans(server)).toBe(1)
   // 內建資料有 5 天後與 25.7 天後各一枚，剛好到期與不到期的不計。
   expect(expiry(app).text()).toMatch(/2 枚 Token 在 30 天內到期.*全部 2 個帳號/)
-  expect(expiry(app).text()).toMatch(/查詢時間 12\/25\s14:03:00/)
+  expect(expiry(app).text()).toMatch(/查詢時間 2026\/12\/25\s14:03:00/)
   expect(expiry(app).get('a').attributes('href')).toBe('/tokens?days=30')
 
   await press(app, '重新整理')
@@ -524,6 +524,7 @@ test('編輯帶入完整內容，取消不影響清單，清空後送出空值',
     .toEqual(['NextCueX', '生活', '正式', 'high', '家庭\nHome 重要', 'nas\nops', 'ops\nPhone'])
   await fillTopic(app, { service: '改過', tags: '改過', publishers: '' })
   await press(app, '取消修改')
+  await press(app, '捨棄修改')
   expect(app.get('[data-topic]').text()).toBe(shown)
   expect(['service', 'tags', 'publishers', 'importance'].map(value)).toEqual(['', '', '', ''])
   expect(server.changes).toEqual([])
@@ -635,7 +636,7 @@ test('登錄讀取失敗時不顯示為零，只有真正的空清單才是零',
   server.topicsUnavailable = true
   await press(app, '重新整理')
   expect(listedTopics(app)).toEqual(['todo'])
-  expect(topicCount(app)).toBe('登錄數無法取得，以下是上次讀到的內容')
+  expect(topicCount(app)).toMatch(/^登錄數無法取得，以下是 20\d\d.+ 讀到的內容$/)
 })
 
 /** 核對區塊兩側列出的主題；暫停核對時沒有清單，為 undefined。 */
@@ -809,7 +810,7 @@ test('帳號清單是舊資料時標明時間', async () => {
   server.content['/api/users'] = failed(server.content['/api/users'], 'timeout', 'ntfy 逾時未回應。', true)
   const { app } = await open('/accounts')
 
-  expect(app.text()).toMatch(/以下是 12\/25\s14:03:00 的資料，可能已經變更/)
+  expect(app.text()).toMatch(/以下是 2026\/12\/25\s14:03:00 \S+ 的資料，可能已經變更/)
   expect(app.text()).toContain('共 3 個帳號')
 })
 
@@ -829,4 +830,145 @@ test('清單中的每個人工步驟都有對應說明，且版本相同', () =>
 
   expect(Object.keys(manuals).sort()).toEqual([...new Set(anchors)].sort())
   expect(manualVersion).toBe(manifest.baseline.version)
+})
+
+/** 指定數量的帳號，名稱從 user-01 開始；故意倒著排，才看得出有沒有排序。 */
+const manyUsers = (count: number) => fresh(Array.from({ length: count }, (_, index) => {
+  const username = `user-${String(count - index).padStart(2, '0')}`
+  return { username, role: 'user', provisioned: false, version: username }
+}))
+
+/** 帳號或主題清單目前列出的名稱。 */
+const listed = (app: VueWrapper) => app.findAll('main [data-name]').map((item) => item.attributes('data-name')!)
+
+/** 分頁列的文字，不需要分頁時為空字串。 */
+const pager = (app: VueWrapper) => app.find('main nav[data-pager]').exists() ? app.get('main nav[data-pager]').text().replace(/\s+/g, ' ') : ''
+
+/** 只看第一筆、最後一筆與筆數。 */
+const span = (app: VueWrapper) => [listed(app)[0], listed(app).at(-1), listed(app).length]
+
+test('帳號依名稱排序並分頁，預設每頁 25 個', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/users'] = manyUsers(60)
+  const { app } = await open('/accounts')
+  expect(span(app)).toEqual(['user-01', 'user-25', 25])
+  expect(app.text()).toContain('共 60 個帳號，目前是第 1–25 個')
+  expect(pager(app)).toContain('第 1／3 頁')
+  await press(app, '上一頁')
+  expect(span(app)).toEqual(['user-01', 'user-25', 25])
+
+  await press(app, '下一頁')
+  await press(app, '下一頁')
+  await press(app, '下一頁')
+  expect(span(app)).toEqual(['user-51', 'user-60', 10])
+  // 換頁後從清單開頭繼續讀。
+  expect(document.activeElement?.textContent).toContain('目前是第 51–60 個')
+
+  await app.get('#account-order').setValue('descending')
+  expect(span(app)).toEqual(['user-60', 'user-36', 25])
+  await app.get('[data-pager] select').setValue('50')
+  expect(span(app)).toEqual(['user-60', 'user-11', 50])
+  await app.get('[data-pager] select').setValue('10')
+  expect(span(app)).toEqual(['user-60', 'user-51', 10])
+})
+
+test('改變條件後回到第一頁，區分沒有符合與沒有資料', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/users'] = manyUsers(60)
+  const { app } = await open('/accounts')
+  await press(app, '下一頁')
+  await app.get('#account-query').setValue('user-')
+  expect(span(app)).toEqual(['user-01', 'user-25', 25])
+  await press(app, '下一頁')
+  await app.get('#account-role').setValue('user')
+  expect(span(app)).toEqual(['user-01', 'user-25', 25])
+  await app.get('#account-role').setValue('admin')
+  expect(app.text()).toContain('沒有符合的帳號')
+  expect(pager(app)).toBe('')
+})
+
+test('末頁最後一筆消失後改列新的末頁，不顯示空白頁', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/users'] = manyUsers(26)
+  const { app } = await open('/accounts')
+  await press(app, '下一頁')
+  expect(listed(app)).toEqual(['user-26'])
+  server.content['/api/users'] = manyUsers(25)
+  await press(app, '重新整理')
+  expect(span(app)).toEqual(['user-01', 'user-25', 25])
+  expect(pager(app)).toContain('第 1／1 頁')
+})
+
+test('從帳號 Token 返回時保留條件與頁次，焦點回到原本的帳號', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/users'] = manyUsers(60)
+  Object.assign(server.content, { '/api/users/user-20/tokens': server.content['/api/users/ups/tokens'] })
+  const { app, router } = await open('/accounts')
+  await app.get('#account-query').setValue('user')
+  await app.get('#account-order').setValue('descending')
+  await press(app, '下一頁')
+  await app.get('main a[href="/accounts/user-20/tokens"]').trigger('click')
+  await settle()
+  expect(router.currentRoute.value.path).toBe('/accounts/user-20/tokens')
+
+  await app.get('nav[aria-label="麵包屑"] a').trigger('click')
+  await settle()
+  expect(app.get<HTMLInputElement>('#account-query').element.value).toBe('user')
+  expect(span(app)).toEqual(['user-35', 'user-11', 25])
+  expect((document.activeElement as HTMLElement).dataset.name).toBe('user-20')
+  await app.get('#account-role').setValue('user')
+  expect(span(app)).toEqual(['user-60', 'user-36', 25])
+})
+
+test('返回時原本的帳號已不在，焦點停在標題，不改選其他帳號', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/users'] = manyUsers(60)
+  Object.assign(server.content, { '/api/users/user-30/tokens': server.content['/api/users/ups/tokens'] })
+  const { app, router } = await open('/accounts')
+  await press(app, '下一頁')
+  await app.get('main a[href="/accounts/user-30/tokens"]').trigger('click')
+  await settle()
+  server.content['/api/users'] = fresh(server.content['/api/users'].lastValue!.filter((user) => user.username !== 'user-30'))
+  router.back()
+  await settle()
+  expect(router.currentRoute.value.path).toBe('/accounts')
+  expect(document.activeElement?.tagName).toBe('H1')
+  expect(app.findAll('details[open]')).toHaveLength(0)
+  expect(listed(app)[0]).toBe('user-26')
+})
+
+test('主題清單同樣排序、分頁並保留條件，搜尋選取會翻到所在頁', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/topics'] = Array.from({ length: 30 }, (_, index) => topicNote(`lab-${30 - index}`, '測試'))
+  const { app, router } = await open('/topics')
+  // 數字依大小排序，lab-2 在 lab-10 之前。
+  expect(span(app)).toEqual(['lab-1', 'lab-25', 25])
+  expect(topicCount(app)).toBe('共 30 筆登錄，目前是第 1–25 筆')
+  await app.get('#topic-order').setValue('descending')
+  await app.get('#topic-query').setValue('lab')
+  await router.push('/settings')
+  await router.push('/topics')
+  await settle()
+  expect(app.get<HTMLInputElement>('#topic-query').element.value).toBe('lab')
+  expect(span(app)).toEqual(['lab-30', 'lab-6', 25])
+
+  await app.get('button[aria-keyshortcuts]').trigger('click')
+  await settle()
+  const field = document.querySelector<HTMLInputElement>('[role=combobox]')!
+  field.value = 'lab-3'
+  field.dispatchEvent(new Event('input'))
+  await settle()
+  ;[...document.querySelectorAll<HTMLElement>('[role=option]')].find((option) => option.textContent!.trim() === 'lab-3')!.click()
+  await settle()
+  expect(app.get<HTMLInputElement>('#topic-query').element.value).toBe('')
+  expect(span(app)).toEqual(['lab-5', 'lab-1', 5])
+  expect((document.activeElement as HTMLElement).dataset.name).toBe('lab-3')
+})
+
+test('十筆以內不顯示分頁', async () => {
+  useFakeServer({ authenticated: true })
+  const { app } = await open('/accounts')
+  expect(pager(app)).toBe('')
+  expect(app.text()).toContain('共 3 個帳號')
+  expect(app.text()).not.toContain('目前是第')
 })

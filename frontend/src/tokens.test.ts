@@ -51,7 +51,7 @@ test('從帳號頁進入，管理員帳號沒有入口', async () => {
 
 test('清單顯示遮罩、到期與最近使用，並列出停用的操作與人工步驟', async () => {
   const { app } = await openTokens()
-  const rows = app.findAll('main li').map((row) => row.text().replace(/\s+/g, ' '))
+  const rows = app.findAll('main ul li').map((row) => row.text().replace(/\s+/g, ' '))
 
   expect(rows[0]).toMatch(/nas-backup ?tk_…wxyz ?不到期 ?最近使用：2026\/12\/24 09:00/)
   expect(rows[1]).toMatch(/沒有填寫用途 ?tk_…1234 ?2027\/3\/1 08:00 到期 ?最近使用：沒有紀錄/)
@@ -64,7 +64,7 @@ test('已經到期的 Token 會標明', async () => {
   server.content[path].tokens.lastValue![1]!.expiresAt = '2020-01-01T00:00:00Z'
   const { app } = await open('/accounts/ups/tokens')
 
-  expect(app.findAll('main li')[1]!.text()).toMatch(/已在 2020\/1\/1\s08:00 到期/)
+  expect(app.findAll('main ul li')[1]!.text()).toMatch(/已在 2020\/1\/1\s08:00 到期/)
 })
 
 test('明文只顯示到關閉為止，之後畫面與瀏覽器儲存都找不到', async () => {
@@ -194,7 +194,7 @@ test('設定檔維護的帳號只能查看', async () => {
   server.content[path].user!.provisioned = true
   const { app } = await open('/accounts/ups/tokens')
 
-  expect(app.findAll('main button').map((button) => button.text())).toEqual(['重新整理'])
+  expect(app.findAll('main button').map((button) => button.text())).toEqual(['重新整理', '改看相對時間'])
   expect(app.get('main').text()).toContain('請修改設定檔')
 })
 

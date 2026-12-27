@@ -58,12 +58,30 @@ export const test = base.extend<{ consoleErrors: string[]; isolatedAdmin: string
 
 /** 只用鍵盤移到目標，途中每個焦點都必須看得見且沒有被遮住。 */
 export async function tabTo(page: Page, target: Locator) {
-  for (let i = 0; i < 15; i++) {
+  for (let i = 0; i < 25; i++) {
     await page.keyboard.press('Tab')
     await expectFocusVisible(page)
     if (await target.evaluate((element) => element === document.activeElement)) return
   }
   throw new Error('以 Tab 鍵移動不到目標')
+}
+
+/** 從主要導覽前往頁面。窄螢幕要先開啟選單。 */
+export async function visit(page: Page, name: string) {
+  const menu = page.getByRole('button', { name: '選單', exact: true })
+  if (await menu.isVisible()) await menu.click()
+  await page.getByRole('navigation', { name: '主要功能' }).getByRole('link', { name, exact: true }).click()
+}
+
+/** 取得登出按鈕。窄螢幕的登出放在選單內，以鍵盤先開啟選單。 */
+export async function openSignOut(page: Page) {
+  const menu = page.getByRole('button', { name: '選單', exact: true })
+  if (await menu.isVisible()) {
+    await tabTo(page, menu)
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('dialog', { name: '選單' })).toBeVisible()
+  }
+  return page.getByRole('button', { name: '登出' })
 }
 
 /** 焦點框夠粗、完整位於畫面內，且元素中心沒有被其他內容蓋住。 */

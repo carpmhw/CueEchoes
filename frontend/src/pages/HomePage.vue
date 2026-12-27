@@ -2,13 +2,17 @@
 import { computed, ref, useTemplateRef } from 'vue'
 import { actions, outcomes } from '@/audit'
 import CapabilityGroup from '@/components/CapabilityGroup.vue'
+import CopyButton from '@/components/CopyButton.vue'
 import ExpiringTokens from '@/components/ExpiringTokens.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StateMark from '@/components/StateMark.vue'
 import { Button } from '@/components/ui/button'
 import { useFetched } from '@/fetched'
-import { advice, formatDate, formatTime, type Capability, type Dashboard, type Reading, type Status } from '@/ntfy'
+import { advice, formatDate, type Capability, type Dashboard, type Reading, type Status } from '@/ntfy'
 import { request } from '@/session'
+import { useTime } from '@/workspace'
+
+const showTime = useTime()
 
 // 三項各自讀取：ntfy 逾時時仍看得到本機的待辦，本機查詢失敗也不會藏起連線診斷。
 const { data: local, problem: localProblem, pending: localPending, reload: reloadLocal } = useFetched(() => request<Dashboard>('GET', '/api/dashboard'))
@@ -36,7 +40,7 @@ const counts = computed(() => [
 ].map((row) => ({
   ...row,
   shown: localProblem.value ? '無法取得' : row.value ?? '正在讀取…',
-  previous: localProblem.value && local.value ? `上次統計 ${formatTime(local.value.observedAt)}，當時是 ${row.value}` : '',
+  previous: localProblem.value && local.value ? `上次統計 ${showTime(local.value.observedAt)}，當時是 ${row.value}` : '',
 })))
 
 const shortcuts = computed(() => [
@@ -106,7 +110,7 @@ function isCurrent(reading: Reading<unknown>) {
 
   <section id="local-summary" class="mb-10" aria-labelledby="local-heading">
     <h2 id="local-heading" class="text-lg font-bold">需要處理的事</h2>
-    <p class="mb-3 text-muted-foreground tabular-nums">後台自己的紀錄，ntfy 離線時也能查看。<template v-if="local && !localProblem">統計時間 {{ formatTime(local.observedAt) }}</template></p>
+    <p class="mb-3 text-muted-foreground tabular-nums">後台自己的紀錄，ntfy 離線時也能查看。<template v-if="local && !localProblem">統計時間 {{ showTime(local.observedAt) }}</template></p>
     <dl>
       <div v-for="item in counts" :key="item.label" class="grid gap-x-4 border-t py-3 last:border-b sm:grid-cols-[8rem_1fr]">
         <dt class="text-muted-foreground">{{ item.label }}</dt>
@@ -123,15 +127,16 @@ function isCurrent(reading: Reading<unknown>) {
 
     <template v-if="local">
       <h3 class="mt-6 font-bold">最近的操作</h3>
-      <p v-if="localProblem" class="tabular-nums">以下是 {{ formatTime(local.observedAt) }} 讀到的內容，可能已有新的操作。</p>
+      <p v-if="localProblem" class="tabular-nums">以下是 {{ showTime(local.observedAt) }} 讀到的內容，可能已有新的操作。</p>
       <p v-if="local.recent.length === 0">還沒有任何操作。</p>
       <ul v-else class="mt-1.5">
         <li v-for="entry in local.recent" :key="`${entry.trackingId} ${entry.startedAt}`" class="flex flex-wrap items-center gap-x-4 border-t py-2 last:border-b">
           <span class="min-w-[min(12rem,100%)] flex-1 wrap-anywhere">{{ actions[entry.action] ?? entry.action }}</span>
           <span class="flex items-center gap-2"><StateMark :tone="outcomes[entry.outcome].tone" />{{ outcomes[entry.outcome].label }}</span>
           <span class="w-full text-muted-foreground tabular-nums">
-            <time :datetime="entry.startedAt">{{ formatTime(entry.startedAt) }}</time>
+            <time :datetime="entry.startedAt">{{ showTime(entry.startedAt) }}</time>
             <span class="ml-3">追蹤碼 <span class="font-mono" translate="no">{{ entry.trackingId }}</span></span>
+            <CopyButton label="追蹤碼" :text="entry.trackingId" class="ml-2" />
           </span>
         </li>
       </ul>
@@ -170,7 +175,7 @@ function isCurrent(reading: Reading<unknown>) {
     <h2 id="status-heading" class="text-lg font-bold">ntfy 狀態</h2>
     <p v-if="!status && statusPending">正在讀取…</p>
     <template v-else>
-      <p v-if="status && !statusProblem" class="mb-3 text-muted-foreground tabular-nums">查詢時間 {{ formatTime(status.observedAt) }}</p>
+      <p v-if="status && !statusProblem" class="mb-3 text-muted-foreground tabular-nums">查詢時間 {{ showTime(status.observedAt) }}</p>
       <div class="mt-3 rounded-md border bg-card p-4 md:p-5">
         <h3 class="flex items-center gap-2.5 text-xl font-bold">
           <StateMark :tone="summary.tone" class="size-5" />
@@ -190,9 +195,9 @@ function isCurrent(reading: Reading<unknown>) {
                 <StateMark :tone="item.tone" />
                 {{ item.current ? item.value : '無法取得' }}
               </p>
-              <p v-if="item.reading.reason && !statusProblem">{{ item.reading.reason }}</p>
+              <p v-if="item.reading.reason && !statusProblem" class="wrap-anywhere">{{ item.reading.reason }}</p>
               <p v-if="!item.current && item.reading.lastSuccessAt" class="text-muted-foreground tabular-nums">
-                上次成功 {{ formatTime(item.reading.lastSuccessAt) }}<template v-if="item.value">，當時是 {{ item.value }}</template>
+                上次成功 {{ showTime(item.reading.lastSuccessAt) }}<template v-if="item.value">，當時是 {{ item.value }}</template>
               </p>
             </dd>
           </div>
@@ -215,7 +220,7 @@ function isCurrent(reading: Reading<unknown>) {
 
   <section aria-labelledby="maintenance-heading">
     <h2 id="maintenance-heading" class="mb-3 text-lg font-bold">維運資訊</h2>
-    <p v-if="local && localProblem" class="mb-3 tabular-nums">版本與憑證是 {{ formatTime(local.observedAt) }} 讀到的內容，可能已經變更。</p>
+    <p v-if="local && localProblem" class="mb-3 tabular-nums">版本與憑證是 {{ showTime(local.observedAt) }} 讀到的內容，可能已經變更。</p>
     <dl>
       <template v-if="local">
         <div class="grid gap-x-4 border-t py-3 sm:grid-cols-[8rem_1fr]">

@@ -18,6 +18,8 @@ import { session } from './session'
 declare module 'vue-router' {
   interface RouteMeta {
     title?: string
+    /** 子頁所屬的清單，用於麵包屑與標示目前位置。 */
+    parent?: string
   }
 }
 
@@ -33,13 +35,13 @@ export function createAppRouter(history: RouterHistory) {
         children: [
           { path: '', component: HomePage, meta: { title: '總覽' } },
           { path: 'accounts', component: AccountsPage, meta: { title: '帳號' } },
-          { path: 'accounts/:username/tokens', name: 'tokens', component: TokensPage, props: true, meta: { title: '帳號的 Token' } },
+          { path: 'accounts/:username/tokens', name: 'tokens', component: TokensPage, props: true, meta: { title: '帳號的 Token', parent: '/accounts' } },
           { path: 'tokens', component: TokenInventoryPage, meta: { title: 'Token' } },
           { path: 'topics', component: TopicsPage, meta: { title: '主題與規則' } },
           { path: 'permissions', component: PermissionsPage, meta: { title: '權限檢查' } },
           { path: 'test', component: TestPage, meta: { title: '測試通知' } },
           { path: 'audit', component: AuditPage, meta: { title: '操作紀錄' } },
-          { path: 'audit/:id(\\d+)', component: AuditDetailPage, meta: { title: '操作詳情' } },
+          { path: 'audit/:id(\\d+)', component: AuditDetailPage, meta: { title: '操作詳情', parent: '/audit' } },
           { path: 'settings', component: SettingsPage, meta: { title: '設定' } },
         ],
       },
@@ -54,7 +56,9 @@ export function createAppRouter(history: RouterHistory) {
     return session.authenticated || { name: 'login', query: to.path === '/' ? {} : { redirect: to.fullPath } }
   })
 
-  router.afterEach(async (to, from) => {
+  router.afterEach(async (to, from, failure) => {
+    // 取消離開時仍在原頁，標題與焦點都不變。
+    if (failure) return
     document.title = `${to.meta.title} | CueEchoes`
     // 首次開啟時由瀏覽器決定焦點；登入頁會自行把焦點放在密碼欄。
     if (from.matched.length === 0 || to.name === 'login') return

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { describeError } from '@/api'
 import ManualSteps from '@/components/ManualSteps.vue'
@@ -9,10 +9,12 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useFetched } from '@/fetched'
-import { advice, formatDate, formatTime } from '@/ntfy'
+import { advice, formatDate } from '@/ntfy'
 import { request } from '@/session'
 import { expiringTokens, fetchTokenInventory, reminderDays, type TokenInventory } from '@/tokenInventory'
+import { useTime, useUnsaved } from '@/workspace'
 
+const showTime = useTime()
 type Item = TokenInventory['items'][number]
 
 const day = 86_400_000
@@ -23,7 +25,7 @@ const { data, problem, pending, reload } = useFetched(fetchTokenInventory)
 const days = computed(() => reminderDays.find((option) => route.query.days === String(option)))
 const shown = computed(() => days.value ? expiringTokens(data.value!, days.value) : data.value!.items)
 const filters = computed(() => [
-  { days: undefined, label: '全部', count: data.value!.items.length, to: '/tokens' },
+  { days: undefined, label: data.value!.state === 'partial' ? '已查到的' : '全部', count: data.value!.items.length, to: '/tokens' },
   ...reminderDays.map((option) => ({ days: option, label: `${option} 天內`, count: data.value!.counts[option], to: `/tokens?days=${option}` })),
 ])
 /** 部分帳號沒有查到時，任何數量前面都要先說明範圍。 */
@@ -55,18 +57,30 @@ const draft = ref('')
 const saving = ref(false)
 const noteProblem = ref('')
 const message = ref('')
+let original = ''
+const confirmDiscard = useUnsaved(() => !saving.value && draft.value !== original, () => document.getElementById('token-note')?.closest('form'))
 let opener: HTMLElement | undefined
+// 切換篩選前已經確認過，畫面上的表單不留到下次出現。儲存途中，或失敗時已被篩掉而沒看到的，要留著讓人回來處理。
+watch(days, () => {
+  if (!saving.value && document.getElementById('token-note')) editing.value = ''
+})
 
-/** 展開或收起一枚的備註表單。等待儲存時不切換，否則結果會套用到另一枚的表單。 */
+/** 展開或收起一枚的備註表單，有修改過的內容時先確認。等待儲存時不切換，否則結果會套用到另一枚的表單。 */
 async function toggle(item: Item, event: MouseEvent) {
-  if (saving.value) return
+  const button = event.currentTarget as HTMLElement
+  if (saving.value || !await confirmDiscard()) return
   if (editing.value === keyOf(item)) return close()
-  opener = event.currentTarget as HTMLElement
+  opener = button
   editing.value = keyOf(item)
-  draft.value = item.note ?? ''
+  draft.value = original = item.note ?? ''
   noteProblem.value = message.value = ''
   await nextTick()
   document.getElementById('token-note')?.focus()
+}
+
+/** 按下取消，有修改過的內容時先確認。 */
+async function cancel() {
+  if (!saving.value && await confirmDiscard()) close()
 }
 
 /** 收起表單並把焦點還給原本的按鈕。 */
@@ -100,7 +114,7 @@ async function save(item: Item) {
 </script>
 
 <template>
-  <PageHeader title="Token" :pending="pending" :problem="problem" :time="data && `查詢時間 ${formatTime(data.asOf)}`" @reload="reload" />
+  <PageHeader title="Token" :pending="pending" :problem="problem" :time="data && `查詢時間 ${showTime(data.asOf)}`" @reload="reload" />
   <p class="mb-4">所有一般帳號的 Token。快到期的項目只會列在這裡，後台不會發送提醒，也不會自動換發或撤銷，請定期進來查看。</p>
 
   <template v-if="data">
@@ -172,7 +186,7 @@ async function save(item: Item) {
             <p v-if="noteProblem" role="alert" class="text-destructive">{{ noteProblem }}</p>
             <div class="flex flex-wrap gap-2">
               <Button type="submit" :aria-disabled="saving">{{ saving ? '正在儲存…' : '儲存備註' }}</Button>
-              <Button type="button" variant="outline" :aria-disabled="saving" @click="saving || close()">取消</Button>
+              <Button type="button" variant="outline" :aria-disabled="saving" @click="cancel">取消</Button>
             </div>
           </form>
         </li>

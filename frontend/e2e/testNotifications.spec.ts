@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { expectAccessible, tabTo, test } from './fixtures'
+import { expectAccessible, tabTo, test, visit } from './fixtures'
 
 test.beforeEach(async ({ page, context, signedIn, ntfy }) => {
   ntfy.reset()
@@ -11,7 +11,7 @@ test.beforeEach(async ({ page, context, signedIn, ntfy }) => {
 test('只用鍵盤發送測試，收到與沒收到分開顯示', async ({ page, ntfy }, info) => {
   const shot = (name: string) => page.screenshot({ path: `../artifacts/e2e/${info.project.name}-測試通知-${name}.png`, fullPage: true })
   await page.goto('/')
-  await page.getByRole('link', { name: '測試通知', exact: true }).click()
+  await visit(page, '測試通知')
   await expect(page.getByRole('heading', { level: 1, name: '測試通知' })).toBeFocused()
   await tabTo(page, page.getByRole('radio', { name: 'lab-alerts' }))
   await page.keyboard.press('ArrowDown')
@@ -23,7 +23,7 @@ test('只用鍵盤發送測試，收到與沒收到分開顯示', async ({ page,
   await expect(page.getByText('已收到相同的測試碼')).toBeVisible()
   await expectAccessible(page)
   await shot('收到')
-  const code = await page.getByText(/^測試碼 /).locator('span').innerText()
+  const code = await page.getByText(/^測試碼 /).getByRole('link').innerText()
 
   ntfy.delivering = false
   await page.getByRole('button', { name: '發送測試' }).click()
@@ -36,7 +36,7 @@ test('只用鍵盤發送測試，收到與沒收到分開顯示', async ({ page,
   await shot('沒收到')
   expect(ntfy.writes).toEqual(['POST /', 'POST /'])
 
-  await page.getByRole('link', { name: '操作紀錄' }).click()
+  await visit(page, '操作紀錄')
   const entries = page.getByRole('main').getByRole('listitem')
   await expect(entries.nth(0)).toContainText('未驗證送達')
   await expect(entries.nth(1)).toContainText(code)

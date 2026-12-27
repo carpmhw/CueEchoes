@@ -1,17 +1,23 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, reactive, ref, toRefs, useTemplateRef } from 'vue'
 import { describeError } from '@/api'
+import CopyButton from '@/components/CopyButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import ListOrder from '@/components/ListOrder.vue'
+import ListPager from '@/components/ListPager.vue'
 import ReadingNotice from '@/components/ReadingNotice.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useFetched } from '@/fetched'
+import { useList } from '@/list'
 import { describePermission, formatTime, importances, type Snapshot, type TopicNote } from '@/ntfy'
 import { request } from '@/session'
+import { useArrival, useTime, useUnsaved, useWorkspace } from '@/workspace'
 
+const showTime = useTime()
 // 分開讀取：ntfy 沒有回應時，本機的主題說明仍能立即顯示與修改。
-const { data: topics, problem: topicsProblem, pending: topicsPending, reload: reloadTopics } = useFetched(() => request<TopicNote[]>('GET', '/api/topics'))
+const { data: topics, problem: topicsProblem, pending: topicsPending, readAt: topicsReadAt, reload: reloadTopics } = useFetched(() => request<TopicNote[]>('GET', '/api/topics'))
 // /api/acl 不含版本狀態，改讀同一次觀測的完整結果，才知道規則是否來自驗證過的版本。
 const { data: snapshot, problem: accessProblem, pending, reload: reloadAccess } = useFetched(() => request<Snapshot>('GET', '/api/accounts'))
 const access = computed(() => snapshot.value?.access)
@@ -24,6 +30,8 @@ const blank = {
   tags: '', publishers: '', subscribers: '', editing: false,
 }
 const draft = reactive({ ...blank })
+/** 表單開始編輯時的內容，與 draft 不同才算修改過。 */
+let original = { ...blank }
 const textFields = [
   { key: 'serviceName', id: 'topic-service', label: '服務名稱', maximum: 100 },
   { key: 'category', id: 'topic-category', label: '分類', maximum: 50 },
@@ -35,12 +43,16 @@ const listFields = [
   { key: 'subscribers', label: '訂閱帳號', help: '每行一個帳號名稱，最多 50 個。' },
 ] as const
 const saving = ref(false)
+/** 這份表單正在送出。移除與復原也會佔用 saving，但那時表單仍有未送出的內容。 */
+let submitting = false
+const confirmDiscard = useUnsaved(() => !submitting && Object.entries(original).some(([key, value]) => draft[key as keyof typeof draft] !== value), () => form.value)
 const formProblem = ref('')
 const message = ref('')
 const removed = ref<TopicNote>()
 
-/** 只篩選畫面上的清單；總數與重名檢查一律使用完整資料。搜尋文字不送往後台，也不寫入網址。 */
-const query = ref('')
+/** 只篩選畫面上的清單；總數與重名檢查一律使用完整資料。搜尋文字只留在這次登入的記憶體，不送往後台，也不寫入網址。 */
+const conditions = useWorkspace().topics
+const { query } = toRefs(conditions)
 const matches = computed(() => {
   const keyword = query.value.trim().toLowerCase()
   return topics.value?.filter((topic) => [
@@ -48,10 +60,17 @@ const matches = computed(() => {
     topic.importance, topic.importance && importances[topic.importance], ...topic.tags, ...topic.publishers, ...topic.subscribers,
   ].some((text) => text.toLowerCase().includes(keyword))) ?? []
 })
+const { shown, pages, page, range, total, reveal, turn } = useList(conditions, () => matches.value, (topic) => topic.name)
+const notice = useArrival('/topics', {
+  pending: topicsPending, reload: reloadTopics, reveal,
+  clear: () => { conditions.query = '' },
+  isCurrent: () => !topicsProblem.value,
+})
 const count = computed(() => {
-  if (topicsProblem.value) return topics.value ? '登錄數無法取得，以下是上次讀到的內容' : '登錄數無法取得'
+  // 這裡會自動朗讀，因此固定用完整時間，不隨相對時間更新。
+  if (topicsProblem.value) return topics.value ? `登錄數無法取得，以下是 ${formatTime(topicsReadAt.value)} 讀到的內容` : '登錄數無法取得'
   if (!topics.value) return '正在讀取登錄…'
-  return query.value.trim() ? `符合 ${matches.value.length} 筆，共 ${topics.value.length} 筆登錄` : `共 ${topics.value.length} 筆登錄`
+  return `${query.value.trim() ? `符合 ${total.value} 筆，` : ''}共 ${topics.value.length} 筆登錄${range.value && `，目前是第 ${range.value} 筆`}`
 })
 
 /**
@@ -87,15 +106,28 @@ async function focusField(id: string) {
 
 /** 清空表單，回到登錄新主題的狀態。 */
 function resetDraft() {
-  Object.assign(draft, blank)
+  original = { ...blank }
+  Object.assign(draft, original)
   formProblem.value = ''
 }
 
-/** 沿用同一份表單修改，名稱固定不變。陣列轉成文字後再編輯，取消時不會動到清單。 */
-function edit(topic: TopicNote) {
-  Object.assign(draft, {
+/** 主動放棄修改，有內容會遺失時先確認。等待結果時不處理，失敗後才能接著修改。 */
+async function cancelEdit() {
+  if (saving.value || !await confirmDiscard()) return
+  resetDraft()
+  await focusField('#topic-name')
+}
+
+/**
+ * 沿用同一份表單修改，名稱固定不變，因此先確認能否捨棄目前的內容。陣列轉成文字後再編輯，取消時不會動到清單。
+ * 等待結果時不切換，否則完成後會清掉另一筆的內容。
+ */
+async function edit(topic: TopicNote) {
+  if (saving.value || !await confirmDiscard()) return
+  original = {
     ...topic, tags: topic.tags.join('\n'), publishers: topic.publishers.join('\n'), subscribers: topic.subscribers.join('\n'), editing: true,
-  })
+  }
+  Object.assign(draft, original)
   formProblem.value = ''
   void focusField('#topic-description')
 }
@@ -111,9 +143,10 @@ async function change(action: () => Promise<unknown>, done: string) {
   if (!removed.value) message.value = ''
   try {
     await action()
+    // 清單更新後才說完成：在那之前其他按鈕還不會有反應。
+    await reloadTopics()
     removed.value = undefined
     message.value = done
-    await reloadTopics()
     return true
   } catch (error) {
     formProblem.value = describeError(error)
@@ -137,7 +170,10 @@ async function submit() {
   }
   const { editing, ...fields } = draft
   const topic = { ...fields, tags: lines(fields.tags), publishers: lines(fields.publishers), subscribers: lines(fields.subscribers) }
+  if (saving.value) return
+  submitting = true
   const saved = await change(() => save(topic), editing ? `已更新「${topic.name}」。` : `已登錄「${topic.name}」。`)
+  submitting = false
   if (!saved) return
   resetDraft()
   await focusField('#topic-name')
@@ -145,8 +181,9 @@ async function submit() {
 
 /** 只刪除後台的登錄，可以復原，因此不另外詢問。原本的按鈕會消失，焦點移到復原。 */
 async function remove(topic: TopicNote) {
+  if (draft.editing && draft.name === topic.name && !await confirmDiscard()) return
   if (!await change(() => request('DELETE', `/api/topics/${encodeURIComponent(topic.name)}`), `已移除「${topic.name}」。`)) return
-  if (draft.name === topic.name) resetDraft()
+  if (draft.editing && draft.name === topic.name) resetDraft()
   await offerUndo(topic)
 }
 
@@ -166,17 +203,21 @@ async function restore(topic: TopicNote) {
 </script>
 
 <template>
-  <PageHeader title="主題與規則" :pending="pending" :problem="topicsProblem || accessProblem" :time="access?.lastSuccessAt ? `資料時間 ${formatTime(access.lastSuccessAt)}` : undefined" @reload="reloadTopics(); reloadAccess()" />
+  <PageHeader title="主題與規則" :pending="pending" :problem="topicsProblem || accessProblem" :time="access?.lastSuccessAt ? `資料時間 ${showTime(access.lastSuccessAt)}` : undefined" @reload="reloadTopics(); reloadAccess()" />
+  <p role="status" class="not-empty:mb-4 wrap-anywhere">{{ notice }}</p>
   <section class="mb-10" aria-labelledby="topics-heading">
     <h2 id="topics-heading" class="text-lg font-bold">已登錄的主題</h2>
     <p>你自己記下的主題用途，只存在後台。ntfy 不提供主題清單，因此這裡不是所有使用中的主題。</p>
     <p class="mb-3">發送與訂閱帳號只是預期用途，不代表帳號存在、實際訂閱或已獲授權。</p>
 
-    <search v-if="topics" class="mb-3 grid gap-1.5">
-      <Label for="topic-query">搜尋登錄</Label>
-      <Input id="topic-query" v-model="query" type="search" name="query" autocomplete="off" autocapitalize="off" spellcheck="false" />
+    <search v-if="topics" class="mb-3 flex flex-wrap gap-x-4 gap-y-3">
+      <div class="grid min-w-[min(12rem,100%)] flex-1 gap-1.5">
+        <Label for="topic-query">搜尋登錄</Label>
+        <Input id="topic-query" v-model="query" type="search" name="query" autocomplete="off" autocapitalize="off" spellcheck="false" />
+      </div>
+      <ListOrder id="topic-order" v-model="conditions.order" />
     </search>
-    <p id="topic-count" role="status" class="mb-2 text-muted-foreground tabular-nums">{{ count }}</p>
+    <p id="topic-count" role="status" tabindex="-1" class="mb-2 w-fit text-muted-foreground tabular-nums">{{ count }}</p>
 
     <div role="status">
       <p v-if="message" class="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -187,14 +228,15 @@ async function restore(topic: TopicNote) {
 
     <template v-if="topics">
       <p v-if="topics.length === 0" class="mb-4 text-muted-foreground">還沒有登錄任何主題。</p>
-      <p v-else-if="matches.length === 0" class="mb-4">查無符合的登錄，請調整搜尋文字。</p>
+      <p v-else-if="total === 0" class="mb-4">查無符合的登錄，請調整搜尋文字。</p>
       <ul v-else class="mb-5">
-        <li v-for="topic in matches" :key="topic.name" data-topic class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t py-2.5 last:border-b">
+        <li v-for="topic in shown" :key="topic.name" data-topic :data-name="topic.name" tabindex="-1" class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t py-2.5 last:border-b">
           <div class="min-w-[min(10rem,100%)] flex-1">
             <p class="font-mono font-bold wrap-anywhere" translate="no">{{ topic.name }}</p>
             <p class="wrap-anywhere">{{ topic.description }}</p>
           </div>
-          <div class="flex gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <CopyButton label="主題" :text="topic.name" />
             <Button variant="outline" size="sm" :aria-label="`編輯 ${topic.name}`" @click="edit(topic)">編輯</Button>
             <Button variant="outline" size="sm" :aria-label="`移除 ${topic.name}`" @click="remove(topic)">移除</Button>
           </div>
@@ -212,6 +254,7 @@ async function restore(topic: TopicNote) {
           </dl>
         </li>
       </ul>
+      <ListPager v-model:size="conditions.size" label="登錄" :total="total" :page="page" :pages="pages" @turn="turn($event, 'topic-count')" />
     </template>
 
     <form v-if="topics" ref="form" class="grid gap-3 rounded-md border bg-card p-4" aria-labelledby="topic-form-heading" @submit.prevent="submit">
@@ -253,7 +296,7 @@ async function restore(topic: TopicNote) {
       <p v-if="formProblem" role="alert" class="text-destructive">{{ formProblem }}</p>
       <div class="flex flex-wrap gap-2">
         <Button type="submit" :aria-disabled="saving">{{ draft.editing ? '儲存修改' : '登錄' }}</Button>
-        <Button v-if="draft.editing" type="button" variant="outline" @click="resetDraft(); focusField('#topic-name')">取消修改</Button>
+        <Button v-if="draft.editing" type="button" variant="outline" :aria-disabled="saving" @click="cancelEdit">取消修改</Button>
       </div>
     </form>
   </section>

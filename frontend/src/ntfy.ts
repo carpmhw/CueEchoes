@@ -138,11 +138,20 @@ export const describePermission = (permission: string) => permissions[permission
 export const describeRole = (role: string) => roles[role] ?? role
 
 const clock = new Intl.DateTimeFormat('zh-TW', {
-  timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  timeZone: 'Asia/Taipei', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZoneName: 'shortOffset',
 })
 
-/** 固定以台北時間顯示，不受瀏覽器所在時區影響。 */
+/** 含時區的完整時間。固定以台北時間顯示，不受瀏覽器所在時區影響。 */
 export const formatTime = (time: string) => clock.format(new Date(time))
+
+/** 以本機時鐘換算經過多久，捨去不滿的單位。時間晚於本機時鐘時代表兩邊沒有對時，改列完整時間。 */
+export function formatElapsed(time: string, now: number) {
+  const minutes = Math.floor((now - Date.parse(time)) / 60_000)
+  if (minutes < -1) return formatTime(time)
+  if (minutes < 1) return '不到 1 分鐘前'
+  if (minutes < 60) return `${minutes} 分鐘前`
+  return minutes < 1440 ? `${Math.floor(minutes / 60)} 小時前` : `${Math.floor(minutes / 1440)} 天前`
+}
 
 const calendar = new Intl.DateTimeFormat('zh-TW', {
   timeZone: 'Asia/Taipei', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
