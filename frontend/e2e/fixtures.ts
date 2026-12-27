@@ -12,7 +12,7 @@ export const test = base.extend<{ consoleErrors: string[]; isolatedAdmin: string
   // 改密會清掉整個程序的票證。沿用臨時部署腳本，由 Kestrel 配置空閒埠。
   isolatedAdmin: async ({}, use) => {
     const server = spawn('bash', ['e2e/serve.sh'], {
-      env: { ...process.env, E2E_PORT: '0', CUEECHOES_LAB_RUN: `${process.env.CUEECHOES_LAB_RUN}-password` },
+      env: { ...process.env, E2E_PORT: '0', E2E_WRITES: 'false', CUEECHOES_LAB_RUN: `${process.env.CUEECHOES_LAB_RUN}-password` },
       stdio: ['ignore', 'pipe', 'inherit'],
     })
     const stopped = once(server, 'exit')

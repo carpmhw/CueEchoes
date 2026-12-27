@@ -6,6 +6,7 @@ RUN npm ci --no-audit --no-fund
 COPY frontend ./
 # 型別檢查包含測試，其中一項會讀取後端的能力清單。
 COPY backend/CueEchoes.Api/Ntfy/capabilities /src/backend/CueEchoes.Api/Ntfy/capabilities
+COPY tests/contract/permission-cases.json /src/tests/contract/permission-cases.json
 RUN npm run build
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0-alpine@sha256:044eb0d119adb0b9f8a2a9ad039742d61aa70ff17a8e9d67648464250da0193e AS backend

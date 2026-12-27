@@ -114,6 +114,7 @@ function check() {
         </label>
       </fieldset>
       <p role="status">
+        <template v-if="effective === null">多條規則同順位，無法確認變更後的權限。</template>
         <template v-if="overridden">
           <strong>這條規則可能不會生效。</strong>萬用規則 <span class="font-mono wrap-anywhere" translate="no">{{ effective!.topic }}</span> 會優先，實際權限會是{{ describePermission(effective!.permission) }}。萬用規則要在 ntfy 主機上修改。
         </template>
@@ -125,6 +126,7 @@ function check() {
       <p v-if="effective">
         移除後改為套用{{ effective.username === '*' ? '所有人的' : '' }}規則 <span class="font-mono wrap-anywhere" translate="no">{{ effective.topic }}</span>：<strong>{{ describePermission(effective.permission) }}</strong>。
       </p>
+      <p v-else-if="effective === null">移除後多條規則同順位，無法確認生效權限。</p>
       <p v-else>移除後沒有其他規則符合，改為套用預設權限：<strong>{{ describePermission(access!.defaultAccess) }}</strong>。</p>
     </template>
 

@@ -4,6 +4,7 @@
 !backend/Directory.Build.props
 !backend/CueEchoes.Api
 !frontend
+!tests/contract/permission-cases.json
 **/bin
 **/obj
 **/node_modules

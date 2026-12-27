@@ -84,6 +84,7 @@ export function useFakeServer({ authenticated = false } = {}) {
     changes: [] as { call: string; body: unknown }[],
     /** 儲存主題說明時失敗。 */
     rejectSave: false,
+    topicsUnavailable: false,
     /** 拒絕儲存 Token 備註的回應；函式可以直接丟出例外來模擬斷線。 */
     rejectNote: undefined as (() => Response) | undefined,
     generation: 1,
@@ -126,9 +127,11 @@ export function useFakeServer({ authenticated = false } = {}) {
     }
     // 內容在收到請求時就決定，之後才放行的回應會是舊資料。
     const content = path === '/api/accounts'
-      ? { users: server.content['/api/users'], access: server.content['/api/acl'], capabilities: server.content['/api/capabilities'] }
+      ? { users: server.content['/api/users'], access: server.content['/api/acl'], capabilities: server.content['/api/capabilities'],
+        observedAt: server.content['/api/status'].observedAt, upstreamVersion: server.content['/api/status'].version }
       : server.content[path as keyof typeof server.content] ?? { ok: true }
     if (server.holdPath ? path === server.holdPath : true) await server.hold
+    if (path === '/api/topics' && server.topicsUnavailable) return problem(503)
     if (path.startsWith('/api/topics/')) {
       if (init.method === 'PUT' && server.rejectSave) return problem(500)
       const name = decodeURIComponent(path.slice('/api/topics/'.length))
