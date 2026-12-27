@@ -11,6 +11,12 @@ public sealed record AuditTarget(string Username, string? Topic = null, string? 
 /// <summary>一頁紀錄，由新到舊。Next 是下一頁的起點，沒有更多時為 null。</summary>
 public sealed record AuditPage(IReadOnlyList<AuditEntry> Entries, long? Next, int RetentionDays);
 
+/// <summary>總覽列出的一筆操作，只夠辨識與前往紀錄；操作者、對象與 Token 用途留在操作紀錄頁。</summary>
+public sealed record RecentAction(string Action, DateTimeOffset StartedAt, AuditOutcome Outcome, string TrackingId);
+
+/// <summary>總覽使用的操作紀錄摘要。</summary>
+public sealed record AuditSummary(int UnresolvedCount, int Failed24h, IReadOnlyList<RecentAction> Recent);
+
 /// <summary>
 /// 上游異動各自獨立寫入；本機改密的結案則須加入密碼交易。
 /// </summary>
@@ -147,6 +153,18 @@ public sealed class AuditLog(IDbContextFactory<AdminDbContext> databases, IConfi
     {
         await using var db = await databases.CreateDbContextAsync();
         return await Rows(db, now).CountAsync(r => r.Unresolved);
+    }
+
+    /// <summary>由資料庫計數，不從第一頁估算。沿用清單的保留期判準但不順便清理，開啟總覽不會寫入。</summary>
+    public async Task<AuditSummary> SummarizeAsync(DateTimeOffset now)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        var since = now.AddHours(-24);
+        return new AuditSummary(
+            await CountUnresolvedAsync(now),
+            await Rows(db, now).CountAsync(r => r.Entry.Outcome == AuditOutcome.Failed && r.Entry.StartedAt >= since && r.Entry.StartedAt <= now),
+            await Rows(db, now).OrderByDescending(r => r.Entry.Id).Take(5)
+                .Select(r => new RecentAction(r.Entry.Action, r.Entry.StartedAt, r.Entry.Outcome, r.Entry.TrackingId)).ToListAsync());
     }
 
     // 先篩選再限制筆數，詳情以主鍵定位，不假設追蹤碼唯一。

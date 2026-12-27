@@ -47,7 +47,7 @@ chmod 0644 secrets/cueechoes/*
 **3. 啟動**
 
 ```bash
-docker compose build
+CUEECHOES_VERSION=$(git describe --tags --always --dirty) docker compose build
 docker compose up -d --wait
 docker compose logs cueechoes     # 看到「管理員已建立」後，保存密碼並刪除檔案
 rm secrets/cueechoes/admin-password
@@ -172,6 +172,15 @@ docker compose exec ntfy ntfy token add --label=cueechoes-test cueechoes-receive
 | 管理員密碼 | 在「設定」輸入現用密碼、新密碼及確認。成功後所有裝置均須重新登入。忘記密碼時依下節復原 |
 | Data Protection 金鑰 | 自動輪替。懷疑外洩時停止後台、清空金鑰卷再啟動，自簽憑證也會重新產生 |
 
+總覽的「後台憑證檔」依連線方式顯示。只由 Nginx 提供 TLS、後台沒有套用 `compose.https.yaml` 時，顯示「由代理提供」。套用時只讀取 `CUEECHOES_TLS_CERTIFICATE` 指定的公開憑證，沒有指定時是金鑰卷的自簽憑證，不讀取私鑰，也不檢查連線。它不代表瀏覽器看到的憑證：
+
+- 剛更換檔案時，後台可能還在使用舊憑證。
+- 經由 Nginx 使用時，瀏覽器看到的是 Nginx 的憑證，要在 Nginx 主機查核：
+
+  ```bash
+  openssl x509 -noout -enddate -in <Nginx 的憑證檔>
+  ```
+
 ## 忘記管理員密碼
 
 只有能在部署主機操作本機 Docker 及資料卷的人能復原。限制這些權限與備份的存取。請使用已正常啟動並完成資料庫升級的版本，在 `deploy/` 的互動終端依序執行。腳本依停止容器的 `Database__Path` 選取 `/data` 卷內的資料庫。保留停止的容器，不要執行 `down`、刪庫或清除資料卷。初始化檔無法覆寫既有帳號。
@@ -204,6 +213,12 @@ docker compose up -d --wait cueechoes
 | `SHA256SUMS` | 內容檢查碼 |
 
 - 憑證檔不在備份內，請另外保管。
+- 備份存在主機，後台讀不到，總覽因此不顯示備份時間。在主機進入備份目錄，核對日期與內容：
+
+  ```bash
+  ls -l && sha256sum -c SHA256SUMS
+  ```
+
 - 映像只留在這台主機的 `cueechoes:backup-*` 標籤。要在其他主機回復時，用 `docker save` 一併保存。
 - 刪除舊備份時，一併以 `docker image rm` 刪除對應的標籤。
 - ntfy 的資料要另外備份。
@@ -215,11 +230,13 @@ docker compose up -d --wait cueechoes
 ```bash
 ./data.sh backup ~/cueechoes-before-upgrade --keep-stopped
 git pull
-docker compose build
+CUEECHOES_VERSION=$(git describe --tags --always --dirty) docker compose build
 docker compose up -d --wait
 ```
 
-確認可以登入、總覽正常，而且操作紀錄還在。
+`CUEECHOES_VERSION` 會寫入映像，顯示在總覽的「後台版本」：有標籤時是標籤，否則是提交代號，結尾的 `-dirty` 代表含有未提交的修改。省略時仍可建置，但總覽會顯示「無法辨識」。
+
+確認可以登入、總覽的版本正確，而且操作紀錄還在。
 
 ## 升級失敗時回復
 

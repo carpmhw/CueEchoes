@@ -11,7 +11,7 @@ test.beforeEach(async ({ page, context, signedIn, ntfy }) => {
 test('只用鍵盤發送測試，收到與沒收到分開顯示', async ({ page, ntfy }, info) => {
   const shot = (name: string) => page.screenshot({ path: `../artifacts/e2e/${info.project.name}-測試通知-${name}.png`, fullPage: true })
   await page.goto('/')
-  await page.getByRole('link', { name: '測試通知' }).click()
+  await page.getByRole('link', { name: '測試通知', exact: true }).click()
   await expect(page.getByRole('heading', { level: 1, name: '測試通知' })).toBeFocused()
   await tabTo(page, page.getByRole('radio', { name: 'lab-alerts' }))
   await page.keyboard.press('ArrowDown')

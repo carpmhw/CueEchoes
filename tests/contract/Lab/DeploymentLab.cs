@@ -15,8 +15,13 @@ public sealed class LabImage : IAsyncLifetime
     public string Name { get; } = Environment.GetEnvironmentVariable("CUEECHOES_LAB_IMAGE") is { Length: > 0 } name
         ? name : $"cueechoes-lab:{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6))}";
 
+    /// <summary>建置時指定的版本。使用現成的映像時由 verify-lab.sh 一併告知，沒有告知就代表映像沒有記錄版本。</summary>
+    public string? Version { get; } = Environment.GetEnvironmentVariable("CUEECHOES_VERSION") is { Length: > 0 } version ? version
+        : Environment.GetEnvironmentVariable("CUEECHOES_LAB_IMAGE") is { Length: > 0 } ? null : "lab-build";
+
     /// <summary>建置映像。</summary>
-    public Task InitializeAsync() => provided ? Task.CompletedTask : DeploymentLab.DockerAsync("build", "-q", "-t", Name, LabBase.Root);
+    public Task InitializeAsync() => provided ? Task.CompletedTask
+        : DeploymentLab.DockerAsync("build", "-q", "--build-arg", $"CUEECHOES_VERSION={Version}", "-t", Name, LabBase.Root);
 
     /// <summary>只移除本次建置的標籤。</summary>
     public Task DisposeAsync() => provided ? Task.CompletedTask : DeploymentLab.DockerAsync("image", "rm", Name);
@@ -143,6 +148,15 @@ public sealed class DeploymentLab : LabBase
     {
         await using var runner = new Runner();
         await runner.ExecuteAsync(arguments);
+    }
+
+    /// <summary>以部署手冊的方式指定版本時，Compose 建置映像所用的參數。</summary>
+    public async Task<string?> ReadBuildVersionAsync(string version)
+    {
+        Variables["CUEECHOES_VERSION"] = version;
+        var config = JsonNode.Parse(await ComposeAsync("config", "--format", "json"))!;
+        Variables.Remove("CUEECHOES_VERSION");
+        return (string?)config["services"]!["cueechoes"]!["build"]!["args"]?["CUEECHOES_VERSION"];
     }
 
     /// <summary>操作後台的 Compose 專案。</summary>

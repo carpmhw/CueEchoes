@@ -53,7 +53,7 @@ test('規則不完整與離線時降級，恢復後回到正常', async ({ page,
 
   ntfy.offline = true
   await refreshUntil(page, '無法確認 ntfy 的狀態')
-  await page.getByRole('link', { name: '帳號' }).click()
+  await page.getByRole('link', { name: '帳號', exact: true }).click()
   await expect(page.getByText('可能已經變更')).toBeVisible()
   await expectAccessible(page)
   await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-帳號-離線.png`, fullPage: true })
@@ -61,6 +61,93 @@ test('規則不完整與離線時降級，恢復後回到正常', async ({ page,
   ntfy.reset()
   await refreshUntil(page, `共 ${users.length - 1} 個帳號`)
   await expect(page.getByText('可能已經變更')).toHaveCount(0)
+})
+
+test('總覽的數量與來源頁一致，只用鍵盤開啟各入口且沒有寫入', async ({ page, ntfy }, info) => {
+  // 先留下一筆結果未知的操作：替身收到後不回應，後台等到逾時。
+  ntfy.silent = true
+  const { antiforgeryToken } = await (await page.request.get('/api/session')).json()
+  const headers = { 'X-CSRF-TOKEN': antiforgeryToken }
+  const { trackingId } = await (await page.request.post('/api/users', { headers, data: { username: 'lab-lost', password: 'only-for-this-lab' } })).json()
+  const day = 86_400
+  const now = Math.floor(Date.now() / 1000)
+  ntfy.reset()
+  ntfy.tokens = [now + 5 * day, now + 40 * day, now - day].map((expires, index) => (
+    { username: 'ups', token: `tk_${String(index).repeat(29)}`, label: `lab-${index}`, expires }))
+  const written: string[] = []
+  page.on('request', (request) => request.method() !== 'GET' && written.push(`${request.method()} ${new URL(request.url()).pathname}`))
+  const scans = () => ntfy.requests.filter((request) => request.path.startsWith('/v1/users/tokens')).length
+  const local = page.getByRole('region', { name: '需要處理的事' })
+  /** 只看「待核對」這一列，其他數字剛好相同時才不會誤判。 */
+  const waiting = local.locator('dl > div').filter({ has: page.getByText('待核對', { exact: true }) })
+  const expiring = page.getByRole('region', { name: 'Token 到期提醒' })
+  const shortcuts = page.getByRole('region', { name: '快速入口' })
+
+  await page.goto('/')
+  await refreshUntil(page, '可以查看與修改')
+  const unresolved = (await (await page.request.get('/api/audit?unresolved=true')).json()).entries as { id: number; trackingId: string }[]
+  expect(unresolved.map((entry) => entry.trackingId)).toContain(trackingId)
+  await expect(waiting).toContainText(`${unresolved.length} 筆`)
+  await expect(local.getByRole('listitem').first()).toContainText(trackingId)
+  await expect(page.getByText('請在主機查核備份')).toBeVisible()
+  await expect(page.getByText('即將到期：')).toBeVisible()
+  expect(scans()).toBe(0)
+
+  await page.getByRole('button', { name: '重新整理' }).focus()
+  await tabTo(page, page.getByRole('button', { name: '檢查到期' }))
+  await page.keyboard.press('Enter')
+  await expect(expiring.getByText('1 枚 Token 在 30 天內到期')).toBeVisible()
+  await expect(page.getByRole('button', { name: '重新檢查' })).toBeFocused()
+  expect(scans()).toBe(2)
+  await expectAccessible(page)
+  await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-總覽-待處理.png`, fullPage: true })
+
+  await tabTo(page, expiring.getByRole('link'))
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL('/tokens?days=30')
+  await expect(page.getByRole('main').locator('[data-token]')).toHaveCount(1)
+  await expect(page.locator('[data-token]')).toContainText('lab-0')
+
+  await page.goto('/')
+  await page.getByRole('button', { name: '重新整理' }).focus()
+  await tabTo(page, local.getByRole('link', { name: '查看待核對的操作' }))
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL('/audit?unresolved=true')
+  await expect(page.getByLabel('只看需要核對的項目')).toBeChecked()
+  await expect(page.getByRole('main').getByRole('listitem')).toHaveCount(unresolved.length)
+
+  for (const [name, path, title] of [['建立帳號', '/accounts', '帳號'], ['管理 Token', '/tokens', 'Token'], ['發送測試通知', '/test', '測試通知']] as const) {
+    await page.goto('/')
+    await page.getByRole('button', { name: '檢查到期' }).focus()
+    await tabTo(page, shortcuts.getByRole('link', { name }))
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(path)
+    await expect(page.getByRole('heading', { level: 1, name: title, exact: true })).toBeFocused()
+  }
+  expect(written).toEqual([])
+  expect(ntfy.writes).toEqual([])
+
+  // 核對後總覽少一筆，也不留給後面的測試。
+  const { id } = unresolved.find((entry) => entry.trackingId === trackingId)!
+  expect((await page.request.post(`/api/audit/${id}/review`, { headers, data: { decision: 'notApplied' } })).status()).toBe(201)
+  await page.goto('/')
+  await expect(waiting).toContainText(`${unresolved.length - 1} 筆`)
+  await expect(local.getByRole('listitem').first()).toContainText('未知')
+})
+
+test('ntfy 離線時總覽仍有本機數字，放大文字沒有橫向捲動', async ({ page, ntfy }, info) => {
+  ntfy.offline = true
+  await page.goto('/')
+  await refreshUntil(page, '無法確認 ntfy 的狀態')
+  const local = page.getByRole('region', { name: '需要處理的事' })
+  await expect(local.getByText(/^\d+ 筆$/)).toHaveCount(2)
+  await expect(local.getByText('無法取得')).toHaveCount(0)
+  await page.getByRole('button', { name: '檢查到期' }).click()
+  await expect(page.getByText('無法判定有沒有快到期的 Token')).toBeVisible()
+  await expectAccessible(page)
+  await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-總覽-離線.png`, fullPage: true })
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
 })
 
 test('只用鍵盤搜尋帳號並查看規則', async ({ page }, info) => {

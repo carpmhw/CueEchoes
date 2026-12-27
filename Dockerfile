@@ -17,7 +17,9 @@ COPY backend/CueEchoes.Api/CueEchoes.Api.csproj backend/CueEchoes.Api/packages.l
 RUN dotnet restore backend/CueEchoes.Api --locked-mode
 COPY backend/CueEchoes.Api backend/CueEchoes.Api
 COPY --from=frontend /src/backend/CueEchoes.Api/wwwroot backend/CueEchoes.Api/wwwroot
-RUN dotnet publish backend/CueEchoes.Api --configuration Release --no-restore --output /app -p:UseAppHost=false
+# 顯示在總覽的版本。建置環境沒有 .git，要由外部傳入；沒有傳入時總覽顯示無法辨識。
+ARG CUEECHOES_VERSION=
+RUN dotnet publish backend/CueEchoes.Api --configuration Release --no-restore --output /app -p:UseAppHost=false "-p:InformationalVersion=$CUEECHOES_VERSION"
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine@sha256:9dd98219c969bce690111b002347724bbcb903c4604ec3bd09b452ed640b816a
 WORKDIR /app

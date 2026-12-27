@@ -4,6 +4,9 @@ using System.Security.Cryptography.X509Certificates;
 
 namespace CueEchoes.Api;
 
+/// <summary>後台憑證檔的狀態。External 代表後台沒有自己的憑證，期限只能到代理查核。</summary>
+public enum CertificateState { Available, External, Unavailable }
+
 /// <summary>後台直接提供 HTTPS 時使用的憑證。Kestrel 依設定的路徑載入，這裡只確保檔案可用。</summary>
 public static class ServerCertificate
 {
@@ -43,6 +46,25 @@ public static class ServerCertificate
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or CryptographicException or ArgumentException)
         {
             return $"無法使用 HTTPS 憑證 {path} 與私鑰 {keyPath}：{exception.Message}";
+        }
+    }
+
+    /// <summary>
+    /// 每次重新讀取公開憑證檔，自備憑證更新後不必重新啟動。只讀這一個檔案，不碰私鑰也不連線探測，
+    /// 因此不代表瀏覽器目前看到的憑證。無法讀取時不附原因，錯誤訊息會含檔案路徑。
+    /// </summary>
+    public static (CertificateState State, DateTimeOffset? ExpiresAt) ReadExpiry(IConfiguration configuration)
+    {
+        if (configuration["Kestrel:Endpoints:Https:Certificate:Path"] is not { Length: > 0 } path)
+            return (CertificateState.External, null);
+        try
+        {
+            using var certificate = X509CertificateLoader.LoadCertificateFromFile(path);
+            return (CertificateState.Available, certificate.NotAfter.ToUniversalTime());
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            return (CertificateState.Unavailable, null);
         }
     }
 

@@ -1,5 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json.Nodes;
 using CueEchoes.Api.Ntfy;
 using static CueEchoes.Api.Tests.StubNtfyClient;
@@ -28,6 +31,7 @@ public sealed class OverviewTests : IAsyncLifetime
     [InlineData("/api/users")]
     [InlineData("/api/acl")]
     [InlineData("/api/topics")]
+    [InlineData("/api/dashboard")]
     public async Task 未登入時不查詢上游(string path)
     {
         Assert.Equal(HttpStatusCode.Unauthorized, (await lab.Open().SendAsync("GET", path)).StatusCode);
@@ -172,6 +176,23 @@ public sealed class OverviewTests : IAsyncLifetime
         Assert.False((bool)capabilities.Single(c => (string?)c!["id"] == "tokens.others.list")!["enabled"]!);
     }
 
+    [Theory]
+    [InlineData(false, false, "Writes:CreateToken")]
+    [InlineData(true, true, "Writes:ReadOnly")]
+    [InlineData(true, false, "要開啟該帳號的 Token 頁才會檢查")]
+    public async Task 建立Token的停用原因先說明部署限制(bool open, bool readOnly, string expected)
+    {
+        lab.Settings["Writes:CreateToken"] = $"{open}";
+        lab.Settings["Writes:ReadOnly"] = $"{readOnly}";
+        browser = await lab.SignInAsync();
+
+        var capability = (await GetAsync("/api/capabilities")).AsArray().Single(c => (string?)c!["id"] == "tokens.others.create")!;
+
+        Assert.False((bool)capability["enabled"]!);
+        Assert.Contains(expected, (string?)capability["reason"]);
+        Assert.Empty(ntfy.TokenQueries);
+    }
+
     [Fact]
     public async Task 同一頁的多個請求共用一次查詢()
     {
@@ -211,6 +232,166 @@ public sealed class OverviewTests : IAsyncLifetime
         Assert.Contains(upstream.Requests, r => r.Authorization == $"Bearer {token}");
         Assert.DoesNotContain(token, real.Log.Text);
         File.Delete(file);
+    }
+
+    [Fact]
+    public async Task 摘要的待核對數涵蓋全部紀錄且最近操作只取五筆()
+    {
+        var now = lab.Time.GetUtcNow();
+        AuditTests.Seed(lab, now.ToUnixTimeMilliseconds(), count: 50);
+        // 逾時未完成的操作同樣待核對；剛開始的不算，已過保留期的完全不計。
+        AuditTests.Seed(lab, now.AddSeconds(-61).ToUnixTimeMilliseconds(), "Pending");
+        AuditTests.Seed(lab, now.ToUnixTimeMilliseconds(), "Pending", action: "users.create");
+        AuditTests.Seed(lab, now.AddDays(-91).ToUnixTimeMilliseconds(), count: 6, action: "expired");
+
+        Assert.Equal(51, (int)(await GetAsync("/api/dashboard"))["unresolvedCount"]!);
+        var review = await browser.SendAsync("POST", "/api/audit/51/review", await browser.GetTokenAsync(), new { decision = "applied" });
+        Assert.Equal(HttpStatusCode.Created, review.StatusCode);
+
+        var summary = await GetAsync("/api/dashboard");
+
+        Assert.Equal(50, (int)summary["unresolvedCount"]!);
+        Assert.Equal(now, (DateTimeOffset)summary["observedAt"]!);
+        Assert.Equal(
+            [("users.create", "pending"), ("legacy", "pending"), ("legacy", "unknown"), ("legacy", "unknown"), ("legacy", "unknown")],
+            summary["recent"]!.AsArray().Select(entry => ((string)entry!["action"]!, (string)entry["outcome"]!)));
+        // 摘要只供辨識與前往紀錄，操作者、對象與 Token 用途留在操作紀錄頁。
+        Assert.All(summary["recent"]!.AsArray(), entry =>
+            Assert.Equal(["action", "outcome", "startedAt", "trackingId"], entry!.AsObject().Select(field => field.Key).Order()));
+        Assert.Equal(0, ntfy.Calls);
+        Assert.Empty(ntfy.Writes);
+    }
+
+    [Fact]
+    public async Task 近一天的失敗數包含剛好24小時前且不計未知()
+    {
+        var limit = lab.Time.GetUtcNow().AddHours(-24).ToUnixTimeMilliseconds();
+        AuditTests.Seed(lab, limit, "Failed");
+        AuditTests.Seed(lab, limit - 1000, "Failed");
+        AuditTests.Seed(lab, limit + 1000);
+
+        var summary = await GetAsync("/api/dashboard");
+
+        Assert.Equal(1, (int)summary["failed24h"]!);
+        Assert.Equal(1, (int)summary["unresolvedCount"]!);
+    }
+
+    [Fact]
+    public async Task 摘要的登錄數等於完整目錄且不可快取()
+    {
+        Assert.Equal(0, (int)(await GetAsync("/api/dashboard"))["topicCount"]!);
+        lab.ExecuteSql("""
+            WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < 60)
+            INSERT INTO TopicNotes(Name,Description,ServiceName,Category,Tags,Environment,Importance,Publishers,Subscribers)
+            SELECT 'topic-' || n,'用途','','','[]','','','[]','[]' FROM seq
+            """);
+
+        using var response = await browser.Http.GetAsync("/api/dashboard");
+
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Equal(60, (int)(await response.Content.ReadFromJsonAsync<JsonNode>())!["topicCount"]!);
+        Assert.Equal(60, (await GetAsync("/api/topics")).AsArray().Count);
+    }
+
+    [Fact]
+    public async Task 由代理提供TLS時不推斷憑證期限()
+    {
+        var summary = await GetAsync("/api/dashboard");
+
+        Assert.Equal("external", (string?)summary["certificateState"]);
+        Assert.Null(summary["certificateExpiresAt"]);
+    }
+
+    [Fact]
+    public async Task 自簽憑證顯示檔案的到期時間且不透露路徑()
+    {
+        var folder = Path.Combine(Path.GetDirectoryName(lab.PasswordFile)!, "keys", "https");
+        var path = Path.Combine(folder, "cueechoes.crt");
+        lab.Settings["SelfSignedCertificate:Path"] = path;
+        lab.Settings["SelfSignedCertificate:Names"] = "192.168.1.10";
+        await UseCertificateAsync(path, Path.Combine(folder, "cueechoes.key"));
+
+        var summary = await GetAsync("/api/dashboard");
+
+        using var certificate = X509CertificateLoader.LoadCertificateFromFile(path);
+        Assert.Equal("available", (string?)summary["certificateState"]);
+        Assert.Equal(certificate.NotAfter.ToUniversalTime(), (DateTimeOffset)summary["certificateExpiresAt"]!);
+        Assert.EndsWith("+00:00", (string?)summary["certificateExpiresAt"]);
+        Assert.DoesNotContain("cueechoes.", summary.ToJsonString());
+        Assert.DoesNotContain(folder, summary.ToJsonString());
+    }
+
+    [Fact]
+    public async Task 自備憑證更新後不必重新啟動_過期仍照實顯示且不讀取私鑰()
+    {
+        var (certificate, key) = WriteCertificate(DateTimeOffset.UtcNow.AddDays(60));
+        await UseCertificateAsync(certificate, key);
+        File.Delete(key);
+        var before = await GetAsync("/api/dashboard");
+        var expired = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeSeconds());
+        WriteCertificate(expired);
+        File.Delete(key);
+
+        var after = await GetAsync("/api/dashboard");
+
+        Assert.Equal("available", (string?)before["certificateState"]);
+        Assert.True((DateTimeOffset)before["certificateExpiresAt"]! > DateTimeOffset.UtcNow.AddDays(59));
+        Assert.Equal("available", (string?)after["certificateState"]);
+        Assert.Equal(expired, (DateTimeOffset)after["certificateExpiresAt"]!);
+    }
+
+    [Theory]
+    [InlineData("不存在")]
+    [InlineData("內容有誤")]
+    [InlineData("只有私鑰")]
+    public async Task 憑證檔無法讀取時摘要其餘部分仍可用(string problem)
+    {
+        var (certificate, key) = WriteCertificate(DateTimeOffset.UtcNow.AddDays(60));
+        await UseCertificateAsync(certificate, key);
+        if (problem == "不存在")
+            File.Delete(certificate);
+        else
+            File.WriteAllText(certificate, problem == "內容有誤" ? "broken" : File.ReadAllText(key));
+
+        var summary = await GetAsync("/api/dashboard");
+
+        Assert.Equal("unavailable", (string?)summary["certificateState"]);
+        Assert.Null(summary["certificateExpiresAt"]);
+        Assert.Equal(0, (int)summary["topicCount"]!);
+        Assert.DoesNotContain("tls.", summary.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("1.0.0", null)]
+    [InlineData("1.0.0+0123abc", "1.0.0+0123abc")]
+    [InlineData("1.2.0", "1.2.0")]
+    public void 建置時沒有指定版本就不顯示預設值(string? informational, string? expected) =>
+        Assert.Equal(expected, OverviewEndpoints.DescribeVersion(informational));
+
+    [Fact]
+    public async Task 摘要的版本取自後台組件()
+    {
+        var informational = typeof(OverviewEndpoints).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+
+        Assert.Equal(OverviewEndpoints.DescribeVersion(informational), (string?)(await GetAsync("/api/dashboard"))["appVersion"]);
+    }
+
+    /// <summary>以指定的憑證重新啟動，並重新登入。</summary>
+    private async Task UseCertificateAsync(string certificate, string key)
+    {
+        lab.Settings["Kestrel:Endpoints:Https:Certificate:Path"] = certificate;
+        lab.Settings["Kestrel:Endpoints:Https:Certificate:KeyPath"] = key;
+        browser = await lab.SignInAsync();
+    }
+
+    /// <summary>寫入到期時間可指定的自備憑證；重複呼叫會取代同一個檔案。</summary>
+    private (string Certificate, string Key) WriteCertificate(DateTimeOffset expires)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var certificate = new CertificateRequest("CN=custom", key, HashAlgorithmName.SHA256).CreateSelfSigned(expires.AddDays(-90), expires);
+        return (lab.WriteSecret("tls.crt", certificate.ExportCertificatePem()), lab.WriteSecret("tls.key", key.ExportPkcs8PrivateKeyPem()));
     }
 
     /// <summary>以登入後的身分讀取。</summary>

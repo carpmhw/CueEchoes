@@ -3,7 +3,7 @@ import { beforeEach, expect, test } from 'vitest'
 import manifest from '../../backend/CueEchoes.Api/Ntfy/capabilities/ntfy-v2.39.0.json'
 import { manuals, manualVersion } from './manuals'
 import type { Reading } from './ntfy'
-import { fresh, topicNote, useFakeServer } from './testing/fakeServer'
+import { fresh, topicNote, useFakeServer, writes } from './testing/fakeServer'
 import { open, resetApp, settle } from './testing/openApp'
 
 beforeEach(resetApp)
@@ -65,7 +65,9 @@ test('離線時說明下一步，舊數字附上當時的時間', async () => {
   // 時間固定以台北顯示。
   expect(app.text()).toMatch(/查詢時間 12\/25\s15:00:00/)
   expect(row(app, '帳號')).toMatch(/無法取得.*上次成功 12\/25\s14:03:00，當時是 3 個/)
-  expect(app.findAll('section li')).toHaveLength(1)
+  expect(app.findAll('#ntfy-status li')).toHaveLength(1)
+  // 本機摘要不受 ntfy 影響。
+  expect(row(app, '待核對')).toContain('51 筆')
 })
 
 test('版本未驗證時仍顯示版本，且不影響唯讀管理', async () => {
@@ -89,6 +91,250 @@ test('後台斷線時保留畫面內容，可以重試', async () => {
   server.offline = false
   await press(app, '重新整理')
   expect(app.find('[role=alert]').exists()).toBe(false)
+})
+
+/** 延後指定路徑的回應，傳回放行的方法。 */
+function holdBack(server: ReturnType<typeof useFakeServer>, path: string) {
+  let release = () => {}
+  server.holdPath = path
+  server.hold = new Promise((resolve) => { release = resolve })
+  return async () => {
+    release()
+    server.hold = undefined
+    await settle()
+  }
+}
+
+/** 快速入口的說明，依序為帳號、Token 與測試通知。 */
+const hints = (app: VueWrapper) => app.findAll('#shortcuts li').map((item) => item.get('p').text())
+
+test('本機摘要列出待處理數量與最近操作，連往相同條件的清單', async () => {
+  useFakeServer({ authenticated: true })
+  const { app } = await open('/')
+
+  expect(row(app, '待核對')).toContain('51 筆')
+  expect(row(app, '近 24 小時失敗')).toContain('2 筆')
+  expect(row(app, '已登錄主題')).toContain('1 個')
+  expect(app.get('#local-summary').text()).toMatch(/統計時間 12\/25\s14:03:00/)
+  expect(app.findAll('#local-summary a').map((link) => link.attributes('href'))).toEqual(['/audit?unresolved=true', '/topics', '/audit'])
+  const [latest, second] = app.findAll('#local-summary li').map((item) => item.text())
+  expect(latest).toMatch(/建立帳號.*未知.*12\/25\s14:02:00.*ABC123/)
+  expect(second).toMatch(/設定規則.*成功.*DEF456/)
+})
+
+test('沒有待核對與操作時顯示真正的零', async () => {
+  const server = useFakeServer({ authenticated: true })
+  Object.assign(server.content['/api/dashboard'], { topicCount: 0, unresolvedCount: 0, failed24h: 0, recent: [] })
+  const { app } = await open('/')
+
+  expect(row(app, '待核對')).toContain('0 筆')
+  expect(app.get('#local-summary').text()).toContain('還沒有任何操作')
+})
+
+test('等待 ntfy 時先顯示本機摘要，能力未知不提示可以修改', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/capabilities'] = writes
+  const release = holdBack(server, '/api/status')
+  const { app } = await open('/')
+  expect(row(app, '待核對')).toContain('51 筆')
+  expect(app.get('#ntfy-status').text()).toContain('正在讀取')
+  expect(app.text()).toContain('5 項可用')
+  await release()
+  expect(app.text()).toContain('可以查看與修改')
+
+  const resume = holdBack(server, '/api/capabilities')
+  await press(app, '重新整理')
+  expect(app.text()).not.toContain('可以查看與修改')
+  expect(hints(app).every((hint) => hint.includes('正在確認'))).toBe(true)
+  expect(app.text()).not.toContain('項可用')
+  await resume()
+  expect(app.get('main [role=status]').text()).toBe('各區分別標示資料時間')
+  expect(app.text()).toContain('可以查看與修改')
+})
+
+test.each(['/api/dashboard', '/api/status', '/api/capabilities'] as const)('只有 %s 逾時時其他區塊照常，恢復後可以更新', async (path) => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/capabilities'] = writes
+  server.failPath = path
+  const { app } = await open('/')
+  const local = path !== '/api/dashboard'
+  const status = path !== '/api/status'
+  const capabilities = path !== '/api/capabilities'
+
+  expect(app.findAll('[role=alert]')).toHaveLength(1)
+  expect(app.get('[role=alert]').text()).toContain('504')
+  expect(row(app, '待核對').includes('51 筆')).toBe(local)
+  expect(row(app, '待核對').includes('無法取得')).toBe(!local)
+  expect(app.text().includes('還沒有任何操作')).toBe(false)
+  expect(app.text().includes('帳號與權限規則都已完整取得')).toBe(status)
+  expect(app.text().includes('5 項可用')).toBe(capabilities)
+  expect(app.text().includes('可以查看與修改')).toBe(status && capabilities)
+
+  server.failPath = ''
+  await press(app, '重新整理')
+  expect(app.find('[role=alert]').exists()).toBe(false)
+  expect(row(app, '待核對')).toContain('51 筆')
+  expect(app.text()).toContain('可以查看與修改')
+})
+
+test('更新失敗時舊數字附上時間，舊的能力清單不再顯示', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/capabilities'] = writes
+  const { app } = await open('/')
+  server.offline = true
+  await press(app, '重新整理')
+
+  expect(row(app, '待核對')).toMatch(/無法取得.*上次統計 12\/25\s14:03:00，當時是 51 筆/)
+  expect(row(app, '帳號')).toMatch(/無法取得.*上次成功 12\/25\s14:03:00，當時是 3 個/)
+  expect(app.text()).not.toMatch(/可以查看|項可用/)
+  expect(hints(app).every((hint) => hint.includes('無法確認'))).toBe(true)
+})
+
+test('快速入口依能力提示限制，開啟不觸發任何變更', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/capabilities'] = [
+    { id: 'users.create', title: '建立帳號', kind: 'write', enabled: false, reason: '部署設定沒有開放。', manual: null },
+    { id: 'tokens.others.create', title: '建立 Token', kind: 'write', enabled: false, reason: '列出他人 Token要開啟該帳號的 Token 頁才會檢查。', manual: null },
+    { id: 'message.publish', title: '發布', kind: 'write', enabled: true, reason: null, manual: null },
+  ]
+  const { app, router } = await open('/')
+
+  expect(hints(app)[0]).toContain('部署設定沒有開放。')
+  // 總覽不查詢 Token；測試主題是否設定也只有測試頁知道，兩者都不能說成可以直接使用。
+  expect(hints(app)[1]).toContain('要開啟該帳號的 Token 頁才會檢查')
+  expect(hints(app)[2]).toContain('由測試頁檢查')
+  expect(app.findAll('#shortcuts a').map((link) => link.attributes('href'))).toEqual(['/accounts', '/tokens', '/test'])
+  for (const path of ['/accounts', '/tokens', '/test']) {
+    await app.get(`#shortcuts a[href="${path}"]`).trigger('click')
+    await settle()
+    expect(router.currentRoute.value.path).toBe(path)
+    await router.push('/')
+    await settle()
+  }
+  expect(server.calls.filter((call) => !call.startsWith('GET '))).toEqual([])
+})
+
+test.each([
+  ['available', '2027-06-01T00:00:00Z', /2027\/6\/1\s08:00 到期.*不一定是瀏覽器看到的憑證/, /即將到期|已過期/],
+  ['available', '2027-01-24T06:03:00Z', /即將到期/, /已過期/],
+  ['available', '2027-01-24T06:03:01Z', /2027\/1\/24\s14:03 到期/, /即將到期|已過期/],
+  ['available', '2026-12-25T06:03:00Z', /已過期/, /即將到期/],
+  ['external', null, /由代理提供.*代理/, /到期日|過期/],
+  ['unavailable', null, /無法讀取.*主機/, /由代理提供|過期/],
+] as const)('後台憑證檔狀態 %s（%s）只說明能確定的內容', async (state, expires, shown, hidden) => {
+  const server = useFakeServer({ authenticated: true })
+  Object.assign(server.content['/api/dashboard'], { certificateState: state, certificateExpiresAt: expires })
+  const { app } = await open('/')
+
+  expect(row(app, '後台憑證檔')).toMatch(shown)
+  expect(row(app, '後台憑證檔')).not.toMatch(hidden)
+})
+
+test('沒有版本或備份資料時說明到哪裡查核', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const { app } = await open('/')
+  expect(row(app, '後台版本')).toContain('1.0.0+0123abc')
+
+  server.content['/api/dashboard'].appVersion = null
+  await press(app, '重新整理')
+  expect(row(app, '後台版本')).toMatch(/無法辨識.*主機/)
+  expect(row(app, '備份')).toContain('請在主機查核備份')
+  expect(row(app, '備份')).not.toMatch(/\d+\/\d+|成功/)
+})
+
+/** 到期提醒區塊。 */
+const expiry = (app: VueWrapper) => app.get('#expiring-tokens')
+
+/** 盤點查詢的次數。 */
+const scans = (server: ReturnType<typeof useFakeServer>) => server.calls.filter((call) => call === 'GET /api/tokens').length
+
+test('只有按下檢查才查詢各帳號的 Token，整頁更新不重查', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const { app } = await open('/')
+  await press(app, '重新整理')
+  expect(scans(server)).toBe(0)
+  expect(expiry(app).text()).toContain('尚未檢查')
+
+  await press(app, '檢查到期')
+  expect(scans(server)).toBe(1)
+  // 內建資料有 5 天後與 25.7 天後各一枚，剛好到期與不到期的不計。
+  expect(expiry(app).text()).toMatch(/2 枚 Token 在 30 天內到期.*全部 2 個帳號/)
+  expect(expiry(app).text()).toMatch(/查詢時間 12\/25\s14:03:00/)
+  expect(expiry(app).get('a').attributes('href')).toBe('/tokens?days=30')
+
+  await press(app, '重新整理')
+  expect(scans(server)).toBe(1)
+  expect(expiry(app).text()).toContain('2 枚')
+})
+
+test('剛好 30 天計入，多一秒與已過期都不計', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const inventory = server.content['/api/tokens']
+  const [first] = inventory.items
+  inventory.items = ['2027-01-24T06:03:00Z', '2027-01-24T06:03:01Z', '2026-12-25T06:02:59Z']
+    .map((expiresAt, index) => ({ ...first!, token: { ...first!.token, id: String(index), expiresAt } }))
+  const { app } = await open('/')
+  await press(app, '檢查到期')
+
+  expect(expiry(app).text()).toContain('1 枚 Token 在 30 天內到期')
+})
+
+test('零筆、部分成功、無法判定與沒有帳號各自說明', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const complete = { ...server.content['/api/tokens'], items: [] }
+  server.content['/api/tokens'] = complete
+  const { app } = await open('/')
+  await press(app, '檢查到期')
+  expect(expiry(app).text()).toMatch(/沒有 30 天內到期的 Token.*全部 2 個帳號/)
+
+  server.content['/api/tokens'] = { ...complete, state: 'partial', checkedAccounts: 1, failures: [{ username: 'nas', state: 'timeout', reason: 'ntfy 逾時未回應。', manual: null }] }
+  await press(app, '重新檢查')
+  expect(expiry(app).text()).toMatch(/查詢成功的帳號中，沒有 30 天內到期的 Token.*2 個帳號只查到 1 個.*nas/)
+  expect(expiry(app).text()).not.toContain('全部 2 個帳號')
+
+  server.content['/api/tokens'] = { ...complete, state: 'unavailable', totalAccounts: null, checkedAccounts: 0, reason: '無法連線到 ntfy。' }
+  await press(app, '重新檢查')
+  expect(expiry(app).text()).toMatch(/無法判定.*無法連線到 ntfy。.*不代表沒有/)
+  expect(expiry(app).text()).not.toMatch(/\d+ 枚|沒有 30 天內到期/)
+
+  server.content['/api/tokens'] = { ...complete, totalAccounts: 0, checkedAccounts: 0 }
+  await press(app, '重新檢查')
+  expect(expiry(app).text()).toContain('ntfy 沒有一般帳號')
+})
+
+test('重新檢查時撤下舊結果，失敗後不沿用，也不重複送出', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const { app } = await open('/')
+  await press(app, '檢查到期')
+  const release = holdBack(server, '/api/tokens')
+  await press(app, '重新檢查')
+  expect(expiry(app).text()).toContain('正在查詢')
+  expect(expiry(app).text()).not.toContain('2 枚')
+  await press(app, '重新檢查')
+  expect(scans(server)).toBe(2)
+  // 逐一查詢帳號很慢，等待期間其他區塊仍可更新。
+  await press(app, '重新整理')
+  expect(row(app, '待核對')).toContain('51 筆')
+  await release()
+  expect(expiry(app).text()).toContain('2 枚')
+
+  server.failPath = '/api/tokens'
+  await press(app, '重新檢查')
+  expect(expiry(app).get('[role=status]').text()).toMatch(/沒有查到結果.*504/)
+  expect(expiry(app).text()).not.toMatch(/2 枚|沒有 30 天內到期/)
+  server.failPath = ''
+  await press(app, '重新檢查')
+  expect(expiry(app).text()).toContain('2 枚')
+})
+
+test('工作階段失效時離開總覽，不留下摘要', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const { app, router } = await open('/')
+  server.authenticated = false
+  await press(app, '重新整理')
+
+  expect(router.currentRoute.value.name).toBe('login')
+  expect(app.text()).not.toMatch(/待核對|ABC123|1\.0\.0/)
 })
 
 test('搜尋帳號與篩選角色', async () => {

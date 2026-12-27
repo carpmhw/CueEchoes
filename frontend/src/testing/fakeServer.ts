@@ -1,5 +1,5 @@
 import { vi } from 'vitest'
-import type { AccessList, Capability, NtfyToken, NtfyUser, Reading, Status, TopicNote } from '@/ntfy'
+import type { AccessList, Capability, Dashboard, NtfyToken, NtfyUser, Reading, Status, TopicNote } from '@/ntfy'
 import type { TokenInventory } from '@/tokenInventory'
 
 const at = '2026-12-25T06:03:00Z'
@@ -15,6 +15,14 @@ export const topicNote = (name: string, description: string, more: Partial<Topic
 function healthy() {
   return {
     '/api/session/security': { lastSuccessfulLoginAt: at as string | null },
+    '/api/dashboard': {
+      observedAt: at, topicCount: 1, unresolvedCount: 51, failed24h: 2,
+      recent: [
+        { action: 'users.create', startedAt: '2026-12-25T06:02:00Z', outcome: 'unknown', trackingId: 'ABC123' },
+        { action: 'acl.set', startedAt: '2026-12-25T05:00:00Z', outcome: 'succeeded', trackingId: 'DEF456' },
+      ],
+      appVersion: '1.0.0+0123abc', certificateExpiresAt: '2027-06-01T00:00:00Z', certificateState: 'available',
+    } as Dashboard,
     '/api/status': {
       observedAt: at, upstream: 'http://ntfy', manageable: true,
       health: fresh(true), version: fresh('2.39.0'), users: fresh(3), rules: fresh(3),
@@ -82,6 +90,8 @@ export function useFakeServer({ authenticated = false } = {}) {
     /** 尚未完成的請求；指定 holdPath 時只影響該路徑，登入狀態不受影響。 */
     hold: undefined as Promise<void> | undefined,
     holdPath: '',
+    /** 只有這個路徑由前方的代理回報逾時，其他請求照常。 */
+    failPath: '',
     /** 變更與測試通知的回應；函式可以直接丟出例外來模擬斷線。 */
     reply: (): Response => Response.json({ outcome: 'succeeded', trackingId: 'ABC123', message: '變更已生效，並已重新讀取確認。', auditSaved: true, secret: null }),
     /** 收到的變更內容。 */
@@ -137,6 +147,7 @@ export function useFakeServer({ authenticated = false } = {}) {
         observedAt: server.content['/api/status'].observedAt, upstreamVersion: server.content['/api/status'].version }
       : server.content[path as keyof typeof server.content] ?? { ok: true }
     if (server.holdPath ? path === server.holdPath : true) await server.hold
+    if (path === server.failPath) return problem(504)
     if (path === '/api/topics' && server.topicsUnavailable) return problem(503)
     if (path.startsWith('/api/topics/')) {
       if (init.method === 'PUT' && server.rejectSave) return problem(500)

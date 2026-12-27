@@ -33,6 +33,8 @@ public sealed class DeploymentTests(LabImage image) : IClassFixture<LabImage>, I
         await browser.SignInAsync(admin.Password);
         Assert.True((bool)(await browser.GetFromJsonAsync<JsonNode>("/api/status"))!["manageable"]!);
         Assert.Contains("CueEchoes", await browser.GetStringAsync("/login"));
+        Assert.Equal(image.Version, (string?)(await browser.GetFromJsonAsync<JsonNode>("/api/dashboard"))!["appVersion"]);
+        Assert.Equal("v1.2.0-3-g0123abc", await admin.ReadBuildVersionAsync("v1.2.0-3-g0123abc"));
         // 用測試環境列管的隨機識別字，讓後續日誌檢查也涵蓋代理的查詢字串與來源頁。
         var marker = admin.NewPassword();
         using var export = new HttpRequestMessage(HttpMethod.Get, $"/api/audit/export?format=json&topic={marker}");

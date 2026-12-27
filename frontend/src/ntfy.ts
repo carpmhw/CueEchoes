@@ -1,3 +1,5 @@
+import type { AuditEntry } from './audit'
+
 /** 後端對每項讀取的分類，名稱與 ReadState 相同。 */
 export type ReadState =
   | 'ok' | 'notConfigured' | 'missingToken' | 'unreachable' | 'timeout' | 'interrupted' | 'insecureConnection' | 'redirected'
@@ -19,6 +21,21 @@ export interface Status {
   version: Reading<string>
   users: Reading<number>
   rules: Reading<number>
+}
+
+/** 總覽的本機摘要，只取自後台自己的資料，與 ntfy 是否正常無關。 */
+export interface Dashboard {
+  observedAt: string
+  topicCount: number
+  unresolvedCount: number
+  failed24h: number
+  /** 由新到舊，最多五筆。 */
+  recent: Pick<AuditEntry, 'action' | 'startedAt' | 'outcome' | 'trackingId'>[]
+  /** null 代表建置時沒有留下可辨識的版本。 */
+  appVersion: string | null
+  certificateExpiresAt: string | null
+  /** external 代表後台沒有自己的憑證；unavailable 代表設定了憑證檔但讀不到。 */
+  certificateState: 'available' | 'external' | 'unavailable'
 }
 
 export interface NtfyUser {
