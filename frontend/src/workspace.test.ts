@@ -608,6 +608,32 @@ describe('未送出的編輯', () => {
     expect(document.querySelector('dialog')).toBeNull()
   })
 
+  test('確認視窗的 close 事件晚到時，選擇立即生效，也不影響下一次詢問', async () => {
+    const { input } = await draft(forms[3]!)
+    // 瀏覽器在關閉後才送出 close 事件，中間可能已經有其他操作。
+    const late: (() => void)[] = []
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false
+      late.push(() => this.dispatchEvent(new Event('close')))
+    }
+    await press('取消')
+    await press('繼續編輯')
+    expect(asking()).toBeUndefined()
+    expect(document.activeElement).toBe(input.element)
+
+    await press('取消')
+    late.splice(0).forEach((send) => send())
+    await settle()
+    expect(asking()).toBeDefined()
+    expect(document.activeElement?.textContent).toBe('繼續編輯')
+
+    await press('捨棄修改')
+    expect(asking()).toBeUndefined()
+    late.splice(0).forEach((send) => send())
+    await settle()
+    expect(document.querySelector('dialog')).toBeNull()
+  })
+
   test('送出中離開不攔截，也不重送', async () => {
     const { server, app, router, saved } = await draft(forms[1]!)
     const release = holdBack(server, '/api/topics/todo')
