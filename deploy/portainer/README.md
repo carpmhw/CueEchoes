@@ -1,21 +1,13 @@
 # Portainer 部署
 
-把一份 Compose 貼到 Portainer 就能執行後台，主機不需要儲存庫。後台以直接 HTTPS 提供，預設只允許內網來源。
+在 Portainer Web editor 貼上 Compose，主機免下載儲存庫。預設以 HTTPS 直連，僅允許內網來源。同機或容器內的 Nginx 請用[一般部署](../README.md)。
 
-適合已經用 Portainer 管理容器的主機。要搭配同一台主機或容器內的 Nginx 時，請改用[一般部署](../README.md)。
-
-需要：
-
-- Portainer 2.33 LTS 以上，環境為 Docker Standalone。不支援 Swarm、Podman 與 rootless Docker。
-- Docker Engine 28 以上，`linux/amd64`。
-- 執行中的 ntfy。
-- 能在主機以 `sudo` 建立資料夾，並執行 `docker` 指令。以下指令都在 Bash 執行。
+- Portainer 2.33 LTS 以上、Docker Standalone、Docker Engine 28 以上（`linux/amd64`）。不支援 Swarm、Podman 或 rootless Docker。
+- 需有執行中的 ntfy，並能在主機以 Bash 執行 `sudo` 和 `docker`。
 
 ## 1. 選擇版本
 
-從 [Releases](https://github.com/carpmhw/CueEchoes/releases) 選擇 `v1.0.0` **之後**的正式版本，`v1.0.0` 不支援首次設定碼。將此頁面的標籤也切換到相同版本，再取得 Compose 與操作指令。
-
-映像公開在 GHCR，不需要登入，也不需要在 Portainer 加入 Registry。
+從 [Releases](https://github.com/carpmhw/CueEchoes/releases) 選擇 `v1.1.0` 起的正式版，使用同版指南、Compose 和 GHCR 映像。`v1.0.0` 不支援設定碼。
 
 ## 2. 準備資料夾
 
@@ -30,7 +22,7 @@ sudo chmod 700 /srv/cueechoes/{data,keys,secrets}
 | 資料夾 | 內容 |
 |---|---|
 | `data` | 管理員帳號、操作紀錄、主題目錄與 Token 備註。請放在本機磁碟，不要使用 NFS 或 SMB |
-| `keys` | 工作階段金鑰、自簽憑證與私鑰 |
+| `keys` | Data Protection 金鑰、自簽憑證與私鑰 |
 | `secrets` | ntfy Token 等秘密，容器只能讀取 |
 
 ## 3. 建立 Stack
@@ -38,7 +30,7 @@ sudo chmod 700 /srv/cueechoes/{data,keys,secrets}
 1. 在 **Networks** 找到 ntfy 所在的網路名稱。ntfy 在其他主機時，先新增一個 bridge 網路，再使用它的名稱。
 2. 選擇 **Stacks → Add stack**，名稱填 `cueechoes`。後面的指令以這個名稱為準。
 3. 選擇 **Web editor**，貼上 [`compose.yaml`](compose.yaml) 的完整內容。
-4. 在 **Environment variables** 切換到 **Advanced mode**，貼上並改成你的內容。`192.168.1.10` 是這台主機的內網 IPv4：
+4. 在 **Environment variables → Advanced mode** 貼上下列六個必填欄位，替換 `<版本>`（例如 `v1.1.0`）、主機內網 IPv4、路徑、網路與 ntfy 位址。跨主機連接 ntfy 請用 HTTPS。
 
    ```text
    CUEECHOES_IMAGE=ghcr.io/carpmhw/cueechoes:<版本>
@@ -51,12 +43,10 @@ sudo chmod 700 /srv/cueechoes/{data,keys,secrets}
 
 5. 按下 **Deploy the stack**。
 
-六項都必須填寫。`Ntfy__Url` 是後台在該網路連到 ntfy 的位址；ntfy 在其他主機時請使用 `https`。
-
 > [!IMPORTANT]
 > 不要把密碼、Token 或私鑰填進環境變數，能開啟 Portainer 的人都看得到。
 
-與[一般部署](../README.md)的預設埠和網段相同，兩者不能直接在同一台主機並存。需要並存時，加入 `CUEECHOES_PORT`、`CUEECHOES_SUBNET` 與 `CUEECHOES_GATEWAY`，三項都換成沒有使用的值。
+若與一般部署並存，另取 Stack 名稱，調整下方容器名稱，並為 `CUEECHOES_PORT`、`CUEECHOES_SUBNET`、`CUEECHOES_GATEWAY` 指定未使用的值。
 
 ## 4. 首次設定
 
@@ -73,22 +63,39 @@ sudo chmod 700 /srv/cueechoes/{data,keys,secrets}
 
 ## 5. 連接 ntfy
 
-在 ntfy 的主機為 ntfy 管理員建立專用 Token：
+**在 ntfy 容器產生 Token。** 到 **Containers → ntfy 的容器 → Console**，選 `/bin/sh`，按 **Connect**。若使用主機終端機，可改用 `docker exec -it 容器名稱 /bin/sh` 進入同一個容器。
+
+1. 執行 `ntfy user list`，找出 `role: admin` 的帳號。這是 ntfy 的管理員，與步驟 4 的後台帳號分開。
+2. 僅在沒有管理員時，執行 `ntfy user add --role=admin cueadmin` 並依提示設定密碼。
+3. 將下方的 `cueadmin` 換成實際的 ntfy 管理員帳號，再執行指令。只複製 `tk_` 開頭的值，勿截圖或分享。
 
 ```bash
-docker exec <ntfy 容器> ntfy token add --label=cueechoes <管理員帳號>
+ntfy token add --label=cueechoes cueadmin
 ```
 
-回到後台的主機執行以下指令，出現提示時貼上 `tk_` 開頭的 Token。畫面不會顯示輸入的內容：
+**在 CueEchoes 主機的 Bash 儲存檔案。** 離開容器 Console，確認已完成步驟 2。執行以下指令，出現提示時貼上 Token 並按 Enter。畫面不會顯示輸入的內容：
 
 ```bash
 (
-  read -rsp 'Token：' token
+  read -rsp 'Token：' token || exit 1
+  [ -n "$token" ] || exit 1
   printf '%s\n' "$token" | sudo install -o 1654 -g 1654 -m 0600 /dev/stdin /srv/cueechoes/secrets/ntfy-token
 )
 ```
 
-不必重新啟動。數秒後重新整理總覽，確認 ntfy 顯示正常。
+更新檔案不必重啟。重新整理總覽，開啟「帳號」確認資料可讀。容器健康檢查只涵蓋後台和本機資料庫。
+
+### 登入後出現 `Ntfy:TokenFile`
+
+1. 在 **Containers → CueEchoes 的容器 → Volumes** 確認 `${CUEECHOES_STORAGE}/secrets` 唯讀掛載到 `/run/secrets`。若只看到 `/data` 和 `/keys`，在 **Stacks → 對應的 Stack → Editor** 依 [Compose 範例](compose.yaml) 補上 `secrets` 掛載，保留原有資料卷，再按 **Update the stack**。
+2. 在 **CueEchoes 容器**的 Console 以預設身分執行下列檢查。這只檢查檔案狀態，不顯示內容：
+
+   ```sh
+   f=/run/secrets/ntfy-token
+   if [ -f "$f" ] && [ -r "$f" ] && [ -s "$f" ]; then echo '可讀且非空'; else echo '請檢查路徑、權限或空檔'; fi
+   ```
+
+3. 若檢查失敗，核對步驟 2 的目錄權限與步驟 5 的檔案擁有者（UID 1654）。若可讀仍出現提示，確認檔案只含一枚 `tk_` 開頭的管理 Token，不含引號、`Bearer` 或命令輸出的其他文字。
 
 ## 無法啟動
 
@@ -112,17 +119,17 @@ docker exec <ntfy 容器> ntfy token add --label=cueechoes <管理員帳號>
 | 目的 | 環境變數 |
 |---|---|
 | 開放修改 ntfy | `Writes__CreateUser=true` 等，見[開放修改功能](../README.md#開放修改功能) |
-| 暫停所有修改 | `Writes__ReadOnly=true` |
+| 暫停 ntfy 寫入與測試通知 | `Writes__ReadOnly=true`，本機資料仍可修改 |
 | 限制或加入來源 | `CUEECHOES_ALLOWED_SOURCES`，見[直接 HTTPS](../README.md#直接-https) |
 | 使用自己的憑證 | `CUEECHOES_TLS_CERTIFICATE` 與 `CUEECHOES_TLS_KEY`，見[直接 HTTPS](../README.md#直接-https) |
 | 由其他主機的 Nginx 轉送 | `CUEECHOES_TRUSTED_PROXY`，見[其他主機的 Nginx](../README.md#其他主機的-nginx) |
 
-其他設定與 [`.env.example`](../.env.example) 相同，但不要填寫 `COMPOSE_FILE`。一般部署手冊提到的 `secrets/cueechoes/`，在這裡是 `/srv/cueechoes/secrets/`；`docker compose exec cueechoes` 改為 `docker exec cueechoes-cueechoes-1`。
+其他應用程式設定見 [`.env.example`](../.env.example)。略過 `COMPOSE_FILE` 和 `PROXY_NETWORK`。一般部署的 `secrets/cueechoes/` 對應 `/srv/cueechoes/secrets/`；`docker compose exec -T cueechoes` 改用 `docker exec cueechoes-cueechoes-1`。
 
 ## 維運
 
 > [!IMPORTANT]
-> 要停止服務時，在 **Containers** 停止 `cueechoes-cueechoes-1`，不要使用 **Stop this stack**。後者會移除容器，下方的備份、還原與復原指令需要沿用該容器的設定，就無法執行。資料夾不受影響，重新啟動 Stack 即可恢復。
+> 在 **Containers** 停止 `cueechoes-cueechoes-1`。**Stop this stack** 會移除容器，備份、還原與密碼復原指令將無法讀取容器設定。若誤停 Stack，請先重新啟動 Stack。
 
 一般部署的 `data.sh` 與 `recover-admin.sh` 不適用於這裡，請使用以下指令。整個區塊一次貼上，任何一步失敗都會停止。
 
@@ -147,15 +154,14 @@ backup=~/cueechoes-backup-$(date +%Y%m%d-%H%M%S)
 )
 ```
 
-沒有看到「備份完成」時，這份備份不能使用。不論成功與否，後台都會保持停止。平常備份後恢復執行，升級前則先保持停止：
+只有看到「備份完成」才可使用該備份。腳本不會自動重啟後台。升級或復原密碼前請保持停機，例行備份後執行：
 
 ```bash
 docker start cueechoes-cueechoes-1
 ```
 
-- 備份目錄只有自己可讀，內含管理員帳號、憑證私鑰與當時的映像版本。請複製一份到其他裝置。
-- `secrets` 與 Stack 的環境變數不在備份內，請另外保管。
-- ntfy 的資料要另外備份。備份期間通知不受影響。
+- 將備份安全複製到其他裝置。備份含資料庫、金鑰、憑證私鑰與映像名稱，不含映像本體。
+- 另存 `secrets`、Stack 設定與 ntfy 資料。後台停機不影響通知收發。
 
 ### 還原
 
@@ -185,16 +191,16 @@ backup=~/cueechoes-backup-20270101-120000
 )
 ```
 
-後台此時仍是停止的，**不要直接啟動容器**：
+看到「還原完成」後，**不要直接啟動容器**。先限制入口，還原備份當時的 Stack 設定與秘密：
 
 1. 在 Stack 的環境變數將 `CUEECHOES_IMAGE` 設為指令列出的映像，並加入 `Writes__ReadOnly=true`。已有這一項時改成 `true`。
-2. 按下 **Update the stack**，後台會以備份當時的版本唯讀啟動。
+2. 按 **Update the stack**，以備份版本啟動並暫停 ntfy 寫入。核對前請勿修改本機資料。
 3. 登入並核對總覽、帳號與操作紀錄。備份之後對 ntfy 做過的變更仍在 ntfy，但不在還原後的操作紀錄中。
 4. 將 `Writes__ReadOnly` 改回原本的設定，並再次更新 Stack。
 
 還原會帶回備份當時的管理員密碼。中途失敗時，排除原因後重新執行相同的指令。`replaced-*` 也是完整的備份，還原錯了可以用同樣的方式找回。
 
-換到新主機時，先完成步驟 1 到 3，但不要進行首次設定，再執行還原。
+換到新主機時，先依本頁第 1–3 節建立 Stack，略過首次設定，直接還原。
 
 ### 升級與回退
 
@@ -210,7 +216,7 @@ backup=~/cueechoes-backup-20270101-120000
 |---|---|
 | ntfy 管理 Token | 建立新的 Token，重新執行[步驟 5](#5-連接-ntfy)。在總覽確認正常後，以 `docker exec <ntfy 容器> ntfy token remove <管理員帳號> <舊 Token>` 撤銷舊的 |
 | 自備憑證 | **先**取代 `secrets/tls.key`，**再**取代 `secrets/tls.crt`，擁有者與權限和 `ntfy-token` 相同。不必重新啟動 |
-| 自簽憑證 | 自動更新。懷疑私鑰外洩時執行下方指令，再重新核對指紋 |
+| 自簽憑證 | 只在啟動時檢查，請在到期前 30 天內重啟。懷疑私鑰外洩時執行下方指令，再核對指紋 |
 | 管理員密碼 | 登入後在「設定」更換 |
 
 ```bash

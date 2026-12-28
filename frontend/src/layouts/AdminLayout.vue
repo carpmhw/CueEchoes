@@ -141,7 +141,8 @@ async function leave() {
         <Button variant="outline" size="sm" :class="{ 'px-1 text-xs': collapsed }" @click="leave">登出</Button>
       </div>
     </header>
-    <main id="content" tabindex="-1" class="w-full max-w-3xl px-4 py-6 outline-none md:px-10 md:py-9">
+    <!-- 寬版頁面依這裡的寬度切換排法；上限在 1920px 螢幕扣除展開的側欄後剛好填滿。 -->
+    <main id="content" tabindex="-1" class="w-full px-4 py-6 outline-none md:px-10 md:py-9" :class="route.meta.wide ? '@container max-w-[106rem]' : 'max-w-3xl'">
       <p v-if="problem" role="alert" class="mb-4 text-destructive">{{ problem }}</p>
       <nav v-if="parent" aria-label="麵包屑" class="mb-2">
         <ol class="trail flex flex-wrap items-center gap-x-2">

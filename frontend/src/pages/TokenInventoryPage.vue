@@ -123,10 +123,10 @@ async function save(item: Item) {
 
 <template>
   <PageHeader title="Token" :pending="pending || saving" :problem="problem" :time="data && `查詢時間 ${showTime(data.asOf)}`" @reload="refresh" />
-  <p class="mb-4">所有一般帳號的 Token。快到期的項目只會列在這裡，後台不會發送提醒，也不會自動換發或撤銷，請定期進來查看。</p>
+  <p class="mb-4 max-w-[43rem]">所有一般帳號的 Token。快到期的項目只會列在這裡，後台不會發送提醒，也不會自動換發或撤銷，請定期進來查看。</p>
 
   <template v-if="data">
-    <div v-if="data.state !== 'complete'" class="mb-5 flex gap-2.5 rounded-md border bg-card p-3">
+    <div v-if="data.state !== 'complete'" class="mb-5 flex max-w-[43rem] gap-2.5 rounded-md border bg-card p-3">
       <StateMark :tone="data.state === 'partial' ? 'warning' : 'bad'" class="mt-1.5" />
       <div class="min-w-0">
         <template v-if="data.state === 'partial'">
@@ -164,44 +164,97 @@ async function save(item: Item) {
       <p role="status" class="not-empty:mb-3">{{ message }}</p>
 
       <p v-if="shown.length === 0">{{ scope }}{{ days ? `沒有 ${days} 天內到期的 Token。` : '沒有任何 Token。' }}</p>
-      <ul v-else>
-        <li v-for="item in shown" :key="keyOf(item)" data-token class="border-t py-3 last:border-b">
-          <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-            <div class="min-w-[min(14rem,100%)] flex-1">
-              <p class="wrap-anywhere">
-                <RouterLink :to="{ name: 'tokens', params: { username: item.username } }" class="text-primary underline underline-offset-4" translate="no">{{ item.username }}</RouterLink>
-                <span class="ml-3" :class="item.token.label ? 'font-bold' : 'text-muted-foreground'">{{ item.token.label || '沒有填寫用途' }}</span>
-                <span class="ml-3 font-mono" translate="no">{{ item.token.masked }}</span>
-              </p>
-              <p class="tabular-nums" :class="{ 'font-bold': describeExpiry(item.token).urgent }">{{ describeExpiry(item.token).text }}</p>
-              <p class="text-muted-foreground tabular-nums">最近使用：{{ describeLastAccess(item.token) }}</p>
-              <p v-if="item.token.provisioned" class="text-muted-foreground">由設定檔維護</p>
-              <p v-if="item.note" class="wrap-anywhere">備註：{{ item.note }}</p>
+      <template v-else>
+        <!-- 欄名只供對照，各筆自己的標籤才會被讀出，因此對輔助技術隱藏。 -->
+        <div data-columns aria-hidden="true" class="columns pb-1.5 text-sm text-muted-foreground">
+          <span>帳號</span><span>用途</span><span>Token</span><span>到期</span><span>最近使用</span><span>備註</span>
+        </div>
+        <ul>
+          <li v-for="item in shown" :key="keyOf(item)" data-token class="record border-t py-3 last:border-b">
+            <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+              <div class="min-w-[min(14rem,100%)] flex-1">
+                <p class="identity wrap-anywhere">
+                  <RouterLink :to="{ name: 'tokens', params: { username: item.username } }" class="text-primary underline underline-offset-4" translate="no">{{ item.username }}</RouterLink>
+                  <span class="ml-3" :class="item.token.label ? 'font-bold' : 'text-muted-foreground'">{{ item.token.label || '沒有填寫用途' }}</span>
+                  <span class="ml-3 font-mono" translate="no">{{ item.token.masked }}</span>
+                </p>
+                <p class="text-balance tabular-nums" :class="{ 'font-bold': describeExpiry(item.token).urgent }">{{ describeExpiry(item.token).text }}</p>
+                <p class="text-muted-foreground tabular-nums"><span class="@min-[58rem]:sr-only">最近使用：</span>{{ describeLastAccess(item.token) }}</p>
+                <p v-if="item.token.provisioned" class="source text-muted-foreground">由設定檔維護</p>
+                <p v-if="item.note" class="note wrap-anywhere"><span class="@min-[58rem]:sr-only">備註：</span>{{ item.note }}</p>
+              </div>
+              <Button
+                variant="outline" size="sm" class="edit" :aria-label="`編輯備註：${item.username} ${item.token.label} ${item.token.masked}`"
+                :aria-disabled="pending || saving" :aria-expanded="editing === keyOf(item)" @click="toggle(item, $event)"
+              >
+                編輯備註
+              </Button>
             </div>
-            <Button
-              variant="outline" size="sm" :aria-label="`編輯備註：${item.username} ${item.token.label} ${item.token.masked}`"
-              :aria-disabled="pending || saving" :aria-expanded="editing === keyOf(item)" @click="toggle(item, $event)"
-            >
-              編輯備註
-            </Button>
-          </div>
-          <form v-if="editing === keyOf(item)" class="mt-3 grid gap-3" @submit.prevent="save(item)">
-            <div class="grid gap-1.5">
-              <Label for="token-note">備註</Label>
-              <Input id="token-note" v-model="draft" :readonly="saving" name="note" maxlength="256" autocomplete="off" aria-describedby="token-note-help" />
-              <p id="token-note-help" class="text-muted-foreground">最多 256 個字元，只存在後台，不會改動 ntfy 的用途。清空後儲存即可刪除。會進入備份，不要填入密碼或 Token。</p>
-            </div>
-            <p v-if="noteProblem" role="alert" class="text-destructive">{{ noteProblem }}</p>
-            <div class="flex flex-wrap gap-2">
-              <Button type="submit" :aria-disabled="saving">{{ saving ? '正在儲存…' : '儲存備註' }}</Button>
-              <Button type="button" variant="outline" :aria-disabled="saving" @click="cancel">取消</Button>
-            </div>
-          </form>
-        </li>
-      </ul>
-      <p class="mt-3 text-muted-foreground">
+            <form v-if="editing === keyOf(item)" class="mt-3 grid max-w-[43rem] gap-3" @submit.prevent="save(item)">
+              <div class="grid gap-1.5">
+                <Label for="token-note">備註</Label>
+                <Input id="token-note" v-model="draft" :readonly="saving" name="note" maxlength="256" autocomplete="off" aria-describedby="token-note-help" />
+                <p id="token-note-help" class="text-muted-foreground">最多 256 個字元，只存在後台，不會改動 ntfy 的用途。清空後儲存即可刪除。會進入備份，不要填入密碼或 Token。</p>
+              </div>
+              <p v-if="noteProblem" role="alert" class="text-destructive">{{ noteProblem }}</p>
+              <div class="flex flex-wrap gap-2">
+                <Button type="submit" :aria-disabled="saving">{{ saving ? '正在儲存…' : '儲存備註' }}</Button>
+                <Button type="button" variant="outline" :aria-disabled="saving" @click="cancel">取消</Button>
+              </div>
+            </form>
+          </li>
+        </ul>
+      </template>
+      <p class="mt-3 max-w-[43rem] text-muted-foreground">
         「最近使用」可能是建立時間：ntfy 建立 Token 時也會寫入。請向使用端確認後再決定是否停用。要換發或撤銷，請開啟該帳號的頁面。
       </p>
     </template>
   </template>
 </template>
+
+<style scoped>
+.columns {
+  display: none;
+}
+
+/* 欄名與各筆共用同一組欄寬才會對齊；外層區塊只在窄版有作用，這裡讓內容直接成為各欄。 */
+@container (width >= 58rem) {
+  .columns,
+  .record {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr) 5.5rem minmax(0, 1.25fr) minmax(0, 1.25fr) minmax(0, 1.2fr) 6.25rem;
+    column-gap: 1rem;
+  }
+
+  .record {
+    align-items: baseline;
+    padding-block: 0.5rem;
+  }
+
+  .record > div,
+  .record > div > div,
+  .identity {
+    display: contents;
+  }
+
+  .identity > * {
+    margin: 0;
+  }
+
+  .source {
+    grid-area: 2 / 2;
+  }
+
+  .note {
+    grid-area: 1 / 6;
+  }
+
+  .edit {
+    grid-area: 1 / 7;
+  }
+
+  .record > form {
+    grid-column: 1 / -1;
+  }
+}
+</style>

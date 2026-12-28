@@ -1,4 +1,4 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="Result extends ChangeResult | void">
 import { nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { ApiError, describeError } from '@/api'
@@ -9,17 +9,19 @@ import { useUnsaved } from '@/workspace'
 
 /**
  * 變更表單共用的外框：只送出一次、等待時不關閉、顯示拒絕原因，並在收到 Token 明文時改為保存步驟。
- * check 傳回送出前就能發現的問題與要修正的欄位；safe 時初始焦點放在取消。
+ * check 傳回送出前就能發現的問題與要修正的欄位；safe 時初始焦點放在取消；wide 給欄位較多的表單使用。
+ * 只寫入後台的表單沒有 ntfy 的變更結果，send 不傳回內容，完成後直接關閉。
  */
 const { send, check, destructive } = defineProps<{
   heading: string
   action: string
   destructive?: boolean
   safe?: boolean
-  send: () => Promise<ChangeResult>
+  wide?: boolean
+  send: () => Promise<Result>
   check?: () => { problem: string; field: string } | undefined
 }>()
-const emit = defineEmits<{ done: [ChangeResult]; reload: []; close: [] }>()
+const emit = defineEmits<{ done: [Result]; reload: []; close: [] }>()
 
 const dialog = useTemplateRef('dialog')
 const form = useTemplateRef('form')
@@ -85,7 +87,7 @@ async function submit() {
     const result = await send()
     if (settled || !session.authenticated) return
     pending.value = false
-    if (result.secret) {
+    if (result?.secret) {
       received.value = result
       await nextTick()
       secretHeading.value?.focus()
@@ -115,10 +117,10 @@ async function copy() {
 /** 丟棄明文並回報結果。離開網頁時也會執行，瀏覽器的「上一頁」才不會還原出明文。 */
 function finish() {
   if (!received.value) return
-  const result = { ...received.value, secret: null }
+  const result: ChangeResult = { ...received.value, secret: null }
   received.value = undefined
   dismiss()
-  emit('done', result)
+  emit('done', result as Result)
 }
 
 /**
@@ -146,7 +148,8 @@ function refresh() {
 
 <template>
   <dialog
-    ref="dialog" aria-labelledby="change-heading" class="m-auto w-[min(30rem,calc(100%-2rem))] overflow-y-auto overscroll-contain rounded-md border bg-card p-5 text-foreground backdrop:overflow-hidden backdrop:overscroll-contain backdrop:bg-black/60"
+    ref="dialog" aria-labelledby="change-heading" class="m-auto overflow-y-auto overscroll-contain rounded-md border bg-card p-5 text-foreground backdrop:overflow-hidden backdrop:overscroll-contain backdrop:bg-black/60"
+    :class="wide ? 'w-[min(40rem,calc(100%-2rem))]' : 'w-[min(30rem,calc(100%-2rem))]'"
     @cancel="handleEscape" @close="handleClose"
   >
     <div v-if="received" class="grid grid-cols-1 gap-4">

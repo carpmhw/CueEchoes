@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, toRefs, useTemplateRef } from 'vue'
+import { until } from '@vueuse/core'
+import { computed, nextTick, ref, shallowRef, toRefs, useTemplateRef } from 'vue'
 import { describeError } from '@/api'
 import CopyButton from '@/components/CopyButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import ListOrder from '@/components/ListOrder.vue'
 import ListPager from '@/components/ListPager.vue'
 import ReadingNotice from '@/components/ReadingNotice.vue'
+import StateMark from '@/components/StateMark.vue'
+import TopicDialog from '@/components/TopicDialog.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -13,7 +16,8 @@ import { useFetched } from '@/fetched'
 import { useList } from '@/list'
 import { describePermission, formatTime, importances, type Snapshot, type TopicNote } from '@/ntfy'
 import { request } from '@/session'
-import { useArrival, useTime, useUnsaved, useWorkspace } from '@/workspace'
+import { saveTopic } from '@/topics'
+import { useArrival, useTime, useWorkspace } from '@/workspace'
 
 const showTime = useTime()
 // 分開讀取：ntfy 沒有回應時，本機的主題說明仍能立即顯示與修改。
@@ -22,31 +26,16 @@ const { data: topics, problem: topicsProblem, pending: topicsPending, readAt: to
 const { data: snapshot, problem: accessProblem, pending, reload: reloadAccess } = useFetched(() => request<Snapshot>('GET', '/api/accounts'))
 const access = computed(() => snapshot.value?.access)
 
-const form = useTemplateRef('form')
 const undo = useTemplateRef<HTMLElement>('undo')
-/** 清單欄位在表單中每行一項，標籤可以包含空白與逗號。 */
-const blank = {
-  name: '', description: '', serviceName: '', category: '', environment: '', importance: '' as TopicNote['importance'],
-  tags: '', publishers: '', subscribers: '', editing: false,
-}
-const draft = reactive({ ...blank })
-/** 表單開始編輯時的內容，與 draft 不同才算修改過。 */
-let original = { ...blank }
-const textFields = [
-  { key: 'serviceName', id: 'topic-service', label: '服務名稱', maximum: 100 },
-  { key: 'category', id: 'topic-category', label: '分類', maximum: 50 },
-  { key: 'environment', id: 'topic-environment', label: '環境', maximum: 50 },
-] as const
-const listFields = [
-  { key: 'tags', label: '標籤', help: '每行一個，最多 20 個，每個最多 32 字。' },
-  { key: 'publishers', label: '發送帳號', help: '每行一個帳號名稱，最多 50 個。' },
-  { key: 'subscribers', label: '訂閱帳號', help: '每行一個帳號名稱，最多 50 個。' },
-] as const
+/** 操作結果的說明，清單中沒有可以定位的項目時接手焦點。 */
+const outcome = useTemplateRef('outcome')
+/** 開啟中的表單：有 topic 時為修改，name 是從核對區帶入的名稱。 */
+const editing = shallowRef<{ topic?: TopicNote; name?: string }>()
+// 每次開啟都建立新的對話框。瀏覽器稍後才通知關閉，沿用同一個時，快速關閉再開啟會把新的也關掉。
+const opened = ref(0)
+/** 正在寫入或等待清單更新，這時不接受下一個操作。 */
 const saving = ref(false)
-/** 這份表單正在送出。移除與復原也會佔用 saving，但那時表單仍有未送出的內容。 */
-let submitting = false
-const confirmDiscard = useUnsaved(() => !submitting && Object.entries(original).some(([key, value]) => draft[key as keyof typeof draft] !== value), () => form.value)
-const formProblem = ref('')
+const problem = ref('')
 const message = ref('')
 const removed = ref<TopicNote>()
 
@@ -105,100 +94,88 @@ const reconciliation = computed(() => {
   ] }
 })
 
-/** 清單中每筆登錄的補充欄位。 */
+/** 讀取期間不提示，避免畫面閃動；讀取結束仍無法核對時要說明，否則會被當成沒有缺漏。 */
+const hint = computed(() => {
+  if (topicsPending.value || pending.value) return
+  const { sides } = reconciliation.value
+  if (!sides) return { text: '目前無法核對登錄與規則', action: '查看原因' }
+  const count = sides[0]!.names.length
+  return count ? { text: `${count} 個主題有具名規則但未登錄`, action: '查看' } : undefined
+})
+const reconcileHeading = useTemplateRef('reconcileHeading')
+
+/** 每筆登錄的欄位。短欄位兩兩合成一組，都沒有填時只說一次未指定。 */
 const describe = (topic: TopicNote) => [
-  { label: '服務名稱', text: topic.serviceName }, { label: '分類', text: topic.category }, { label: '環境', text: topic.environment },
-  { label: '重要度', text: topic.importance && importances[topic.importance] }, { label: '標籤', items: topic.tags },
-  { label: '發送帳號', items: topic.publishers, accounts: true }, { label: '訂閱帳號', items: topic.subscribers, accounts: true },
+  { label: '服務與分類', texts: [topic.serviceName, topic.category] },
+  { label: '環境與重要度', texts: [topic.environment, topic.importance && importances[topic.importance]] },
+  { label: '預期發送帳號', accounts: topic.publishers }, { label: '預期訂閱帳號', accounts: topic.subscribers },
 ]
 
-/** 移到表單欄位，讓鍵盤與螢幕閱讀器使用者直接接著輸入。等待期間可能已離開頁面，那時不需要移動。 */
-async function focusField(id: string) {
+/** 開啟表單。上一次操作的錯誤已經不適用，復原則保留到下一次成功寫入。 */
+function open(next: { topic?: TopicNote; name?: string }) {
+  if (saving.value) return
+  problem.value = ''
+  editing.value = next
+  opened.value++
+}
+
+/** 重新讀取並等到最後一次讀取完成，途中按下重新整理時才不會以舊清單判斷。 */
+async function refresh() {
+  await reloadTopics()
+  await until(topicsPending).toBe(false)
+}
+
+/** 說明結果並移到該筆主題。被條件擋住時清除條件，否則會像是沒有存到；確認清單真的有這一筆才清除。 */
+async function locate(name: string, done: string) {
+  // 更新期間可能已離開頁面，條件會保留到下次進入，不能再改動。
+  if (!outcome.value) return
+  const listed = !topicsProblem.value && topics.value!.some((topic) => topic.name === name)
+  const hidden = listed && !matches.value.some((topic) => topic.name === name)
+  if (hidden) clearFilters()
+  if (listed) reveal(name)
+  message.value = done + (hidden ? '已清除搜尋與篩選條件。' : listed || topicsProblem.value ? '' : '目前的清單中沒有這一筆，可能已被移除。')
   await nextTick()
-  form.value?.querySelector<HTMLInputElement>(id)?.focus()
+  const row = [...document.querySelectorAll<HTMLElement>('main [data-topic]')].find((element) => element.dataset.name === name)
+  ;(listed && row || outcome.value)?.focus()
 }
 
-/** 清空表單，回到登錄新主題的狀態。 */
-function resetDraft() {
-  original = { ...blank }
-  Object.assign(draft, original)
-  formProblem.value = ''
-}
-
-/** 主動放棄修改，有內容會遺失時先確認。等待結果時不處理，失敗後才能接著修改。 */
-async function cancelEdit() {
-  if (saving.value || !await confirmDiscard()) return
-  resetDraft()
-  await focusField('#topic-name')
+/** 表單已經寫入成功。之後的讀取失敗只影響清單，因此分開說明，不讓人誤以為要重送。 */
+async function finish(name: string, done: string) {
+  removed.value = undefined
+  message.value = ''
+  saving.value = true
+  await refresh()
+  saving.value = false
+  await locate(name, done)
 }
 
 /**
- * 沿用同一份表單修改，名稱固定不變，因此先確認能否捨棄目前的內容。陣列轉成文字後再編輯，取消時不會動到清單。
- * 等待結果時不切換，否則完成後會清掉另一筆的內容。
- */
-async function edit(topic: TopicNote) {
-  if (saving.value || !await confirmDiscard()) return
-  original = {
-    ...topic, tags: topic.tags.join('\n'), publishers: topic.publishers.join('\n'), subscribers: topic.subscribers.join('\n'), editing: true,
-  }
-  Object.assign(draft, original)
-  formProblem.value = ''
-  void focusField('#topic-description')
-}
-
-/**
- * 執行一次變更並更新清單，傳回是否成功。按鈕保持可聚焦，因此在這裡擋下重複送出。
+ * 執行一次移除或復原並更新清單，傳回是否成功。按鈕保持可聚焦，因此在這裡擋下重複送出。
  * 上一筆移除的內容只留在畫面上，下一個操作成功才放棄復原，失敗時不能連它一起遺失。
  */
 async function change(action: () => Promise<unknown>, done: string) {
   if (saving.value) return false
   saving.value = true
-  formProblem.value = ''
+  problem.value = ''
   if (!removed.value) message.value = ''
   try {
     await action()
     // 清單更新後才說完成：在那之前其他按鈕還不會有反應。
-    await reloadTopics()
+    await refresh()
     removed.value = undefined
     message.value = done
     return true
   } catch (error) {
-    formProblem.value = describeError(error)
+    problem.value = describeError(error)
     return false
   } finally {
     saving.value = false
   }
 }
 
-/** 一律送出所有欄位：後台會保留省略的欄位，漏送就無法清空，復原也會不完整。 */
-const save = ({ name, ...content }: TopicNote, editing = false) => request(editing ? 'PUT' : 'POST', `/api/topics/${encodeURIComponent(name)}`, content)
-
-/** 每行一項，略過空行。其餘規則由後台檢查並說明。 */
-const lines = (text: string) => text.split('\n').map((line) => line.trim()).filter(Boolean)
-
-/** 登錄或修改。已登錄的名稱要從清單編輯，避免不小心蓋掉原本的內容。 */
-async function submit() {
-  if (!draft.editing && topics.value!.some((topic) => topic.name === draft.name)) {
-    formProblem.value = `「${draft.name}」已經登錄過，請在清單中編輯。`
-    return focusField('#topic-name')
-  }
-  const { editing, ...fields } = draft
-  const topic = { ...fields, tags: lines(fields.tags), publishers: lines(fields.publishers), subscribers: lines(fields.subscribers) }
-  if (saving.value) return
-  submitting = true
-  const saved = await change(() => save(topic, editing), editing ? `已更新「${topic.name}」。` : `已登錄「${topic.name}」。`)
-  submitting = false
-  if (!saved) return
-  resetDraft()
-  await focusField('#topic-name')
-}
-
 /** 只刪除後台的登錄，可以復原，因此不另外詢問。原本的按鈕會消失，焦點移到復原。 */
 async function remove(topic: TopicNote) {
-  if (draft.editing && draft.name === topic.name && !await confirmDiscard()) return
-  if (!await change(() => request('DELETE', `/api/topics/${encodeURIComponent(topic.name)}`), `已移除「${topic.name}」。`)) return
-  if (draft.editing && draft.name === topic.name) resetDraft()
-  await offerUndo(topic)
+  if (await change(() => request('DELETE', `/api/topics/${encodeURIComponent(topic.name)}`), `已移除「${topic.name}」。`)) await offerUndo(topic)
 }
 
 /** 顯示復原並移入焦點；操作期間可能已離開頁面，那時不需要移動。 */
@@ -210,7 +187,8 @@ async function offerUndo(topic: TopicNote) {
 
 /** 把剛移除的登錄完整加回來。失敗時保留復原，否則內容就找不回來了。 */
 async function restore(topic: TopicNote) {
-  if (await change(() => save(topic), `已復原「${topic.name}」。`)) return focusField('#topic-name')
+  const done = `已復原「${topic.name}」。`
+  if (await change(() => saveTopic('POST', topic), done)) return locate(topic.name, done)
   message.value = `「${topic.name}」還沒有復原。`
   await offerUndo(topic)
 }
@@ -219,11 +197,15 @@ async function restore(topic: TopicNote) {
 <template>
   <PageHeader title="主題與規則" :pending="pending" :problem="topicsProblem || accessProblem" :time="access?.lastSuccessAt ? `資料時間 ${showTime(access.lastSuccessAt)}` : undefined" @reload="reloadTopics(); reloadAccess()" />
   <p role="status" class="not-empty:mb-4 wrap-anywhere">{{ notice }}</p>
-  <section class="mb-10" aria-labelledby="topics-heading">
-    <h2 id="topics-heading" class="text-lg font-bold">已登錄的主題</h2>
-    <p>你自己記下的主題用途，只存在後台。ntfy 不提供主題清單，因此這裡不是所有使用中的主題。</p>
-    <p class="mb-3">發送與訂閱帳號只是預期用途，不代表帳號存在、實際訂閱或已獲授權。</p>
+  <Button v-if="topics" data-register class="mb-4" :aria-disabled="saving" @click="open({})">登錄主題</Button>
+  <p v-if="hint" data-hint class="mb-4 flex flex-wrap items-center gap-x-2.5">
+    <StateMark tone="warning" />
+    <span class="min-w-0">{{ hint.text }}</span>
+    <button type="button" class="text-primary underline underline-offset-4 pointer-coarse:min-h-11" @click="reconcileHeading!.focus()">{{ hint.action }}</button>
+  </p>
 
+  <section class="mb-10" aria-labelledby="topics-heading">
+    <h2 id="topics-heading" class="sr-only">已登錄的主題</h2>
     <search v-if="topics" class="mb-3 flex flex-wrap gap-x-4 gap-y-3">
       <div class="grid min-w-[min(12rem,100%)] flex-1 gap-1.5">
         <Label for="topic-query">搜尋登錄</Label>
@@ -242,8 +224,9 @@ async function restore(topic: TopicNote) {
     </search>
     <p id="topic-count" role="status" tabindex="-1" class="mb-2 w-fit text-muted-foreground tabular-nums">{{ count }}</p>
 
-    <div role="status">
-      <p v-if="message" class="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+    <p v-if="problem" role="alert" class="mb-3 text-destructive">{{ problem }}</p>
+    <div ref="outcome" role="status" tabindex="-1" class="w-fit wrap-anywhere not-empty:mb-3">
+      <p v-if="message" class="flex flex-wrap items-center gap-x-4 gap-y-2">
         {{ message }}{{ topicsProblem ? '清單未更新，請重新整理，無須重送。' : '' }}
         <button v-if="removed" ref="undo" type="button" class="text-primary underline underline-offset-4 pointer-coarse:min-h-11" @click="restore(removed)">復原</button>
       </p>
@@ -252,81 +235,57 @@ async function restore(topic: TopicNote) {
     <template v-if="topics">
       <p v-if="topics.length === 0" class="mb-4 text-muted-foreground">還沒有登錄任何主題。</p>
       <p v-else-if="total === 0" class="mb-4">查無符合的登錄，請調整搜尋文字或篩選條件。</p>
-      <ul v-else class="mb-5">
-        <li v-for="topic in shown" :key="topic.name" data-topic :data-name="topic.name" tabindex="-1" class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t py-2.5 last:border-b">
-          <div class="min-w-[min(10rem,100%)] flex-1">
-            <p class="font-mono font-bold wrap-anywhere" translate="no">{{ topic.name }}</p>
-            <p class="wrap-anywhere">{{ topic.description }}</p>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <CopyButton label="主題" :text="topic.name" />
-            <Button variant="outline" size="sm" :aria-label="`編輯 ${topic.name}`" @click="edit(topic)">編輯</Button>
-            <Button variant="outline" size="sm" :aria-label="`移除 ${topic.name}`" @click="remove(topic)">移除</Button>
-          </div>
-          <dl class="grid w-full grid-cols-[repeat(auto-fill,minmax(min(14rem,100%),1fr))] gap-x-6 gap-y-1">
-            <div v-for="field in describe(topic)" :key="field.label" class="flex gap-2">
-              <dt class="shrink-0 text-muted-foreground">{{ field.label }}</dt>
-              <dd class="flex min-w-0 flex-wrap content-start gap-1 wrap-anywhere" :translate="field.accounts ? 'no' : undefined">
-                <template v-if="field.text">{{ field.text }}</template>
-                <template v-else-if="field.items?.length">
-                  <span v-for="item in field.items" :key="item" class="min-w-0 rounded-sm bg-accent px-1.5 text-accent-foreground">{{ item }}</span>
-                </template>
-                <span v-else class="text-muted-foreground">未指定</span>
-              </dd>
+      <template v-else>
+        <!-- 欄名只供對照，各筆自己的標籤才會被讀出，因此對輔助技術隱藏。 -->
+        <div data-columns aria-hidden="true" class="columns pb-1.5 text-sm text-muted-foreground">
+          <span>主題與用途</span><span>服務與分類</span><span>環境與重要度</span><span>預期發送帳號</span><span>預期訂閱帳號</span>
+        </div>
+        <ul class="mb-4">
+          <li v-for="topic in shown" :key="topic.name" data-topic :data-name="topic.name" tabindex="-1" class="record grid gap-x-4 gap-y-2 border-t py-3 last:border-b">
+            <div class="min-w-0">
+              <p class="font-mono font-bold wrap-anywhere" translate="no">{{ topic.name }}</p>
+              <p class="wrap-anywhere">{{ topic.description }}</p>
+              <p v-if="topic.tags.length" class="mt-1 flex flex-wrap gap-1 wrap-anywhere">
+                <span class="mr-1 text-muted-foreground @min-[58rem]:sr-only">標籤</span>
+                <span v-for="tag in topic.tags" :key="tag" class="min-w-0 rounded-sm bg-accent px-1.5 text-accent-foreground">{{ tag }}</span>
+              </p>
             </div>
-          </dl>
-        </li>
-      </ul>
+            <dl class="fields grid grid-cols-[repeat(auto-fill,minmax(min(14rem,100%),1fr))] gap-x-6 gap-y-1">
+              <div v-for="field in describe(topic)" :key="field.label" class="flex min-w-0 gap-2">
+                <dt class="shrink-0 text-muted-foreground @min-[58rem]:sr-only">{{ field.label }}</dt>
+                <dd v-if="field.accounts?.length" class="flex min-w-0 flex-wrap content-start gap-1 wrap-anywhere" translate="no">
+                  <span v-for="account in field.accounts" :key="account" class="min-w-0 rounded-sm bg-accent px-1.5 text-accent-foreground">{{ account }}</span>
+                </dd>
+                <dd v-else-if="field.texts?.some(Boolean)" class="min-w-0 wrap-anywhere">
+                  <p v-for="(text, index) in field.texts" :key="index" :class="{ 'text-muted-foreground': index || !text }">{{ text || '未指定' }}</p>
+                </dd>
+                <dd v-else class="text-muted-foreground">未指定</dd>
+              </div>
+            </dl>
+            <div class="actions flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <CopyButton label="主題" :text="topic.name" />
+              <RouterLink
+                :to="{ path: '/permissions', query: { topic: topic.name } }" :aria-label="`檢查權限 ${topic.name}`"
+                class="text-primary underline underline-offset-4 pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+              >
+                檢查權限
+              </RouterLink>
+              <Button variant="outline" size="sm" :aria-disabled="saving" :aria-label="`編輯 ${topic.name}`" @click="open({ topic })">編輯</Button>
+              <Button variant="outline" size="sm" :aria-disabled="saving" :aria-label="`移除 ${topic.name}`" @click="remove(topic)">移除</Button>
+            </div>
+          </li>
+        </ul>
+      </template>
       <ListPager v-model:size="conditions.size" label="登錄" :total="total" :page="page" :pages="pages" @turn="turn($event, 'topic-count')" />
     </template>
-
-    <form v-if="topics" ref="form" class="grid gap-3 rounded-md border bg-card p-4" aria-labelledby="topic-form-heading" @submit.prevent="submit">
-      <h3 id="topic-form-heading" class="font-bold">{{ draft.editing ? '修改登錄' : '登錄主題' }}</h3>
-      <div class="grid gap-1.5">
-        <Label for="topic-name">主題名稱</Label>
-        <Input
-          id="topic-name" v-model="draft.name" name="topic" required maxlength="64" pattern="[\-_A-Za-z0-9]+" class="font-mono read-only:opacity-70"
-          :readonly="draft.editing" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="topic-name-help"
-        />
-        <p id="topic-name-help" class="text-muted-foreground">英文字母、數字、- 與 _，不含萬用字元 *。</p>
-      </div>
-      <div class="grid gap-1.5">
-        <Label for="topic-description">用途說明</Label>
-        <Input id="topic-description" v-model="draft.description" name="description" required maxlength="200" autocomplete="off" />
-      </div>
-      <fieldset class="grid min-w-0 gap-3 sm:grid-cols-2" aria-describedby="topic-details-help">
-        <legend class="mb-2 font-bold">補充資料（選填）</legend>
-        <p id="topic-details-help" class="text-muted-foreground sm:col-span-full">內容會以純文字進入備份，不要填入密碼或 Token。帳號不必已經存在。</p>
-        <div v-for="field in textFields" :key="field.key" class="grid content-start gap-1.5">
-          <Label :for="field.id">{{ field.label }}</Label>
-          <Input :id="field.id" v-model="draft[field.key]" :name="field.key" :maxlength="field.maximum" autocomplete="off" />
-        </div>
-        <div class="grid content-start gap-1.5">
-          <Label for="topic-importance">重要度</Label>
-          <select id="topic-importance" v-model="draft.importance" name="importance" class="min-h-10 rounded-md border border-input bg-card px-3 text-base text-foreground pointer-coarse:min-h-11">
-            <option v-for="(label, value) in importances" :key="value" :value="value">{{ label }}</option>
-          </select>
-        </div>
-        <div v-for="field in listFields" :key="field.key" class="grid content-start gap-1.5" :class="{ 'sm:col-span-full': field.key === 'tags' }">
-          <Label :for="`topic-${field.key}`">{{ field.label }}</Label>
-          <textarea
-            :id="`topic-${field.key}`" v-model="draft[field.key]" :name="field.key" rows="2" autocomplete="off" autocapitalize="off" spellcheck="false"
-            class="field-sizing-content max-h-60 min-h-18 w-full min-w-0 rounded-md border border-input bg-card px-3 py-1.5 text-base" :aria-describedby="`topic-${field.key}-help`"
-          />
-          <p :id="`topic-${field.key}-help`" class="text-muted-foreground">{{ field.help }}</p>
-        </div>
-      </fieldset>
-      <p v-if="formProblem" role="alert" class="text-destructive">{{ formProblem }}</p>
-      <div class="flex flex-wrap gap-2">
-        <Button type="submit" :aria-disabled="saving">{{ draft.editing ? '儲存修改' : '登錄' }}</Button>
-        <Button v-if="draft.editing" type="button" variant="outline" :aria-disabled="saving" @click="cancelEdit">取消修改</Button>
-      </div>
-    </form>
+    <p class="mt-3 max-w-[43rem] text-muted-foreground">
+      你自己記下的主題用途，只存在後台。ntfy 不提供主題清單，因此這裡不是所有使用中的主題。預期發送與訂閱帳號不代表帳號存在、實際訂閱或已獲授權，請以「檢查權限」為準。
+    </p>
   </section>
 
   <section id="reconcile" class="mb-10" aria-labelledby="reconcile-heading">
-    <h2 id="reconcile-heading" class="text-lg font-bold">登錄與規則核對</h2>
-    <p class="mb-3">以區分大小寫的完整名稱比對。只列出差異，不會自動登錄或修改規則，也不代表實際權限。</p>
+    <h2 id="reconcile-heading" ref="reconcileHeading" tabindex="-1" class="w-fit text-lg font-bold">登錄與規則核對</h2>
+    <p class="mb-3 max-w-[43rem]">以區分大小寫的完整名稱比對。只列出差異，不會自動登錄或修改規則，也不代表實際權限。</p>
     <p v-if="!reconciliation.sides">暫時無法核對。{{ reconciliation.reason }}</p>
     <div v-else class="grid gap-x-8 gap-y-5 sm:grid-cols-2">
       <div v-for="side in reconciliation.sides" :id="side.id" :key="side.id" class="min-w-0">
@@ -335,12 +294,15 @@ async function restore(topic: TopicNote) {
         <ul v-if="side.names.length" class="mt-1.5">
           <li v-for="name in side.names" :key="name" class="flex flex-wrap items-center justify-between gap-x-4 border-t py-1.5 last:border-b">
             <span class="min-w-0 font-mono wrap-anywhere" translate="no">{{ name }}</span>
-            <RouterLink
-              :to="{ path: '/permissions', query: { topic: name } }" :aria-label="`檢查權限 ${name}`"
-              class="text-primary underline underline-offset-4 pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center"
-            >
-              檢查權限
-            </RouterLink>
+            <span class="flex flex-wrap items-center gap-x-3">
+              <RouterLink
+                :to="{ path: '/permissions', query: { topic: name } }" :aria-label="`檢查權限 ${name}`"
+                class="text-primary underline underline-offset-4 pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+              >
+                檢查權限
+              </RouterLink>
+              <Button v-if="side.id === 'unregistered'" variant="outline" size="sm" :aria-disabled="saving" :aria-label="`登錄 ${name}`" @click="open({ name })">登錄</Button>
+            </span>
           </li>
         </ul>
       </div>
@@ -349,7 +311,7 @@ async function restore(topic: TopicNote) {
 
   <section v-if="access" aria-labelledby="rules-heading">
     <h2 id="rules-heading" class="text-lg font-bold">ntfy 的權限規則</h2>
-    <p class="mb-3">
+    <p class="mb-3 max-w-[43rem]">
       含有 * 的是萬用規則，會套用到所有符合的主題，數量不等於主題數。要修改單一主題的規則，請到<RouterLink to="/accounts" class="text-primary underline underline-offset-4">帳號</RouterLink>展開該帳號。
     </p>
     <ReadingNotice :reading="access" />
@@ -383,12 +345,51 @@ async function restore(topic: TopicNote) {
           </tbody>
         </table>
       </div>
-      <p class="mt-3 text-muted-foreground">「所有人」的規則也適用於沒有對應規則的登入帳號，不只是匿名使用者。</p>
+      <p class="mt-3 max-w-[43rem] text-muted-foreground">「所有人」的規則也適用於沒有對應規則的登入帳號，不只是匿名使用者。</p>
     </template>
   </section>
+  <TopicDialog
+    v-if="editing" :key="opened" v-bind="editing" :registered="topics!.map((topic) => topic.name)"
+    @done="finish" @close="editing = undefined"
+  />
 </template>
 
 <style scoped>
+.columns {
+  display: none;
+}
+
+/* 欄名與各筆共用同一組欄寬才會對齊；欄位清單只在窄版自成一塊，這裡讓內容直接成為各欄。較窄時操作排成兩列，把寬度留給帳號。 */
+@container (width >= 58rem) {
+  .columns,
+  .record {
+    display: grid;
+    grid-template-columns: minmax(0, 1.8fr) minmax(0, 0.95fr) minmax(0, 0.75fr) minmax(0, 1.45fr) minmax(0, 1.45fr) 8.25rem;
+    column-gap: 1rem;
+  }
+
+  .record {
+    align-items: baseline;
+    padding-block: 0.625rem;
+  }
+
+  .fields,
+  .fields > div {
+    display: contents;
+  }
+
+  .actions {
+    justify-content: end;
+  }
+}
+
+@container (width >= 75rem) {
+  .columns,
+  .record {
+    grid-template-columns: minmax(0, 1.8fr) minmax(0, 0.9fr) minmax(0, 0.7fr) minmax(0, 1.5fr) minmax(0, 1.5fr) 16rem;
+  }
+}
+
 .rules {
   container-type: inline-size;
 }

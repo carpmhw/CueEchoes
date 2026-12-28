@@ -204,16 +204,24 @@ test('未送出的表單離開前先確認，取消後焦點回到原欄位', as
   expect(ntfy.writes).toEqual([])
 })
 
-test('修改主題時從導覽離開，取消後回到編輯區，送出中離開只寫入一次', async ({ page }) => {
+test('修改主題時按上一頁，取消後回到編輯區，送出中離開只寫入一次', async ({ page }) => {
   const written: string[] = []
   page.on('request', (request) => request.method() !== 'GET' && written.push(`${request.method()} ${new URL(request.url()).pathname}`))
-  await page.goto('/topics')
+  /** 對話框擋住導覽，只能用瀏覽器的上一頁離開。 */
+  const back = () => page.evaluate(() => { history.back() })
+  await page.goto('/permissions')
+  await page.getByRole('heading', { level: 1, name: '權限檢查' }).waitFor()
+  await visit(page, '主題與規則')
+  await page.getByRole('button', { name: '登錄主題' }).click()
   await page.getByLabel('主題名稱').fill('lab-leave')
   await page.getByLabel('用途說明').fill('原本')
   await page.keyboard.press('Enter')
+  await expect(page.locator('[data-name="lab-leave"]')).toBeFocused()
   await page.getByRole('button', { name: '編輯 lab-leave' }).click()
   await page.getByLabel('用途說明').fill('改過')
-  await visit(page, '權限檢查')
+  // 對話框開啟時清單無法操作，不會移除正在編輯的主題。
+  await expect(page.getByRole('button', { name: '移除 lab-leave' }).click({ timeout: 500 })).rejects.toThrow()
+  await back()
   await page.getByRole('button', { name: '繼續編輯' }).click()
   await expect(page).toHaveURL('/topics')
   await expect(page).toHaveTitle('主題與規則 | CueEchoes')
@@ -229,7 +237,7 @@ test('修改主題時從導覽離開，取消後回到編輯區，送出中離�
   })
   await page.keyboard.press('Enter')
   await expect.poll(() => written.length).toBe(2)
-  await visit(page, '權限檢查')
+  await back()
   await expect(page.getByRole('heading', { level: 1, name: '權限檢查' })).toBeFocused()
   const answered = page.waitForResponse('**/api/topics/lab-leave')
   release()
@@ -281,9 +289,10 @@ test('連按上一頁時網址與畫面一致，選單也不會擋住確認', as
   await page.getByRole('heading', { level: 1, name: '總覽' }).waitFor()
   await visit(page, '權限檢查')
   await expect(page.getByRole('heading', { level: 1, name: '權限檢查' })).toBeFocused()
-  await visit(page, '主題與規則')
-  await expect(page.getByRole('heading', { level: 1, name: '主題與規則' })).toBeFocused()
-  await page.getByLabel('用途說明').fill('lab-draft')
+  await visit(page, '設定')
+  await expect(page.getByRole('heading', { level: 1, name: '設定' })).toBeFocused()
+  // 用留在頁面上的表單，才能同時開啟選單。
+  await page.getByLabel('新密碼', { exact: true }).fill('lab-draft')
   /** 按瀏覽器的上一頁，不等待導覽完成。 */
   const back = () => page.evaluate(() => { history.back() })
 
@@ -297,9 +306,9 @@ test('連按上一頁時網址與畫面一致，選單也不會擋住確認', as
   await back()
   await page.waitForTimeout(200)
   await page.getByRole('button', { name: '繼續編輯' }).click()
-  await expect(page).toHaveURL('/topics')
-  await expect(page.getByLabel('用途說明')).toBeFocused()
-  await expect(page.getByLabel('用途說明')).toHaveValue('lab-draft')
+  await expect(page).toHaveURL('/settings')
+  await expect(page.getByLabel('新密碼', { exact: true })).toBeFocused()
+  await expect(page.getByLabel('新密碼', { exact: true })).toHaveValue('lab-draft')
 
   await back()
   await expect(discard(page)).toBeVisible()
