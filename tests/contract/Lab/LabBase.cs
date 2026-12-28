@@ -107,10 +107,19 @@ public abstract class LabBase : IAsyncDisposable
     /// <summary>執行 docker 並直接串流輸入與輸出，用於備份檔等二進位內容；失敗時的錯誤訊息先遮罩憑證。</summary>
     protected Task RunAsync(string[] arguments, Stream input, Stream output) => RunProgramAsync("docker", arguments, input, output);
 
-    /// <summary>以相同的環境變數與遮罩方式執行其他程式，例如部署腳本。</summary>
+    protected string? DeploymentDirectory { get; set; }
+
+    /// <summary>演練首次安裝時只讓臨時目錄的設定選擇入口，避免繼承本機部署選項。</summary>
     protected async Task RunProgramAsync(string program, string[] arguments, Stream input, Stream output)
     {
         var start = new ProcessStartInfo(program, arguments) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        if (DeploymentDirectory is not null)
+        {
+            start.WorkingDirectory = DeploymentDirectory;
+            start.Environment.Remove("NTFY_NETWORK");
+            foreach (var key in start.Environment.Keys.Where(k => k.StartsWith("COMPOSE_") || k.StartsWith("CUEECHOES_")).ToArray())
+                start.Environment.Remove(key);
+        }
         foreach (var (name, value) in Variables)
             start.Environment[name] = value;
         using var process = Process.Start(start)!;

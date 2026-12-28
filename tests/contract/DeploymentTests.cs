@@ -25,6 +25,57 @@ public sealed class DeploymentTests(LabImage image) : IClassFixture<LabImage>, I
         await ntfy.DisposeAsync();
     }
 
+    [Theory]
+    [InlineData("", "192.168.1.10", "CUEECHOES_BIND")]
+    [InlineData("192.168.1.10", "", "CUEECHOES_ADDRESS")]
+    public async Task 新版範例缺少位址時指出欄位(string bind, string address, string missing)
+    {
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => DeploymentLab.ExampleConfigAsync(bind, address));
+        Assert.Contains(missing, error.Message);
+    }
+
+    [Fact]
+    public async Task 新版範例預設只發布內網HTTPS()
+    {
+        const string ip = "192.168.1.10";
+        var service = await DeploymentLab.ExampleConfigAsync(ip, ip);
+        var port = Assert.Single(service["ports"]!.AsArray())!;
+        Assert.Equal(8443, (int)port["target"]!);
+        Assert.Equal(ip, (string?)port["host_ip"]);
+        Assert.Equal("8088", (string?)port["published"]);
+        Assert.Equal("private", (string?)service["environment"]!["Access__AllowedSources"]);
+        Assert.Equal("", (string?)service["environment"]!["Proxy__TrustedSources__0"]);
+    }
+
+    [Fact]
+    public async Task 新版範例與舊同機代理設定切換後保留帳號與憑證()
+    {
+        admin = await DeploymentLab.StartAsync(ntfy, image.Name, https: true, fromExample: true);
+        var direct = admin.Entrance;
+        var settings = File.ReadAllText(admin.EnvironmentFile);
+        var fingerprint = await admin.ReadFingerprintAsync();
+        Assert.Contains(fingerprint, await admin.ComposeAsync("logs", "--no-color"));
+        await admin.TrustCertificateAsync();
+        Assert.Equal(204, await admin.RemoteSignInAsync(11, direct, admin.Password));
+        File.Delete(Path.Combine(admin.SecretsDirectory, "admin-password"));
+        await admin.ComposeAsync("up", "-d", "--no-build", "--wait", "--force-recreate");
+        Assert.Equal(fingerprint, await admin.ReadFingerprintAsync());
+
+        // 模擬沿用沒有指定入口的舊設定，不能依靠新版範例的位址或選檔。
+        File.WriteAllLines(admin.EnvironmentFile, settings.Split('\n')
+            .Where(line => !line.StartsWith("COMPOSE_FILE=") && !line.StartsWith("CUEECHOES_BIND=") && !line.StartsWith("CUEECHOES_ADDRESS=")));
+        await admin.ComposeAsync("up", "-d", "--no-build", "--wait");
+        Assert.Equal($"127.0.0.1:{admin.Port}", await admin.InspectAsync("{{range .HostConfig.PortBindings}}{{range .}}{{.HostIp}}:{{.HostPort}}{{end}}{{end}}"));
+        await admin.StartProxyAsync();
+        using var browser = new AdminBrowser(admin.Entrance);
+        await browser.SignInAsync(admin.Password);
+
+        File.WriteAllText(admin.EnvironmentFile, settings);
+        await admin.ComposeAsync("up", "-d", "--no-build", "--wait");
+        Assert.Equal(fingerprint, await admin.ReadFingerprintAsync());
+        Assert.Equal(204, await admin.RemoteSignInAsync(11, direct, admin.Password));
+    }
+
     [Fact]
     public async Task 只能從Nginx以HTTPS使用且停止後台不影響通知()
     {

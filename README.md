@@ -104,12 +104,20 @@ flowchart LR
 
 需要 Docker Engine 28 以上、Compose 2.33.1 以上，以及一個執行中的 ntfy。還沒有 ntfy 時，可以用 [`deploy/compose.ntfy.yaml`](deploy/compose.ntfy.yaml) 建立，再自行加入管理員帳號。
 
-先選擇連線方式：
+### 快速安裝
+
+新版部署範例預設使用**直接 HTTPS**。後台會自動產生自簽憑證，無須 Nginx、網域或自備 TLS 憑證。限內網使用，VPN 需另設允許網段。
+
+1. 依[安裝手冊](deploy/README.md#安裝)取得對應版本的部署檔，在 `deploy/` 將 `.env.example` 複製成 `.env`。
+2. 把 `CUEECHOES_BIND` 和 `CUEECHOES_ADDRESS` 都填成主機內網 IPv4，設定 ntfy 網路與位址，準備後台初始密碼和 ntfy 管理 Token。
+3. 拉取映像並啟動後，開啟 `https://<主機 IP>:8088`。先比對瀏覽器與主機日誌的 SHA-256 憑證指紋，確認一致再登入。
+
+已有部署請[保留原 `.env` 升級](deploy/README.md#升級)。若要[切換連線方式](deploy/README.md#切換連線方式)，請另行操作。
 
 | 情況 | 連線方式 |
 |---|---|
-| 沒有 Nginx、網域或憑證 | [直接 HTTPS](deploy/README.md#直接-https)，開啟 `https://<主機 IP>:8088` |
-| Nginx 在同一台主機 | [Nginx 連到 `127.0.0.1:8088`](deploy/README.md#同一台主機的-nginx)（預設） |
+| 新安裝（預設） | [直接 HTTPS 或自備憑證](deploy/README.md#直接-https) |
+| Nginx 在同一台主機 | [Nginx 連到 `127.0.0.1:8088`](deploy/README.md#同一台主機的-nginx) |
 | Nginx 在其他主機 | [Nginx 以 HTTPS 連到後台](deploy/README.md#其他主機的-nginx) |
 | Nginx 在容器內 | [經由共用的容器網路](deploy/README.md#nginx-也在容器內) |
 

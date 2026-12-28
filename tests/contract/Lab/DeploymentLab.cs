@@ -38,30 +38,67 @@ public sealed class DeploymentLab : LabBase
     // 目錄只有自己可讀，裡面的憑證目錄才可以開放給容器的執行身分，做法與部署手冊相同。
     private readonly string directory = Directory.CreateTempSubdirectory("cueechoes-deploy-").FullName;
     private readonly bool sharedNetwork;
-    private readonly bool https;
     private readonly string proxyPrefix = $"10.{RandomNumberGenerator.GetInt32(100, 250)}.{RandomNumberGenerator.GetInt32(256)}";
     private readonly List<string> extraImages = [];
 
-    /// <summary>只能經 StartAsync 建立。</summary>
-    private DeploymentLab(NtfyLab ntfy, string image, bool sharedNetwork, bool https)
+    /// <summary>複製交付檔案讓 Compose 自行選檔，不接觸開發者的 .env。</summary>
+    private static string CopyExample(string target, string bind, string address)
     {
-        (this.sharedNetwork, this.https) = (sharedNetwork, https);
+        foreach (var file in new[] { "compose.yaml", "compose.https.yaml", "compose.proxy-network.yaml" })
+            File.Copy(Path.Combine(Root, "deploy", file), Path.Combine(target, file));
+        var settings = File.ReadAllText(Path.Combine(Root, "deploy", ".env.example"));
+        return Replace(Replace(settings, "\nCUEECHOES_BIND=\n", $"\nCUEECHOES_BIND={bind}\n"),
+            "\nCUEECHOES_ADDRESS=\n", $"\nCUEECHOES_ADDRESS={address}\n");
+    }
+
+    /// <summary>只解析設定，不占用預設埠，也不啟動未填妥位址的服務。</summary>
+    public static async Task<JsonNode> ExampleConfigAsync(string bind, string address)
+    {
+        var target = Directory.CreateTempSubdirectory("cueechoes-example-");
+        try
+        {
+            File.WriteAllText(Path.Combine(target.FullName, ".env"), CopyExample(target.FullName, bind, address));
+            await using var runner = new Runner();
+            return await runner.ConfigAsync(target.FullName);
+        }
+        finally
+        {
+            target.Delete(true);
+        }
+    }
+
+    /// <summary>首次安裝讓 Compose 從臨時目錄讀取 .env，其餘案例保留明確選檔以配合備份腳本。</summary>
+    private DeploymentLab(NtfyLab ntfy, string image, bool sharedNetwork, bool https, bool fromExample)
+    {
+        this.sharedNetwork = sharedNetwork;
         var prefix = $"10.{RandomNumberGenerator.GetInt32(100, 250)}.{RandomNumberGenerator.GetInt32(256)}";
-        var environment = Path.Combine(directory, "env");
-        File.WriteAllText(environment, $"""
+        Variables["COMPOSE_PROJECT_NAME"] = $"cueechoes-lab-{RunId}-admin";
+        Variables["CUEECHOES_SECRETS_DIR"] = SecretsDirectory;
+        Variables["CUEECHOES_SUBNET"] = $"{prefix}.0/29";
+        Variables["CUEECHOES_GATEWAY"] = $"{prefix}.1";
+        if (https)
+            Entrance = new Uri($"https://{HostAddress}:{Port}");
+        if (fromExample)
+        {
+            DeploymentDirectory = directory;
+            EnvironmentFile = Path.Combine(directory, ".env");
+            var settings = CopyExample(directory, HostAddress, HostAddress);
+            settings = Replace(settings, "CUEECHOES_IMAGE=ghcr.io/carpmhw/cueechoes:latest", $"CUEECHOES_IMAGE={image}");
+            settings = Replace(settings, "NTFY_NETWORK=shared-ntfy", $"NTFY_NETWORK={ntfy.Network}");
+            File.WriteAllText(EnvironmentFile, Replace(settings, "CUEECHOES_PORT=8088", $"CUEECHOES_PORT={Port}"));
+            return;
+        }
+        EnvironmentFile = Path.Combine(directory, "env");
+        File.WriteAllText(EnvironmentFile, $"""
             CUEECHOES_IMAGE={image}
             Ntfy__Url=http://ntfy
             Writes__CreateUser=true
             """);
-        Variables["COMPOSE_PROJECT_NAME"] = $"cueechoes-lab-{RunId}-admin";
         Variables["COMPOSE_FILE"] = string.Join(':', new[] { "compose.yaml", sharedNetwork ? "compose.proxy-network.yaml" : https ? "compose.https.yaml" : null }
             .OfType<string>().Select(file => Path.Combine(Root, "deploy", file)));
         // 明確指定設定檔，才不會讀到開發者本機的 deploy/.env。
-        Variables["COMPOSE_ENV_FILES"] = Variables["CUEECHOES_ENV_FILE"] = environment;
-        Variables["CUEECHOES_SECRETS_DIR"] = SecretsDirectory;
+        Variables["COMPOSE_ENV_FILES"] = Variables["CUEECHOES_ENV_FILE"] = EnvironmentFile;
         Variables["CUEECHOES_PORT"] = Port.ToString();
-        Variables["CUEECHOES_SUBNET"] = $"{prefix}.0/29";
-        Variables["CUEECHOES_GATEWAY"] = $"{prefix}.1";
         Variables["NTFY_NETWORK"] = ntfy.Network;
         if (sharedNetwork)
         {
@@ -69,11 +106,7 @@ public sealed class DeploymentLab : LabBase
             Variables["CUEECHOES_TRUSTED_PROXY"] = $"{proxyPrefix}.10/32";
         }
         if (https)
-        {
             Variables["CUEECHOES_BIND"] = Variables["CUEECHOES_ADDRESS"] = HostAddress;
-            Entrance = new Uri($"https://{HostAddress}:{Port}");
-        }
-        EnvironmentFile = environment;
     }
 
     /// <summary>後台發布在主機的埠。</summary>
@@ -118,9 +151,9 @@ public sealed class DeploymentLab : LabBase
     /// 準備憑證、啟動後台與 Nginx。sharedNetwork 代表 Nginx 也在容器網路內；
     /// https 代表由後台直接提供 HTTPS，不啟動 Nginx，另外準備一台模擬的其他主機。
     /// </summary>
-    public static async Task<DeploymentLab> StartAsync(NtfyLab ntfy, string image, bool sharedNetwork = false, bool https = false)
+    public static async Task<DeploymentLab> StartAsync(NtfyLab ntfy, string image, bool sharedNetwork = false, bool https = false, bool fromExample = false)
     {
-        var lab = new DeploymentLab(ntfy, image, sharedNetwork, https);
+        var lab = new DeploymentLab(ntfy, image, sharedNetwork, https, fromExample);
         try
         {
             Directory.CreateDirectory(lab.SecretsDirectory);
@@ -360,14 +393,13 @@ public sealed class DeploymentLab : LabBase
         return new Uri($"https://{RemoteAddress(10)}");
     }
 
-    /// <summary>合併 Docker 的兩條輸出，避免漏掉 Nginx 寫到標準錯誤的完整請求。</summary>
+    /// <summary>切換入口時兩種代理容器可能同時存在，兩者的標準輸出與錯誤都需遮罩。</summary>
     private async Task<string> CollectLogsAsync()
     {
         using var logs = new MemoryStream();
-        var proxy = https ? RemoteName : ProxyName;
         var admin = (await ComposeAsync("ps", "-aq", "cueechoes")).Trim();
-        var nginx = (await RunAsync(["ps", "-aq", "--filter", $"name=^{proxy}$"])).Trim();
-        foreach (var id in new[] { admin, nginx }.Where(id => id.Length > 0))
+        var proxies = await RunAsync(["ps", "-aq", "--filter", $"name=^({ProxyName}|{RemoteName})$"]);
+        foreach (var id in proxies.Split('\n', StringSplitOptions.RemoveEmptyEntries).Append(admin).Where(id => id.Length > 0))
             await RunProgramAsync("sh", ["-c", "docker logs \"$1\" 2>&1", "logs", id], Stream.Null, logs);
         return Encoding.UTF8.GetString(logs.ToArray());
     }
@@ -382,7 +414,7 @@ public sealed class DeploymentLab : LabBase
     }
 
     /// <summary>以實際掛載的設定驗證語法，並等到能從 HTTPS 入口連到後台。</summary>
-    private async Task StartProxyAsync()
+    public async Task StartProxyAsync()
     {
         using var key = RSA.Create(2048);
         var certificate = new CertificateRequest("CN=ntfy-admin.example.com", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
@@ -435,6 +467,13 @@ public sealed class DeploymentLab : LabBase
     /// <summary>沒有隔離環境時使用的執行者。</summary>
     private sealed class Runner : LabBase
     {
+        /// <summary>只回傳後台設定，避免測試輸出整份組態。</summary>
+        public async Task<JsonNode> ConfigAsync(string directory)
+        {
+            DeploymentDirectory = directory;
+            return JsonNode.Parse(await RunAsync(["compose", "config", "--format", "json"]))!["services"]!["cueechoes"]!;
+        }
+
         /// <summary>執行並丟棄輸出。</summary>
         public Task ExecuteAsync(string[] arguments) => RunAsync(arguments);
 

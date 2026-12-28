@@ -1,15 +1,15 @@
 # 部署手冊
 
-後台連到既有的 ntfy，只能經由 HTTPS 使用。以下指令都在 `deploy/` 執行。
+後台連到既有的 ntfy。新安裝按下方步驟即可直接使用 HTTPS，無須 Nginx、網域或自備 TLS 憑證。已有部署請直接看[升級](#升級)。除另有說明外，指令都在 CueEchoes 的 `deploy/` 執行。
 
-先選擇連線方式：
+`.env` 只保留一行 `COMPOSE_FILE`。下表列出各模式的值，選用 Nginx 時請在啟動前替換範例設定。
 
-| 情況 | 連線方式 | 設定 |
+| 連線方式 | `COMPOSE_FILE` | 後台入口 |
 |---|---|---|
-| 沒有 Nginx，或只在內網使用、沒有網域與憑證 | 瀏覽器直接連到 `https://<主機 IP>:8088` | [直接 HTTPS](#直接-https) |
-| Nginx 在其他主機 | Nginx 以 HTTPS 連到後台 | [其他主機的 Nginx](#其他主機的-nginx) |
-| Nginx 在同一台主機 | Nginx 連到 `127.0.0.1:8088` | 預設，見[同一台主機的 Nginx](#同一台主機的-nginx) |
-| Nginx 在同一台主機的容器內 | Nginx 經由共用的容器網路連入 | [Nginx 也在容器內](#nginx-也在容器內) |
+| [直接 HTTPS](#直接-https)（新安裝預設） | `compose.yaml:compose.https.yaml` | `https://<主機 IP>:8088` |
+| [其他主機的 Nginx](#其他主機的-nginx) | `compose.yaml:compose.https.yaml` | HTTPS，另指定受信代理 |
+| [同一台主機的 Nginx](#同一台主機的-nginx) | `compose.yaml` | `127.0.0.1:8088` |
+| [Nginx 也在容器內](#nginx-也在容器內) | `compose.yaml:compose.proxy-network.yaml` | 共用網路，不發布主機埠 |
 
 ## 安裝
 
@@ -31,20 +31,40 @@ ntfy 在其他主機時沒有共用的網路，先用 `docker network create cue
 
 `Ntfy__Url` 是後台在該網路連到 ntfy 的位址，例如 `http://ntfy`。
 
-再依選擇的連線方式完成 `.env` 的其他設定。
+直接 HTTPS 請編輯 `.env` 既有欄位。以下以主機內網 IPv4 `192.168.1.10` 為例，請換成實際位址：
+
+```text
+COMPOSE_FILE=compose.yaml:compose.https.yaml
+CUEECHOES_BIND=192.168.1.10
+CUEECHOES_ADDRESS=192.168.1.10
+CUEECHOES_PORT=8088
+```
+
+預設只允許內網來源。使用 VPN 或自備憑證時，先看[直接 HTTPS](#直接-https)。只有直接 HTTPS 與遠端 Nginx 需要填寫上述兩個位址欄位。
 
 > [!WARNING]
 > 使用 `http` 時管理 Token 以明文傳輸，只適合同一台主機的容器網路。ntfy 在其他主機時請用 `https`。
 
-**2. 建立憑證檔**
+**2. 準備管理員初始密碼與 ntfy Token**
+
+在 CueEchoes 的 `deploy/` 建立後台初始密碼，另存至密碼管理器：
 
 ```bash
 install -d -m 0700 secrets
 install -d -m 0755 secrets/cueechoes
 openssl rand -base64 24 > secrets/cueechoes/admin-password
-# 在 ntfy 的部署目錄為管理員帳號建立專用 Token，把 tk_ 開頭的內容存成 secrets/cueechoes/ntfy-token
+```
+
+在 **ntfy 的部署目錄**為 ntfy 管理員建立專用 Token。若使用 `compose.ntfy.yaml`，請在 `docker compose` 後加上 `-f compose.ntfy.yaml`。
+
+```bash
 docker compose exec ntfy ntfy token add --label=cueechoes <管理員帳號>
-chmod 0644 secrets/cueechoes/*
+```
+
+回到 CueEchoes 的 `deploy/`，將 `tk_` 開頭的 Token 存入 `secrets/cueechoes/ntfy-token`，再設定權限：
+
+```bash
+chmod 0644 secrets/cueechoes/admin-password secrets/cueechoes/ntfy-token
 ```
 
 外層目錄只有自己可以進入，內層檔案才能讓容器的執行身分（UID 1654）讀取。兩層的權限都不能省略。
@@ -52,11 +72,14 @@ chmod 0644 secrets/cueechoes/*
 **3. 啟動**
 
 ```bash
+docker compose config --quiet
 docker compose pull
 docker compose up -d --no-build --wait
-docker compose logs cueechoes     # 看到「管理員已建立」後，保存密碼並刪除檔案
-rm secrets/cueechoes/admin-password
+docker compose ps
+docker compose logs cueechoes
 ```
+
+設定檢查若指出缺少 `CUEECHOES_BIND` 或 `CUEECHOES_ADDRESS`，先補齊再啟動。直接 HTTPS 應只發布指定 IPv4 的 `8088` 到容器 `8443`。看到「管理員已建立」並確認已保存密碼後，執行 `rm secrets/cueechoes/admin-password`。
 
 拉取時出現 `denied` 或 `unauthorized`，代表映像沒有公開。向映像的管理者取得權限，再以只有 `read:packages` 權限的 GitHub classic token 登入：
 
@@ -66,27 +89,19 @@ docker login ghcr.io -u <GitHub 帳號>     # 在提示中貼上 token，不要�
 
 **4. 登入**
 
-直接 HTTPS 時開啟 `https://<主機 IP>:8088`，其他方式先完成 Nginx 的設定。以 `admin-password` 的密碼登入。
+開啟 `https://<主機 IP>:8088`。使用自簽憑證時，瀏覽器會警告憑證不受信任。在可信的部署主機執行：
+
+```bash
+docker compose logs cueechoes | grep 指紋
+```
+
+比對瀏覽器顯示的 SHA-256 指紋與日誌最後一筆。若不一致或無法核對，請停止登入；確認一致後才接受警告並輸入已保存的後台初始密碼。使用 Nginx 時先完成對應設定，再從代理的 HTTPS 網址登入。
 
 ## 連線方式
 
 ### 直接 HTTPS
 
-在 `.env` 加入以下設定，IP 換成這台主機的內網 IP：
-
-```text
-COMPOSE_FILE=compose.yaml:compose.https.yaml
-CUEECHOES_BIND=192.168.1.10
-CUEECHOES_ADDRESS=192.168.1.10
-```
-
-`CUEECHOES_BIND` 是要監聽的主機位址，只能填 IPv4。`CUEECHOES_ADDRESS` 是寫入憑證的 IP 或英文名稱，有多個時以逗號分隔。
-
-第一次啟動會產生自簽憑證，瀏覽器會顯示不安全的警告。略過之前，先核對瀏覽器顯示的 SHA-256 指紋與日誌最後一筆相同：
-
-```bash
-docker compose logs cueechoes | grep 指紋
-```
+沿用[安裝](#安裝)的設定，瀏覽器直連時不要設定 `CUEECHOES_TRUSTED_PROXY`。`CUEECHOES_BIND` 是主機監聽的 IPv4；`CUEECHOES_ADDRESS` 是寫入自簽憑證的 IP 或英文名稱，多個以逗號分隔。
 
 - 憑證保存在金鑰卷，升級或重建容器後不變，效期 825 天。
 - 變更 `CUEECHOES_ADDRESS`，或在到期前 30 天內重新啟動，會產生新的憑證並再次出現警告。只在啟動時檢查，連續執行超過效期時要自行重新啟動。
@@ -143,17 +158,31 @@ docker compose exec -T cueechoes cat /keys/https/cueechoes.crt > cueechoes.crt
 
 ### 同一台主機的 Nginx
 
-以 [nginx/cueechoes.conf](nginx/cueechoes.conf) 為範本，改成自己的網域與憑證。
+將 `.env` 的選檔改為 `COMPOSE_FILE=compose.yaml`，移除 `CUEECHOES_TRUSTED_PROXY`，沿用容器閘道的信任設定。以 [nginx/cueechoes.conf](nginx/cueechoes.conf) 為範本，改成自己的網域與憑證。
 
 後台只接受 Nginx 轉送的 HTTPS 請求。出現「後台只能經由 HTTPS 使用」時，檢查 Nginx 是否送出 `X-Forwarded-Proto`，以及來源是否符合 `CUEECHOES_TRUSTED_PROXY`。
 
 ### Nginx 也在容器內
 
-把 Nginx 加入共用的內部網路並指定固定位址，再到 `.env` 啟用最後三行設定。這樣不會發布主機埠，Nginx 改連 `http://cueechoes:8080`。只信任 Nginx 的位址，不要填入整個網段。
+把 Nginx 加入共用的內部網路並指定固定位址。將 `.env` 的選檔改為 `COMPOSE_FILE=compose.yaml:compose.proxy-network.yaml`，填入 `PROXY_NETWORK` 與 `CUEECHOES_TRUSTED_PROXY`（只填 Nginx 的固定位址加 `/32`）。後台不發布主機埠，Nginx 改連 `http://cueechoes:8080`。
 
 ### 切換連線方式
 
-先升級並確認可以正常使用，備份後再修改 `.env`，然後執行 `docker compose up -d --wait`。不要和升級同時進行，舊版不支援直接 HTTPS。帳號與操作紀錄不受影響。退回同一台主機的 Nginx 時，移除 `COMPOSE_FILE` 與 `CUEECHOES_TRUSTED_PROXY`。
+1. 先完成升級，確認原入口可登入。[備份](#備份)資料，保存原 `.env` 及代理設定。
+2. 依[模式表](#部署手冊)替換 `COMPOSE_FILE`，移除舊模式的代理與網路設定，填妥新模式欄位。確認 shell 沒有同名變數覆蓋 `.env`。
+3. 使用備份保留的本機映像，避免 `latest` 已改指其他版本。將 `backup` 換成本次備份目錄，在 Bash 執行：
+
+   ```bash
+   backup=~/cueechoes-backup-$(date +%F)
+   image=$(cat "$backup/image") &&
+     id=$(cat "$backup/image-id") &&
+     [ -n "$id" ] && [ "$(docker image inspect -f '{{.Id}}' "$image")" = "$id" ] &&
+     docker compose config --quiet &&
+     CUEECHOES_IMAGE="$image" docker compose up -d --no-build --pull never --wait
+   ```
+
+   若檢查失敗，請先核對備份目錄與本機映像。成功後用 `docker compose ps` 核對發布位址與埠，再核對憑證並用原帳號登入。上述映像指定只對這次啟動生效，日後執行 `up` 前請確認 `.env` 的映像版本。
+4. 若切換失敗，還原原 `.env` 與代理設定，重做第 3 步。保留資料卷與金鑰卷，不要執行 `down -v`。若憑證已更新，請重新核對指紋及遠端代理信任。
 
 ### 安全界線
 
@@ -229,7 +258,7 @@ docker compose up -d --wait cueechoes
 | `image`、`image-id` | 當時的映像標籤與 digest |
 | `SHA256SUMS` | 內容檢查碼 |
 
-- 憑證檔不在備份內，請另外保管。
+- `secrets/cueechoes/` 內的密碼、ntfy Token、自備 TLS 憑證與私鑰不在備份內，請另外保管。後台產生的自簽憑證與私鑰已包含在 `keys.tar`。
 - 備份存在主機，後台讀不到，總覽因此不顯示備份時間。在主機進入備份目錄，核對日期與內容：
 
   ```bash
@@ -241,6 +270,8 @@ docker compose up -d --wait cueechoes
 - ntfy 的資料要另外備份。
 
 ## 升級
+
+**保留原 `.env`，不要重新複製 `.env.example`。** 舊設定未指定 `COMPOSE_FILE` 時，仍只開放回環埠給同機 Nginx。原本指定的直接 HTTPS、遠端代理或容器代理也會沿用。若自動化每次都覆蓋設定，請先改為保留原檔或明確指定原模式。
 
 停止後台前，先檢查來源清單，移除多餘的逗號與空項目。若沒有留下有效項目，請明確填入 `private` 或允許的網段，並確認管理員的位址在允許範圍內。
 
