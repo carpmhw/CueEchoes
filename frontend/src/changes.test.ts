@@ -1,9 +1,15 @@
-import type { VueWrapper } from '@vue/test-utils'
-import { beforeEach, expect, test } from 'vitest'
+import { mount, type VueWrapper } from '@vue/test-utils'
+import { beforeEach, expect, test, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
+import { createMemoryHistory } from 'vue-router'
 import { findEffectiveRule } from './changes'
+import ChangeDialog from './components/ChangeDialog.vue'
 import type { AccessRule } from './ntfy'
+import { createAppRouter } from './router'
+import { session } from './session'
 import { useFakeServer, writes } from './testing/fakeServer'
 import { open, resetApp, settle } from './testing/openApp'
+import { provideWorkspace } from './workspace'
 
 beforeEach(resetApp)
 
@@ -234,6 +240,26 @@ test('等待期間重複送出只會執行一次', async () => {
   await settle()
 
   expect(server.changes).toHaveLength(1)
+})
+
+test('只寫入本機的表單沒有 ntfy 的變更結果，也能完成並關閉', async () => {
+  session.authenticated = true
+  const send = vi.fn(async () => {})
+  const done = vi.fn()
+  const close = vi.fn()
+  const app = mount(defineComponent(() => {
+    provideWorkspace()
+    return () => h(ChangeDialog, { heading: '登錄主題', action: '登錄', wide: true, send, onDone: done, onClose: close }, () => h('input', { name: 'note' }))
+  }), { attachTo: document.body, global: { plugins: [createAppRouter(createMemoryHistory())] } })
+  await app.get('form').trigger('submit')
+  await settle()
+
+  expect(app.find('[role=alert]').exists()).toBe(false)
+  expect(send).toHaveBeenCalledOnce()
+  expect(done).toHaveBeenCalledOnce()
+  expect(close).toHaveBeenCalledOnce()
+  expect(app.get('dialog').attributes('open')).toBeUndefined()
+  app.unmount()
 })
 
 test('從待核對網址進入本機事件，詳情重載與返回仍保留條件', async () => {

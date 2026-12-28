@@ -415,7 +415,7 @@ test('登錄的主題與萬用規則分開呈現，保留原始樣式且不加�
   const { app } = await open('/topics')
   const [topics, , rules] = app.findAll('section')
 
-  expect(topics!.findAll('li').map((item) => item.get('p').text())).toEqual(['todo'])
+  expect(listedTopics(app)).toEqual(['todo'])
   expect(topics!.text()).not.toContain('nas_*')
   expect(rules!.findAll('tbody tr').map((line) => line.findAll('th, td').map((cell) => cell.text()))).toEqual([
     ['nas_*萬用', 'nas', '唯寫', '設定檔'], ['todo', 'nas', '讀寫', '手動設定'], ['up*萬用', '所有人', '唯寫', '手動設定'],
@@ -428,34 +428,38 @@ test('登錄、修改、移除與復原主題說明', async () => {
   const server = useFakeServer({ authenticated: true })
   const { app } = await open('/topics')
   const listed = () => server.content['/api/topics'].map((topic) => `${topic.name} ${topic.description}`)
-  const fill = async (name: string, description: string) => {
-    await app.get('#topic-name').setValue(name)
-    await app.get('#topic-description').setValue(description)
-    await app.get('form').trigger('submit')
-    await settle()
-  }
+  expect(app.find('form').exists()).toBe(false)
 
-  await fill('todo', '不該蓋掉')
-  expect(app.get('[role=alert]').text()).toContain('已經登錄過')
+  await press(app, '登錄主題')
+  expect(document.activeElement?.id).toBe('topic-name')
+  await fillTopic(app, { name: 'todo', description: '不該蓋掉' })
+  await submitTopic(app)
+  expect(app.get('dialog [role=alert]').text()).toContain('已經登錄過')
+  expect(document.activeElement?.id).toBe('topic-name')
   expect(listed()).toEqual(['todo 待辦提醒'])
 
-  await fill('nas_disk', '硬碟警告')
+  await fillTopic(app, { name: 'nas_disk', description: '硬碟警告' })
+  await submitTopic(app)
   expect(listed()).toEqual(['todo 待辦提醒', 'nas_disk 硬碟警告'])
-  expect(document.activeElement?.id).toBe('topic-name')
+  expect(app.find('dialog').exists()).toBe(false)
+  expect(focusedTopic()).toBe('nas_disk')
 
   await press(app, '編輯 todo')
   expect(document.activeElement?.id).toBe('topic-description')
-  expect(app.get('#topic-name').attributes('readonly')).toBeDefined()
-  await app.get('#topic-description').setValue('家庭待辦')
-  await app.get('form').trigger('submit')
-  await settle()
+  expect(app.get('dialog h2').text()).toBe('編輯「todo」')
+  expect(app.find('#topic-name').exists()).toBe(false)
+  await fillTopic(app, { description: '家庭待辦' })
+  await submitTopic(app)
   expect(listed()).toContain('todo 家庭待辦')
+  expect(app.text()).toContain('已更新「todo」')
+  expect(focusedTopic()).toBe('todo')
 
   await press(app, '移除 todo')
   expect(listed()).toEqual(['nas_disk 硬碟警告'])
   expect(document.activeElement?.textContent).toBe('復原')
   await press(app, '復原')
   expect(listed()).toContain('todo 家庭待辦')
+  expect(focusedTopic()).toBe('todo')
 })
 
 test('復原失敗時保留復原按鈕，可以再試', async () => {
@@ -465,7 +469,7 @@ test('復原失敗時保留復原按鈕，可以再試', async () => {
 
   server.rejectSave = true
   await press(app, '復原')
-  expect(app.get('[role=alert]').text()).toContain('後台發生錯誤')
+  expect(app.get('main [role=alert]').text()).toContain('後台發生錯誤')
   expect(document.activeElement?.textContent).toBe('復原')
 
   server.rejectSave = false
@@ -485,9 +489,19 @@ async function fillTopic(app: VueWrapper, values: Record<string, string>) {
 
 /** 送出主題表單。 */
 async function submitTopic(app: VueWrapper) {
-  await app.get('form').trigger('submit')
+  await app.get('dialog form').trigger('submit')
   await settle()
 }
+
+/** 開啟對話框，填寫後送出。 */
+async function registerTopic(app: VueWrapper, values: Record<string, string>) {
+  await press(app, '登錄主題')
+  await fillTopic(app, values)
+  await submitTopic(app)
+}
+
+/** 目前焦點所在的主題。 */
+const focusedTopic = () => (document.activeElement as HTMLElement).dataset.name
 
 /** 目前列出的主題名稱。 */
 const listedTopics = (app: VueWrapper) => app.findAll('[data-topic]').map((item) => item.get('p').text())
@@ -499,16 +513,111 @@ test('寫入後清單過時不會讓同名登錄覆蓋服務', async () => {
   const server = useFakeServer({ authenticated: true })
   const { app } = await open('/topics')
   server.topicsUnavailable = true
-  await fillTopic(app, { name: 'lab', description: '原用途', service: 'Mail' })
-  await submitTopic(app)
+  await registerTopic(app, { name: 'lab', description: '原用途', service: 'Mail' })
+  expect(app.find('dialog').exists()).toBe(false)
   expect(app.text()).toContain('已登錄「lab」。清單未更新')
-  await fillTopic(app, { name: 'lab', description: '重複' })
-  await submitTopic(app)
-  expect(app.get('form [role=alert]').text()).toContain('重新整理')
+  expect(document.activeElement?.textContent).toContain('已登錄「lab」')
+  expect(server.changes).toHaveLength(1)
+  await registerTopic(app, { name: 'lab', description: '重複' })
+  expect(app.get('dialog [role=alert]').text()).toContain('重新整理')
+  expect(app.get<HTMLInputElement>('#topic-description').element.value).toBe('重複')
   expect(server.content['/api/topics']).toContainEqual(topicNote('lab', '原用途', { serviceName: 'Mail' }))
+  await press(app, '取消')
+  await press(app, '捨棄修改')
   server.topicsUnavailable = false
   await press(app, '重新整理')
   expect(app.text()).not.toContain('清單未更新')
+})
+
+test('在第二頁編輯後回到同一筆，頁次與條件不變', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/topics'] = Array.from({ length: 30 }, (_, index) => topicNote(`lab-${index + 1}`, '測試'))
+  const { app } = await open('/topics')
+  await app.get('#topic-query').setValue('lab')
+  await press(app, '下一頁')
+  await press(app, '編輯 lab-28')
+  await fillTopic(app, { description: '改過' })
+  await submitTopic(app)
+
+  expect(app.text()).toContain('已更新「lab-28」。')
+  expect(app.text()).not.toContain('已清除')
+  expect(focusedTopic()).toBe('lab-28')
+  expect(topicCount(app)).toBe('符合 30 筆，共 30 筆登錄，目前是第 26–30 筆')
+  expect(app.get<HTMLInputElement>('#topic-query').element.value).toBe('lab')
+})
+
+test.each(['登錄', '編輯'])('%s後不符合目前條件時清除條件並定位，保留排序', async (kind) => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/topics'] = Array.from({ length: 30 }, (_, index) => topicNote(`lab-${index + 1}`, '測試', { environment: 'test' }))
+  const { app } = await open('/topics')
+  await app.get('#topic-order').setValue('descending')
+  await app.get('#filter-environment').setValue('test')
+  await app.get('#topic-query').setValue('lab-2')
+  if (kind === '登錄') await registerTopic(app, { name: 'aaa', description: '正式', environment: 'prod' })
+  else {
+    await press(app, '編輯 lab-2')
+    await fillTopic(app, { environment: 'prod' })
+    await submitTopic(app)
+  }
+
+  const name = kind === '登錄' ? 'aaa' : 'lab-2'
+  expect(focusedTopic()).toBe(name)
+  expect(app.text()).toMatch(new RegExp(`已(登錄|更新)「${name}」。已清除搜尋與篩選條件`))
+  expect(['#filter-environment', '#topic-query', '#topic-order'].map((id) => app.get<HTMLInputElement>(id).element.value)).toEqual(['', '', 'descending'])
+  expect(topicCount(app)).toContain('目前是第 26–')
+})
+
+test('登錄後隨即被移除時不清除條件，焦點停在說明', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const { app } = await open('/topics')
+  await app.get('#topic-query').setValue('todo')
+  // 寫入成功，但讀取清單前又被其他分頁移除，因此清單始終沒有這一筆。
+  const others = server.content['/api/topics']
+  Object.defineProperty(server.content, '/api/topics', { get: () => [...others], set: () => {} })
+  await registerTopic(app, { name: 'lab', description: '測試' })
+
+  expect(document.activeElement?.textContent).toMatch(/已登錄「lab」。目前的清單中沒有這一筆/)
+  expect(app.get<HTMLInputElement>('#topic-query').element.value).toBe('todo')
+})
+
+test('更新清單途中離開頁面時，不改動保留的條件', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/topics'] = [topicNote('todo', '待辦', { environment: 'test' })]
+  const { app, router } = await open('/topics')
+  await app.get('#filter-environment').setValue('test')
+  await press(app, '登錄主題')
+  await fillTopic(app, { name: 'lab', description: '測試', environment: 'prod' })
+  let release = () => {}
+  server.holdPath = '/api/topics'
+  server.hold = new Promise((resolve) => { release = resolve })
+  await submitTopic(app)
+  expect(app.get('button[data-register]').attributes('aria-disabled')).toBe('true')
+  await press(app, '登錄主題')
+  await press(app, '編輯 todo')
+  expect(app.find('dialog').exists()).toBe(false)
+  await router.push('/settings')
+  release()
+  server.hold = undefined
+  await settle()
+  expect(app.get('h1').text()).toBe('設定')
+  await router.push('/topics')
+  await settle()
+  expect(app.get<HTMLSelectElement>('#filter-environment').element.value).toBe('test')
+})
+
+test('移除失敗時在清單上方說明原因，下一次操作後清除', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const { app } = await open('/topics')
+  server.failPath = '/api/topics/todo'
+  await press(app, '移除 todo')
+  const alert = app.get('main [role=alert]')
+  expect(alert.text()).not.toBe('')
+  expect(alert.element.compareDocumentPosition(app.get('[data-topic]').element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(app.text()).not.toContain('已移除')
+
+  server.failPath = ''
+  await press(app, '編輯 todo')
+  expect(app.find('main [role=alert]').exists()).toBe(false)
 })
 
 test('主題重新讀取成功後移除過期提示，仍可復原', async () => {
@@ -541,13 +650,11 @@ test('ntfy 沒有回應時仍能登錄全部欄位，移除後完整復原', asy
   server.hold = new Promise(() => {})
   const { app } = await open('/topics')
 
-  await fillTopic(app, {
+  await registerTopic(app, {
     name: 'todo', description: '待辦提醒', service: 'NextCueX', category: '生活', environment: '正式', importance: 'high',
     tags: ' 家庭 \n\nHome 重要\n', publishers: 'nas\nops', subscribers: 'ops\nPhone',
   })
-  await submitTopic(app)
   expect({ name: 'todo', ...server.changes.at(-1)!.body as object }).toEqual(detailed)
-  expect((app.get('#topic-tags').element as HTMLTextAreaElement).value).toBe('')
 
   const shown = app.get('[data-topic]').text()
   for (const text of ['NextCueX', '生活', '正式', '高', '家庭', 'Home 重要', 'nas', 'ops', 'Phone']) expect(shown).toContain(text)
@@ -580,11 +687,13 @@ test('主題的環境與服務取交集，保留含空白的搜尋及完整登�
   expect(listedTopics(app)).toEqual(['a', 'b', 'c'])
 })
 
-test('只有用途的登錄把其他欄位標為未指定', async () => {
+test('只有用途的登錄每組只說一次未指定，沒有標籤時不顯示', async () => {
   useFakeServer({ authenticated: true })
   const { app } = await open('/topics')
 
-  expect(app.findAll('[data-topic] dd').map((value) => value.text())).toEqual(Array(7).fill('未指定'))
+  expect(app.findAll('[data-topic] dt').map((label) => label.text())).toEqual(['服務與分類', '環境與重要度', '預期發送帳號', '預期訂閱帳號'])
+  expect(app.findAll('[data-topic] dd').map((value) => value.text())).toEqual(Array(4).fill('未指定'))
+  expect(app.get('[data-topic]').text()).not.toContain('標籤')
 })
 
 test('編輯帶入完整內容，取消不影響清單，清空後送出空值', async () => {
@@ -594,14 +703,20 @@ test('編輯帶入完整內容，取消不影響清單，清空後送出空值',
   const shown = app.get('[data-topic]').text()
   const value = (field: string) => (app.get(`#topic-${field}`).element as HTMLInputElement).value
 
+  // 測試環境的點擊不會移動焦點，先移到按鈕才能確認關閉後回到原處。
+  app.get<HTMLElement>('[aria-label="編輯 todo"]').element.focus()
   await press(app, '編輯 todo')
   expect(['service', 'category', 'environment', 'importance', 'tags', 'publishers', 'subscribers'].map(value))
     .toEqual(['NextCueX', '生活', '正式', 'high', '家庭\nHome 重要', 'nas\nops', 'ops\nPhone'])
   await fillTopic(app, { service: '改過', tags: '改過', publishers: '' })
-  await press(app, '取消修改')
+  await press(app, '取消')
   await press(app, '捨棄修改')
   expect(app.get('[data-topic]').text()).toBe(shown)
-  expect(['service', 'tags', 'publishers', 'importance'].map(value)).toEqual(['', '', '', ''])
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('編輯 todo')
+  await press(app, '登錄主題')
+  expect(['name', 'service', 'tags', 'publishers', 'importance'].map(value)).toEqual(['', '', '', '', ''])
+  await press(app, '取消')
+  expect(app.find('dialog').exists()).toBe(false)
   expect(server.changes).toEqual([])
 
   await press(app, '編輯 todo')
@@ -631,9 +746,11 @@ test('移除後下一個操作失敗，仍能復原移除的內容', async () =>
   await press(app, '移除 todo')
 
   server.rejectTopic = '標籤最多 20 個。'
-  await fillTopic(app, { name: 'nas', description: '硬碟警告' })
-  await submitTopic(app)
-  expect(app.get('form [role=alert]').text()).toBe('標籤最多 20 個。')
+  await registerTopic(app, { name: 'nas', description: '硬碟警告' })
+  expect(app.get('dialog [role=alert]').text()).toBe('標籤最多 20 個。')
+  expect(app.findAll('[role=alert]')).toHaveLength(1)
+  await press(app, '取消')
+  await press(app, '捨棄修改')
 
   server.rejectTopic = ''
   await press(app, '復原')
@@ -644,10 +761,9 @@ test('後台拒絕時說明是哪一欄，並保留已輸入的內容', async ()
   const server = useFakeServer({ authenticated: true })
   server.rejectTopic = '標籤最多 20 個，每個 1 到 32 個字元。'
   const { app } = await open('/topics')
-  await fillTopic(app, { name: 'nas', description: '硬碟警告', tags: '太長' })
-  await submitTopic(app)
+  await registerTopic(app, { name: 'nas', description: '硬碟警告', tags: '太長' })
 
-  expect(app.get('form [role=alert]').text()).toBe('標籤最多 20 個，每個 1 到 32 個字元。')
+  expect(app.get('dialog [role=alert]').text()).toBe('標籤最多 20 個，每個 1 到 32 個字元。')
   expect((app.get('#topic-tags').element as HTMLTextAreaElement).value).toBe('太長')
   expect(listedTopics(app)).toEqual(['todo'])
 })
@@ -682,9 +798,10 @@ test('搜尋不影響登錄總數、重名檢查與 ntfy 的規則', async () =>
   expect(topicCount(app)).toBe('符合 0 筆，共 3 筆登錄')
   expect(app.findAll('tbody tr')).toHaveLength(3)
 
-  await fillTopic(app, { name: 'nas', description: '不該蓋掉' })
-  await submitTopic(app)
-  expect(app.get('form [role=alert]').text()).toContain('已經登錄過')
+  await registerTopic(app, { name: 'nas', description: '不該蓋掉' })
+  expect(app.get('dialog [role=alert]').text()).toContain('已經登錄過')
+  await press(app, '取消')
+  await press(app, '捨棄修改')
 
   await app.get('#topic-query').setValue('')
   expect(listedTopics(app)).toEqual(['nas', 'todo', 'ups'])
@@ -737,6 +854,80 @@ test('以完整名稱雙向核對，重複規則只列一次且不展開萬用�
   expect(app.findAll('tbody tr')).toHaveLength(6)
 })
 
+/** 清單上方的提示，沒有時為空字串。 */
+const hint = (app: VueWrapper) => app.find('[data-hint]').exists() ? app.get('[data-hint]').text().replace(/\s+/g, ' ') : ''
+
+test('由未登錄提示前往核對區，帶入原名登錄後提示與項目一併消失', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/topics'] = [topicNote('todo', '待辦')]
+  server.content['/api/acl'] = fresh({ defaultAccess: 'deny-all', rules: [rule('Todo'), rule('to*')] })
+  const { app } = await open('/topics')
+  expect(hint(app)).toBe('1 個主題有具名規則但未登錄查看')
+
+  await press(app, '查看')
+  expect(document.activeElement?.id).toBe('reconcile-heading')
+  app.get<HTMLElement>('[aria-label="登錄 Todo"]').element.focus()
+  await press(app, '登錄 Todo')
+  expect(app.get<HTMLInputElement>('#topic-name').element.value).toBe('Todo')
+  expect(document.activeElement?.id).toBe('topic-description')
+  // 只有帶入的名稱時不算修改，可以直接關閉。
+  await press(app, '取消')
+  expect(app.find('dialog').exists()).toBe(false)
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('登錄 Todo')
+
+  await press(app, '登錄 Todo')
+  await fillTopic(app, { description: '大寫' })
+  await submitTopic(app)
+  expect(server.changes.map(({ call }) => call)).toEqual(['POST /api/topics/Todo'])
+  expect(focusedTopic()).toBe('Todo')
+  expect(hint(app)).toBe('')
+  expect(gaps(app)).toEqual([[], ['todo']])
+
+  await press(app, '移除 Todo')
+  expect(hint(app)).toContain('1 個主題')
+  await press(app, '復原')
+  expect(hint(app)).toBe('')
+})
+
+test('零條規則時不提示；讀取中不提示，讀取結束仍無法核對時說明', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const rules = server.content['/api/acl']
+  server.content['/api/acl'] = fresh({ defaultAccess: 'deny-all', rules: [] })
+  const { app } = await open('/topics')
+  expect(gaps(app)).toEqual([[], ['todo']])
+  expect(hint(app)).toBe('')
+
+  let release = () => {}
+  server.holdPath = '/api/accounts'
+  server.hold = new Promise((resolve) => { release = resolve })
+  server.content['/api/acl'] = failed(rules, 'timeout', 'ntfy 逾時未回應。', true)
+  await press(app, '重新整理')
+  expect(hint(app)).toBe('')
+  release()
+  server.hold = undefined
+  await settle()
+  expect(hint(app)).toBe('目前無法核對登錄與規則查看原因')
+  await press(app, '查看原因')
+  expect(document.activeElement?.id).toBe('reconcile-heading')
+  expect(listedTopics(app)).toEqual(['todo'])
+})
+
+test('每筆主題可以前往權限檢查，返回後保留條件與頁次', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/topics'] = Array.from({ length: 30 }, (_, index) => topicNote(`lab-${index + 1}`, '測試'))
+  const { app, router } = await open('/topics')
+  await app.get('#topic-query').setValue('lab')
+  await press(app, '下一頁')
+  const link = app.get('[data-name="lab-28"] a')
+  expect(link.attributes('aria-label')).toBe('檢查權限 lab-28')
+  await link.trigger('click')
+  await settle()
+  expect(router.currentRoute.value.fullPath).toBe('/permissions?topic=lab-28')
+  await router.push('/topics')
+  await settle()
+  expect(topicCount(app)).toBe('符合 30 筆，共 30 筆登錄，目前是第 26–30 筆')
+})
+
 test('沒有任何規則時，搜尋中移除與復原仍依完整清單核對', async () => {
   const server = useFakeServer({ authenticated: true })
   server.content['/api/topics'] = [topicNote('nas', '硬碟'), topicNote('todo', '待辦')]
@@ -750,8 +941,7 @@ test('沒有任何規則時，搜尋中移除與復原仍依完整清單核對',
   await press(app, '復原')
   expect(gaps(app)).toEqual([[], ['nas', 'todo']])
 
-  await fillTopic(app, { name: 'alerts', description: '警報' })
-  await submitTopic(app)
+  await registerTopic(app, { name: 'alerts', description: '警報' })
   expect(gaps(app)).toEqual([[], ['alerts', 'nas', 'todo']])
 })
 
@@ -834,8 +1024,7 @@ test('登錄數只看本機清單，搜尋與規則中斷都不影響，也沒�
   server.content['/api/topics'] = [topicNote('nas', '硬碟'), topicNote('todo', '待辦')]
   server.content['/api/acl'] = fresh({ defaultAccess: 'deny-all', rules: [rule('todo'), rule('todo', 'read-only', 'ups')] })
   const { app } = await open('/topics')
-  await fillTopic(app, { name: 'ups', description: '電力' })
-  await submitTopic(app)
+  await registerTopic(app, { name: 'ups', description: '電力' })
   expect(topicCount(app)).toBe('共 3 筆登錄')
 
   await app.get('#topic-query').setValue('電力')
@@ -855,10 +1044,7 @@ test('較早送出的更新晚到時，不會蓋掉剛登錄的主題', async ()
   await press(app, '重新整理')
   server.hold = undefined
 
-  await app.get('#topic-name').setValue('nas_disk')
-  await app.get('#topic-description').setValue('硬碟警告')
-  await app.get('form').trigger('submit')
-  await settle()
+  await registerTopic(app, { name: 'nas_disk', description: '硬碟警告' })
   release()
   await settle()
 

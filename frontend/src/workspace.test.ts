@@ -90,12 +90,15 @@ describe('搜尋', () => {
   test('正在輸入、組字或已有對話框時快捷鍵不搶焦點', async () => {
     useFakeServer({ authenticated: true })
     const { app } = await open('/topics')
-    for (const target of ['#topic-name', '#topic-tags', '#topic-importance']) {
+    for (const target of ['#topic-query', '#filter-environment', '#topic-tags']) {
+      // 多行欄位只在登錄表單裡。
+      if (target === '#topic-tags') await press('登錄主題')
       const element = app.get<HTMLElement>(target).element
       element.focus()
       expect((await key('k', { ctrlKey: true })).defaultPrevented).toBe(false)
       expect(document.activeElement).toBe(element)
     }
+    await press('取消')
     app.get<HTMLElement>('h1').element.focus()
     await key('k', { ctrlKey: true, isComposing: true })
     await key('k')
@@ -514,7 +517,7 @@ describe('未送出的編輯', () => {
   const asking = () => [...document.querySelectorAll('dialog[open]')].find((item) => item.textContent!.includes('捨棄表單裡的修改'))
   /** 各頁可以編輯的表單：開啟後修改一欄。 */
   const forms = [
-    { name: '新主題', path: '/topics', field: '#topic-description', edit: async () => {} },
+    { name: '新主題', path: '/topics', field: '#topic-description', edit: () => press('登錄主題') },
     { name: '修改主題', path: '/topics', field: '#topic-description', edit: () => press('編輯 todo') },
     { name: 'Token 備註', path: '/tokens', field: '#token-note', edit: () => press('編輯備註：ups nas-backup tk_…wxyz') },
     { name: '建立帳號', path: '/accounts', field: '#change-username', edit: () => press('建立帳號') },
@@ -579,7 +582,7 @@ describe('未送出的編輯', () => {
   })
 
   test('登出不受未送出的編輯阻擋', async () => {
-    const { router } = await draft(forms[0]!)
+    const { router } = await draft(forms[2]!)
     await press('登出')
     expect(router.currentRoute.value.fullPath).toBe('/login')
   })
@@ -605,29 +608,10 @@ describe('未送出的編輯', () => {
     expect(document.querySelector('dialog')).toBeNull()
   })
 
-  test('改編輯另一筆前先確認，移除正在編輯的主題也一樣', async () => {
-    const server = useFakeServer({ authenticated: true })
-    server.content['/api/topics'] = [topicNote('nas', '硬碟'), topicNote('todo', '待辦提醒')]
-    const { app } = await open('/topics')
-    const value = () => app.get<HTMLInputElement>('#topic-description').element.value
-    await press('編輯 todo')
-    await app.get('#topic-description').setValue('改過')
-    await press('編輯 nas')
-    await press('繼續編輯')
-    expect(value()).toBe('改過')
-    await press('移除 todo')
-    await press('繼續編輯')
-    expect(server.changes).toEqual([])
-    expect(server.content['/api/topics']).toHaveLength(2)
-    await press('編輯 nas')
-    await press('捨棄修改')
-    expect(value()).toBe('硬碟')
-  })
-
   test('送出中離開不攔截，也不重送', async () => {
     const { server, app, router, saved } = await draft(forms[1]!)
     const release = holdBack(server, '/api/topics/todo')
-    await app.get('form').trigger('submit')
+    await app.get('dialog form').trigger('submit')
     await router.push('/permissions')
     expect(asking()).toBeUndefined()
     expect(router.currentRoute.value.path).toBe('/permissions')
@@ -672,12 +656,12 @@ describe('未送出的編輯', () => {
   })
 
   test('從搜尋前往其他清單卻保留編輯時，之後不會突然定位', async () => {
-    const { router } = await draft(forms[0]!)
+    const { router } = await draft(forms[2]!)
     await openSearch()
     await type('ups')
     await key('Enter')
     await press('繼續編輯')
-    expect(router.currentRoute.value.path).toBe('/topics')
+    expect(router.currentRoute.value.path).toBe('/tokens')
     void router.push('/accounts')
     await settle()
     await press('捨棄修改')
@@ -685,7 +669,7 @@ describe('未送出的編輯', () => {
   })
 
   test('從搜尋前往其他清單並捨棄編輯後，仍會移到選取的項目', async () => {
-    await draft(forms[0]!)
+    await draft(forms[2]!)
     await openSearch()
     await type('ups')
     await key('Enter')
@@ -694,7 +678,7 @@ describe('未送出的編輯', () => {
   })
 
   test('詢問時又前往另一頁，以最後的目的地為準，只詢問一次', async () => {
-    const { router } = await draft(forms[0]!)
+    const { router } = await draft(forms[2]!)
     void router.push('/accounts')
     await settle()
     void router.push('/settings')
@@ -706,7 +690,7 @@ describe('未送出的編輯', () => {
   })
 
   test('出現確認或換頁時關閉搜尋', async () => {
-    const { router } = await draft(forms[0]!)
+    const { router } = await draft(forms[2]!)
     await openSearch()
     void router.push('/permissions')
     await settle()
@@ -719,29 +703,21 @@ describe('未送出的編輯', () => {
     expect(dialog()).toBeNull()
   })
 
-  test('移除與新草稿同名的舊登錄時，保留正在填寫的內容', async () => {
-    const { app, input } = await draft(forms[0]!)
-    await app.get('#topic-name').setValue('todo')
-    await app.get('form').trigger('submit')
-    await press('移除 todo')
-    expect(app.text()).toContain('已移除「todo」')
-    expect(input.element.value).toBe('draft-value')
-  })
-
-  test('其他登錄移除途中，草稿仍受保護，也不會切換到另一筆', async () => {
-    const { server, app, router, input } = await draft(forms[0]!)
+  test('移除途中不開啟表單，也不重複送出，完成後才能編輯下一筆', async () => {
+    const server = useFakeServer({ authenticated: true })
     server.content['/api/topics'] = [topicNote('nas', '硬碟'), topicNote('todo', '待辦提醒')]
-    await press('重新整理')
+    const { app } = await open('/topics')
     const release = holdBack(server, '/api/topics/todo')
     await press('移除 todo')
-    await press('編輯 nas')
-    expect(input.element.value).toBe('draft-value')
-    void router.push('/permissions')
-    await settle()
-    expect(asking()).toBeDefined()
-    await press('繼續編輯')
+    await press('移除 todo')
+    for (const name of ['編輯 nas', '登錄主題']) {
+      await press(name)
+      expect(app.find('dialog').exists()).toBe(false)
+    }
     await release()
-    expect(input.element.value).toBe('draft-value')
+    expect(count(server, 'DELETE /api/topics/todo')).toBe(1)
+    await press('編輯 nas')
+    expect(app.get('dialog h2').text()).toBe('編輯「nas」')
   })
 
   test('完成訊息在清單更新後才出現，看到訊息時就能接著操作下一筆', async () => {

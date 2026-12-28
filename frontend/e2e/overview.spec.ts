@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 import { users } from './fakeNtfy'
-import { expectAccessible, password, tabTo, test, visit } from './fixtures'
+import { expectAccessible, expectFocusVisible, password, tabTo, test, visit } from './fixtures'
 
 test.beforeEach(async ({ context, signedIn, ntfy }) => {
   ntfy.reset()
@@ -169,6 +169,7 @@ test('放大文字後帳號與主題頁沒有橫向捲動', async ({ page }) => 
   for (const path of ['/accounts', '/topics']) {
     await page.goto(path)
     if (path === '/topics') {
+      await page.getByRole('button', { name: '登錄主題' }).click()
       await page.getByLabel('主題名稱').fill('nas_disk')
       await page.getByLabel('用途說明').fill('硬碟警告')
       await page.keyboard.press('Enter')
@@ -186,13 +187,16 @@ test('登錄後重讀失敗仍不能以同名登錄清空服務', async ({ page,
   await page.goto(`${isolatedAdmin}/topics`)
   await page.locator('#password').fill(password)
   await page.keyboard.press('Enter')
+  const open = page.getByRole('button', { name: '登錄主題' })
+  await open.click()
   await page.locator('#topic-name').fill('lab')
   await page.locator('#topic-description').fill('原用途')
   await page.locator('#topic-service').fill('Mail')
   await page.route('**/api/topics', route => route.fulfill({ status: 503 }), { times: 1 })
   const submit = page.getByRole('button', { name: '登錄', exact: true })
   await submit.click()
-  await expect(page.getByText(/已登錄「lab」。清單未更新/)).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: /已登錄「lab」。清單未更新/ })).toBeFocused()
+  await open.click()
   await page.locator('#topic-name').fill('lab')
   await page.locator('#topic-description').fill('重複')
   await submit.click()
@@ -205,6 +209,7 @@ test('鍵盤組合篩選主題，失效後重新登入不沿用條件', async ({
   await page.goto(`${isolatedAdmin}/topics`)
   await page.locator('#password').fill(password)
   await page.keyboard.press('Enter')
+  await page.getByRole('button', { name: '登錄主題' }).click()
   await page.locator('#topic-name').fill('Topic-A')
   await page.locator('#topic-description').fill('通知')
   await page.locator('#topic-service').fill('mail')
@@ -245,17 +250,21 @@ test('只用鍵盤登錄與移除主題，萬用規則分開列出', async ({ pa
   await refreshUntil(page, '共 3 條規則')
   await expect(page.getByRole('rowheader')).toHaveCount(3)
 
-  await tabTo(page, page.getByLabel('主題名稱'))
+  await tabTo(page, page.getByRole('button', { name: '登錄主題' }))
+  await page.keyboard.press('Enter')
+  await expect(page.getByLabel('主題名稱')).toBeFocused()
   await page.keyboard.type('up*')
   await page.keyboard.press('Tab')
   await page.keyboard.type('不接受萬用樣式')
   await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog', { name: '登錄主題' })).toBeVisible()
   await expect(page.getByText('還沒有登錄任何主題')).toBeVisible()
 
   await page.getByLabel('主題名稱').fill('todo')
   await page.keyboard.press('Enter')
   await expect(page.getByText('已登錄「todo」')).toBeVisible()
-  await expect(page.getByLabel('主題名稱')).toBeFocused()
+  await expect(page.locator('[data-name="todo"]')).toBeFocused()
+  await expectFocusVisible(page)
   await expect(page.getByRole('rowheader', { name: 'nas_*' })).toBeVisible()
   await expectAccessible(page)
   await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-主題-深色.png`, fullPage: true })
@@ -275,7 +284,7 @@ test('只用鍵盤登錄完整資料與復原，兩類提醒都能帶主題到�
     { username: '*', role: 'anonymous', default_access: 'deny-all' },
   ]
   const account = `nas-${'a'.repeat(60)}`
-  const link = (name: string) => page.getByRole('link', { name: `檢查權限 ${name}`, exact: true })
+  const link = (name: string) => page.locator('#reconcile').getByRole('link', { name: `檢查權限 ${name}`, exact: true })
   const stored = async () => (await page.request.get('/api/topics')).json()
   const written: string[] = []
   page.on('request', (request) => request.method() !== 'GET' && written.push(`${request.method()} ${new URL(request.url()).pathname}`))
@@ -287,7 +296,9 @@ test('只用鍵盤登錄完整資料與復原，兩類提醒都能帶主題到�
   await page.reload()
   await expect(link('Todo')).toBeVisible()
 
-  await tabTo(page, page.getByLabel('主題名稱'))
+  await tabTo(page, page.getByRole('button', { name: '登錄主題' }))
+  await page.keyboard.press('Enter')
+  await expect(page.getByLabel('主題名稱')).toBeFocused()
   // 依焦點順序逐欄輸入；清單欄位的 Enter 是換行，不會送出表單。
   for (const text of ['todo', '家庭待辦', 'NextCueX', '生活', '正式']) {
     await page.keyboard.type(text)
@@ -301,7 +312,7 @@ test('只用鍵盤登錄完整資料與復原，兩類提醒都能帶主題到�
   await page.keyboard.press('Enter')
   await page.keyboard.type('Home 重要')
   // 瀏覽器只保證多行欄位的游標可見，整個欄位可能略超出畫面，因此這裡只確認焦點順序。
-  for (const label of ['發送帳號', '訂閱帳號']) {
+  for (const label of ['預期發送帳號', '預期訂閱帳號']) {
     await page.keyboard.press('Tab')
     await expect(page.getByLabel(label)).toBeFocused()
     await page.keyboard.type(account)
@@ -326,13 +337,14 @@ test('只用鍵盤登錄完整資料與復原，兩類提醒都能帶主題到�
   await expect(page.getByRole('button', { name: '復原' })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.getByText('已復原「todo」')).toBeVisible()
+  await expect(page.locator('[data-name="todo"]')).toBeFocused()
   expect(await stored()).toEqual(before)
 
   for (const name of ['Todo', 'todo']) {
     await page.goto('/topics')
     await expect(link(name)).toBeVisible()
-    // 從前一個區塊的最後一個按鈕開始，確認兩側的連結都在焦點順序內。
-    await page.getByRole('button', { name: '登錄', exact: true }).focus()
+    // 從清單的最後一個按鈕開始，確認兩側的連結都在焦點順序內。
+    await page.getByRole('button', { name: '移除 todo' }).focus()
     await tabTo(page, link(name))
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL(`/permissions?topic=${name}`)
@@ -344,6 +356,73 @@ test('只用鍵盤登錄完整資料與復原，兩類提醒都能帶主題到�
   await expect(page.getByText('還沒有登錄任何主題')).toBeVisible()
   // 只有本機目錄的寫入，ntfy 沒有收到任何變更。
   expect(written).toEqual(['POST /api/topics/todo', 'DELETE /api/topics/todo', 'POST /api/topics/todo', 'DELETE /api/topics/todo'])
+  expect(ntfy.writes).toEqual([])
+})
+
+test('只用鍵盤由提示登錄主題、編輯與取消，焦點都回到原處', async ({ page, ntfy }, info) => {
+  ntfy.users = [
+    { username: 'boss', role: 'admin' },
+    { username: 'nas', role: 'user', grants: [{ topic: 'Todo', permission: 'read-write' }] },
+    { username: '*', role: 'anonymous', default_access: 'deny-all' },
+  ]
+  const written: string[] = []
+  page.on('request', (request) => request.method() !== 'GET' && written.push(`${request.method()} ${new URL(request.url()).pathname}`))
+  await page.goto('/topics')
+  await refreshUntil(page, '共 1 條規則')
+  await expect(page.getByText('1 個主題有具名規則但未登錄')).toBeVisible()
+  await tabTo(page, page.getByRole('button', { name: '查看', exact: true }))
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { name: '登錄與規則核對' })).toBeFocused()
+  await expectFocusVisible(page)
+  const register = page.getByRole('button', { name: '登錄 Todo' })
+  await tabTo(page, register)
+  await page.keyboard.press('Enter')
+  await expect(page.getByLabel('主題名稱')).toHaveValue('Todo')
+  await expect(page.getByLabel('用途說明')).toBeFocused()
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme })
+    await expectAccessible(page)
+    await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-主題-登錄-${colorScheme}.png` })
+  }
+  // 沒有修改時 Esc 直接關閉。
+  await page.keyboard.press('Escape')
+  await expect(page.locator('dialog[open]')).toHaveCount(0)
+  await expect(register).toBeFocused()
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('大寫')
+  await page.keyboard.press('Enter')
+  const row = page.locator('[data-name="Todo"]')
+  await expect(row).toBeFocused()
+  await expectFocusVisible(page)
+  await expect(page.getByText('但未登錄：0 個')).toBeVisible()
+  await expect(page.getByText('1 個主題有具名規則但未登錄')).toHaveCount(0)
+
+  const edit = row.getByRole('button', { name: '編輯 Todo' })
+  await tabTo(page, edit)
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog', { name: '編輯「Todo」' })).toBeVisible()
+  await expect(page.getByLabel('用途說明')).toBeFocused()
+  await page.keyboard.type('改過')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: '繼續編輯' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByLabel('用途說明')).toBeFocused()
+  await expect(page.getByLabel('用途說明')).toHaveValue('大寫改過')
+  // 多行欄位在窄螢幕可能略超出畫面，從最後一欄接著移到按鈕；逐欄的順序由版面測試檢查。
+  await page.getByLabel('預期訂閱帳號').focus()
+  await tabTo(page, page.getByRole('button', { name: '取消' }))
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: '繼續編輯' })).toBeFocused()
+  await tabTo(page, page.getByRole('button', { name: '捨棄修改' }))
+  await page.keyboard.press('Enter')
+  await expect(page.locator('dialog[open]')).toHaveCount(0)
+  await expect(edit).toBeFocused()
+  expect(written).toEqual(['POST /api/topics/Todo'])
+
+  await tabTo(page, row.getByRole('button', { name: '移除 Todo' }))
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: '復原' })).toBeFocused()
+  await expect(page.getByText('1 個主題有具名規則但未登錄')).toBeVisible()
   expect(ntfy.writes).toEqual([])
 })
 
@@ -360,6 +439,7 @@ test('三筆登錄的總數不受同名規則、搜尋與 ntfy 斷線影響', as
   await page.goto('/topics')
   // 名稱只差大小寫，要用會區分大小寫的正規表示式比對。
   for (const name of ['nas', 'todo', 'Todo']) {
+    await page.getByRole('button', { name: '登錄主題' }).click()
     await page.getByLabel('主題名稱').fill(name)
     await page.getByLabel('用途說明').fill(name === 'nas' ? '硬碟' : '待辦')
     await page.keyboard.press('Enter')
@@ -375,7 +455,8 @@ test('三筆登錄的總數不受同名規則、搜尋與 ntfy 斷線影響', as
   await refreshUntil(page, '可能已經變更')
   await expect(page.getByText('暫時無法核對')).toBeVisible()
   await expect(page.getByText('符合 1 筆，共 3 筆登錄')).toBeVisible()
-  await expect(page.getByRole('link', { name: '檢查權限' })).toHaveCount(0)
+  await expect(page.locator('#reconcile').getByRole('link')).toHaveCount(0)
+  await expect(page.getByText('目前無法核對登錄與規則')).toBeVisible()
   expect(await registered()).toBe(3)
 
   await page.getByLabel('搜尋登錄').fill('')
@@ -393,7 +474,7 @@ test('ntfy 版本未經驗證時暫停核對，恢復後重新列出', async ({ 
   await page.goto('/topics')
   await refreshUntil(page, '上游版本 2.40.0 未經驗證')
   await expect(page.getByText('暫時無法核對')).toBeVisible()
-  await expect(page.getByRole('link', { name: '檢查權限' })).toHaveCount(0)
+  await expect(page.locator('#reconcile').getByRole('link')).toHaveCount(0)
   await expect(page.getByText('共 3 條規則')).toBeVisible()
 
   ntfy.reset()

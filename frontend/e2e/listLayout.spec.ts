@@ -33,6 +33,22 @@ async function openAudit(page: Page) {
 
 const token = (tail: string, changes = {}) => ({ username: 'ups', token: `tk_${tail.padStart(29, '0')}`, label: 'grafana', expires: Math.floor(Date.now() / 1000) + 5 * 86_400, last_access: Math.floor(Date.now() / 1000) - 3 * 86_400, ...changes })
 
+/** 主題登錄；只填用途的一筆，加上每欄都放到上限的一筆。 */
+const topic = (name: string, changes = {}) => ({ name, description: '監控告警', serviceName: '', category: '', environment: '', importance: '', tags: [] as string[], publishers: [] as string[], subscribers: [] as string[], ...changes })
+const topics = [
+  topic('alerts', { serviceName: 'Grafana', category: '監控', environment: '正式', importance: 'high', tags: ['on-call'], publishers: ['grafana'], subscribers: ['phone'] }),
+  topic('ci-builds'),
+  topic(longest, { description: '用'.repeat(200), serviceName: 'S'.repeat(100), category: '類'.repeat(50), environment: 'e'.repeat(50), importance: 'low', tags: Array.from({ length: 20 }, (_, index) => `${index}`.padEnd(32, 't')), publishers: [longest], subscribers: [longest, 'phone'] }),
+  topic('printer', { category: '居家' }),
+]
+
+/** 以固定的登錄開啟主題頁，不寫入共用的後台。 */
+async function openTopics(page: Page) {
+  await page.route('**/api/topics', (route) => route.fulfill({ json: topics }))
+  await page.goto('/topics')
+  await expect(page.locator('[data-topic]')).toHaveCount(topics.length)
+}
+
 const main = (page: Page) => page.getByRole('main')
 const records = (page: Page) => main(page).locator('ul').last().getByRole('listitem')
 const columns = (page: Page) => main(page).locator('[data-columns]')
@@ -61,9 +77,9 @@ test.describe('寬螢幕', () => {
   test.skip(({ isMobile }) => isMobile, '只在桌面專案驗證寬螢幕')
 
   for (const width of [1920, 2560]) {
-    test(`操作紀錄與 Token 在 ${width}px 使用導覽右側的空間`, async ({ page }) => {
+    test(`操作紀錄、Token 與主題在 ${width}px 使用導覽右側的空間`, async ({ page }) => {
       await page.setViewportSize({ width, height: 1080 })
-      for (const path of ['/audit', '/tokens']) {
+      for (const path of ['/audit', '/tokens', '/topics']) {
         await page.goto(path)
         await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
         expect(await box(main(page)), path).toMatchObject({ x: 224, width: 1696 })
@@ -203,6 +219,33 @@ test.describe('寬螢幕', () => {
     })
   }
 
+  for (const width of [1920, 1280]) {
+    test(`主題在 ${width}px 逐欄對齊，未填與長內容都留在自己的欄位`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 1080 })
+      await openTopics(page)
+      for (const item of topics) {
+        const row = page.locator(`[data-name="${item.name}"]`)
+        const cell = (index: number) => row.locator('dd').nth(index)
+        await expectAligned(page, { 主題與用途: row.locator('p').first(), 服務與分類: cell(0), 環境與重要度: cell(1), 預期發送帳號: cell(2), 預期訂閱帳號: cell(3) })
+        const last = await box(cell(3))
+        const actions = await box(row.locator('.actions'))
+        expect(last.x + last.width).toBeLessThanOrEqual(actions.x + 1)
+        // 四項操作在寬螢幕排成一列，較窄時排成兩列。
+        const lines = await row.locator('.actions').locator('button, a').evaluateAll((elements) => new Set(elements.map((element) => {
+          const { top, bottom } = element.getBoundingClientRect()
+          return Math.round((top + bottom) / 2)
+        })).size)
+        expect(lines).toBe(width === 1920 ? 1 : 2)
+      }
+      const plain = page.locator('[data-name="ci-builds"]')
+      expect(await plain.getByText('未指定').count()).toBe(4)
+      if (width === 1920) expect((await box(plain)).height).toBeLessThan(88)
+      // 不必捲過表單就看得到清單。
+      expect((await box(page.locator('[data-topic]').first())).y).toBeLessThan(500)
+      expect(await overflow(page)).toBeLessThanOrEqual(0)
+    })
+  }
+
   test('兩種外觀都通過檢查，欄名不重複朗讀，焦點由左至右', async ({ page, ntfy }, info) => {
     ntfy.tokens = [token('dark')]
     await page.setViewportSize({ width: 1920, height: 1080 })
@@ -217,7 +260,19 @@ test.describe('寬螢幕', () => {
       await expect(records(page)).toHaveCount(1)
       await expectAccessible(page)
       await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-寬版-Token-${colorScheme}.png`, fullPage: true })
+      await openTopics(page)
+      await expect(columns(page)).toBeVisible()
+      await expectAccessible(page)
+      await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-寬版-主題-${colorScheme}.png`, fullPage: true })
+      const spoken = await page.locator('[data-name="alerts"]').ariaSnapshot()
+      for (const label of ['標籤', '服務與分類', '環境與重要度', '預期發送帳號', '預期訂閱帳號']) expect(spoken).toContain(label)
+      await page.getByRole('button', { name: '編輯 alerts' }).click()
+      await expect(page.getByRole('dialog', { name: '編輯「alerts」' })).toBeVisible()
+      await expectAccessible(page)
+      await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-寬版-主題對話框-${colorScheme}.png` })
     }
+    await page.goto('/tokens')
+    await expect(records(page)).toHaveCount(1)
     expect(await records(page).first().ariaSnapshot()).toContain('最近使用')
     expect(await main(page).ariaSnapshot()).not.toContain('帳號 用途')
 
@@ -249,4 +304,28 @@ test('空間不足或放大文字時堆疊顯示，標籤看得見且沒有橫�
   await expect(records(page)).toHaveCount(1)
   await expectStacked(['最近使用'])
   await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-堆疊-Token.png`, fullPage: true })
+
+  await openTopics(page)
+  if (!isMobile) await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
+  await expect(columns(page)).toBeHidden()
+  const row = page.locator('[data-name="alerts"]')
+  for (const label of ['標籤', '服務與分類', '環境與重要度', '預期發送帳號', '預期訂閱帳號']) expect((await box(row.getByText(label, { exact: true }))).width).toBeGreaterThan(20)
+  expect(await overflow(page)).toBeLessThanOrEqual(0)
+  await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-堆疊-主題.png`, fullPage: true })
+
+  // 對話框比畫面高，要能只用鍵盤捲到最後的按鈕。
+  await row.getByRole('button', { name: '編輯 alerts' }).click()
+  const dialog = page.getByRole('dialog', { name: '編輯「alerts」' })
+  await expect(page.getByLabel('用途說明')).toBeFocused()
+  for (const label of ['服務名稱', '分類', '環境', '重要度', '標籤', '預期發送帳號', '預期訂閱帳號']) {
+    await page.keyboard.press('Tab')
+    await expect(dialog.getByLabel(label, { exact: true })).toBeFocused()
+    await expect(dialog.getByLabel(label, { exact: true })).toBeInViewport()
+  }
+  await tabTo(page, dialog.getByRole('button', { name: '取消' }))
+  expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
+  expect(await overflow(page)).toBeLessThanOrEqual(0)
+  await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-堆疊-主題對話框.png` })
+  await page.keyboard.press('Enter')
+  await expect(row.getByRole('button', { name: '編輯 alerts' })).toBeFocused()
 })
