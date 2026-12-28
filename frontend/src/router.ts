@@ -21,6 +21,8 @@ declare module 'vue-router' {
     title?: string
     /** 子頁所屬的清單，用於麵包屑與標示目前位置。 */
     parent?: string
+    /** 以清單為主的頁面，寬螢幕上使用導覽右側的空間。 */
+    wide?: boolean
   }
 }
 
@@ -38,11 +40,11 @@ export function createAppRouter(history: RouterHistory) {
           { path: '', component: HomePage, meta: { title: '總覽' } },
           { path: 'accounts', component: AccountsPage, meta: { title: '帳號' } },
           { path: 'accounts/:username/tokens', name: 'tokens', component: TokensPage, props: true, meta: { title: '帳號的 Token', parent: '/accounts' } },
-          { path: 'tokens', component: TokenInventoryPage, meta: { title: 'Token' } },
+          { path: 'tokens', component: TokenInventoryPage, meta: { title: 'Token', wide: true } },
           { path: 'topics', component: TopicsPage, meta: { title: '主題與規則' } },
           { path: 'permissions', component: PermissionsPage, meta: { title: '權限檢查' } },
           { path: 'test', component: TestPage, meta: { title: '測試通知' } },
-          { path: 'audit', component: AuditPage, meta: { title: '操作紀錄' } },
+          { path: 'audit', component: AuditPage, meta: { title: '操作紀錄', wide: true } },
           { path: 'audit/:id(\\d+)', component: AuditDetailPage, meta: { title: '操作詳情', parent: '/audit' } },
           { path: 'settings', component: SettingsPage, meta: { title: '設定' } },
         ],
