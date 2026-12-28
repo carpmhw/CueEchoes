@@ -5,6 +5,11 @@ import { expectAccessible, expectFocusVisible, password, tabTo, test, visit } fr
 test.beforeEach(async ({ context, signedIn, ntfy }) => {
   ntfy.reset()
   await context.addCookies(signedIn.cookies)
+  // 後台由所有測試共用；前一項中途失敗時會留下登錄，先清空才不會連帶失敗。
+  const left: { name: string }[] = await (await context.request.get('/api/topics')).json()
+  if (!left.length) return
+  const { antiforgeryToken } = await (await context.request.get('/api/session')).json()
+  for (const { name } of left) expect((await context.request.delete(`/api/topics/${name}`, { headers: { 'X-CSRF-TOKEN': antiforgeryToken } })).ok()).toBe(true)
 })
 
 /** 更新到出現指定內容為止；後台會短暫共用上一次的查詢結果。 */
