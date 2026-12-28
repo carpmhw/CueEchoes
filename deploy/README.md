@@ -1,10 +1,8 @@
 # 部署手冊
 
-後台連到既有的 ntfy。新安裝按下方步驟即可直接使用 HTTPS，無須 Nginx、網域或自備 TLS 憑證。已有部署請直接看[升級](#升級)。除另有說明外，指令都在 CueEchoes 的 `deploy/` 執行。
+新安裝預設直接使用 HTTPS，無須網域或 Nginx。已有部署請看[升級](#升級)或[切換連線方式](#切換連線方式)。[Portainer 部署](portainer/README.md)另有維運指令，不適用本頁的 `data.sh` 和 `recover-admin.sh`。
 
-以 Portainer 管理容器、主機沒有儲存庫時，請改看 [Portainer 部署](portainer/README.md)。它有自己的 Compose 與維運指令，本手冊的 `data.sh` 與 `recover-admin.sh` 只適用於這裡的安裝方式。
-
-`.env` 只保留一行 `COMPOSE_FILE`。下表列出各模式的值，選用 Nginx 時請在啟動前替換範例設定。
+除另有說明外，指令在 `deploy/` 執行。啟動前依下表選擇入口，`.env` 只保留一行 `COMPOSE_FILE`。
 
 | 連線方式 | `COMPOSE_FILE` | 後台入口 |
 |---|---|---|
@@ -17,80 +15,87 @@
 
 需要以 root 執行的 Docker Engine 28 以上與 Compose 2.33.1 以上。發佈的映像只支援 `linux/amd64`，其他平台請[從原始碼建置](#從原始碼建置)。
 
-**1. 準備設定**
+### 1. 準備設定
 
-從 [Releases](https://github.com/carpmhw/CueEchoes/releases) 查出最新的正式版本，取得相同版本的部署檔：
+從 [Releases](https://github.com/carpmhw/CueEchoes/releases) 選擇支援設定碼的正式版（`v1.1.0` 起）。以下以 `v1.1.0` 為例，部署檔與映像請用同一版本：
 
 ```bash
-git clone https://github.com/carpmhw/CueEchoes.git
+git clone --branch v1.1.0 https://github.com/carpmhw/CueEchoes.git
 cd CueEchoes/deploy
-git checkout v1.0.0      # 換成最新的正式版本
 cp .env.example .env
-docker network ls        # 確認 ntfy 所在的網路，填入 NTFY_NETWORK
+docker network ls
 ```
 
-ntfy 在其他主機時沒有共用的網路，先用 `docker network create cueechoes-ntfy` 建立，再填入這個名稱。
-
-`Ntfy__Url` 是後台在該網路連到 ntfy 的位址，例如 `http://ntfy`。
-
-直接 HTTPS 請編輯 `.env` 既有欄位。以下以主機內網 IPv4 `192.168.1.10` 為例，請換成實際位址：
+編輯 [`.env`](.env.example) 既有欄位。以下為直接 HTTPS 範例，請換成實際版本與主機內網 IPv4：
 
 ```text
+CUEECHOES_IMAGE=ghcr.io/carpmhw/cueechoes:v1.1.0
 COMPOSE_FILE=compose.yaml:compose.https.yaml
 CUEECHOES_BIND=192.168.1.10
 CUEECHOES_ADDRESS=192.168.1.10
 CUEECHOES_PORT=8088
+NTFY_NETWORK=shared-ntfy
+Ntfy__Url=http://ntfy
 ```
 
-預設只允許內網來源。使用 VPN 或自備憑證時，先看[直接 HTTPS](#直接-https)。只有直接 HTTPS 與遠端 Nginx 需要填寫上述兩個位址欄位。
+- **同機 ntfy**：填入共用 Docker 網路與容器可達的網址。尚無實例可執行 `docker compose -f compose.ntfy.yaml up -d --wait` 建立[空白實例](compose.ntfy.yaml)。遷移既有服務須先還原 ntfy 資料。
+- **跨主機 ntfy**：執行 `docker network create cueechoes-ntfy`，填入 `NTFY_NETWORK=cueechoes-ntfy`。`Ntfy__Url` 必須用 HTTPS，避免明文傳送管理 Token。
+- 只有直接 HTTPS 與遠端 Nginx 需填 `CUEECHOES_BIND`、`CUEECHOES_ADDRESS`。VPN 與自備憑證見[直接 HTTPS](#直接-https)。
 
-> [!WARNING]
-> 使用 `http` 時管理 Token 以明文傳輸，只適合同一台主機的容器網路。ntfy 在其他主機時請用 `https`。
+### 2. 準備秘密目錄
 
-**2. 準備 ntfy Token**
-
-在 CueEchoes 的 `deploy/` 建立存放秘密的目錄。目錄不存在時無法啟動：
+即使稍後才放入 Token，也須先建立目錄。外層限本人進入，內層讓容器的 UID 1654 可讀：
 
 ```bash
 install -d -m 0700 secrets
 install -d -m 0755 secrets/cueechoes
 ```
 
-在 **ntfy 的部署目錄**為 ntfy 管理員建立專用 Token。若使用 `compose.ntfy.yaml`，請在 `docker compose` 後加上 `-f compose.ntfy.yaml`。
+#### 建立 ntfy 管理 Token
+
+CueEchoes 登入帳號與 ntfy 管理員分開設定。請先啟動已設定 `auth-file` 的 ntfy。在 **ntfy 的部署目錄**執行以下指令；使用 `compose.ntfy.yaml` 時，每次都在 `docker compose` 後加上 `-f compose.ntfy.yaml`。
 
 ```bash
-docker compose exec ntfy ntfy token add --label=cueechoes <管理員帳號>
+docker compose exec ntfy ntfy user list
 ```
 
-回到 CueEchoes 的 `deploy/`，將 `tk_` 開頭的 Token 存入 `secrets/cueechoes/ntfy-token`，再設定權限：
+找出標示 `role: admin` 的帳號。若已有管理員，跳過下一行，並把後續的 `cueadmin` 換成實際帳號。只有尚無管理員時，才執行以下指令並依提示設定密碼：
 
 ```bash
-chmod 0644 secrets/cueechoes/ntfy-token
+docker compose exec ntfy ntfy user add --role=admin cueadmin
 ```
 
-外層目錄只有自己可以進入，內層檔案才能讓容器的執行身分（UID 1654）讀取。兩層的權限都不能省略。
+為 CueEchoes 建立專用 Token。它有管理權限，請勿交給通知發送端或手機，也不要截圖或貼到聊天中。
 
-也可以先啟動並建立管理員，之後再存入 Token，不必重新啟動。沒有 Token 時仍可登入，但只會顯示診斷。
+```bash
+docker compose exec ntfy ntfy token add --label=cueechoes cueadmin
+```
 
-**3. 啟動**
+回到 CueEchoes 的 `deploy/`，在 Bash 執行下列指令，只貼上 `tk_` 開頭的 Token，按 Enter。輸入時不會顯示內容：
+
+```bash
+(
+  read -rsp 'Token：' token || exit 1
+  [ -n "$token" ] || exit 1
+  printf '%s\n' "$token" > secrets/cueechoes/ntfy-token || exit 1
+  chmod 0644 secrets/cueechoes/ntfy-token
+)
+```
+
+### 3. 啟動
+
+自動化部署若要[以密碼檔建立管理員](#以密碼檔建立管理員)，請先準備檔案。
 
 ```bash
 docker compose config --quiet
 docker compose pull
 docker compose up -d --no-build --wait
 docker compose ps
-docker compose logs cueechoes
 ```
 
-設定檢查若指出缺少 `CUEECHOES_BIND` 或 `CUEECHOES_ADDRESS`，先補齊再啟動。直接 HTTPS 應只發布指定 IPv4 的 `8088` 到容器 `8443`。
+直接 HTTPS 預設只發布指定 IPv4 的 `8088` 到容器 `8443`。`healthy` 只表示後台與本機資料庫可用。拉取遭拒時先核對映像名稱、標籤與 GHCR 權限。
 
-拉取時出現 `denied` 或 `unauthorized`，代表映像沒有公開。向映像的管理者取得權限，再以只有 `read:packages` 權限的 GitHub classic token 登入：
-
-```bash
-docker login ghcr.io -u <GitHub 帳號>     # 在提示中貼上 token，不要寫在指令裡
-```
-
-**4. 建立管理員**
+### 4. 建立管理員
 
 啟動後立即在可信的部署主機取得憑證指紋與一次性設定碼：
 
@@ -102,10 +107,12 @@ docker compose logs cueechoes | grep -E '指紋|設定碼'
 2. 比對瀏覽器顯示的 SHA-256 指紋與日誌最後一筆。若不一致或無法核對，請停止操作；確認一致後才接受警告。
 3. 輸入日誌最後一筆設定碼，並設定至少 12 個字元的管理員密碼。完成後會直接登入，請把密碼存至密碼管理器。
 
-設定碼只能使用一次，尚未使用時每次重新啟動都會更換。使用 Nginx 時先完成對應設定，再從代理的 HTTPS 網址操作；建立管理員之前，不要對其他人開放代理入口。
+設定碼限用一次，重啟即更換。使用 Nginx 時，先完成代理設定，從代理的 HTTPS 網址操作。建立管理員前請限制入口與日誌存取。
 
 > [!WARNING]
 > 已經使用過的後台不應該再要求建立管理員。出現時代表掛載到錯誤或空白的資料，請先執行 `docker compose stop`，核對專案名稱與資料卷，不要繼續設定。
+
+登入後重新整理總覽，開啟「帳號」確認 ntfy 資料可讀。若出現 `Ntfy:TokenFile`，檢查 `CUEECHOES_SECRETS_DIR`（預設 `./secrets/cueechoes`）是否唯讀掛載到 `/run/secrets`，以及 `ntfy-token` 是否可讀且只含一枚 Token。修正掛載須重建容器；補放或更新檔案不必重啟。
 
 ### 以密碼檔建立管理員
 
@@ -142,9 +149,7 @@ CUEECHOES_TLS_KEY=/run/secrets/tls.key
 CUEECHOES_ALLOWED_SOURCES=192.168.1.0/24,100.64.0.0/10
 ```
 
-直接 HTTPS 的 Compose 在 `CUEECHOES_ALLOWED_SOURCES` 未設定或為空字串時會傳入 `private`。若直接設定後端的 `Access:AllowedSources`，未設定或空字串代表後台不額外限制來源。
-
-每項前後可以留空白，例如 `private, 100.64.0.0/10`。後台收到純空白、只有逗號或含空項目的清單（例如 `,private`、`private,`、`private,,100.64.0.0/10`、`private, ,100.64.0.0/10`）會拒絕啟動，並在日誌指出 `Access:AllowedSources`。
+直接 HTTPS 的 Compose 在未設定或留空時套用 `private`。若要保留全部內網並加入 VPN，填 `private,100.64.0.0/10`。項目前後可留空白，空項目或多餘逗號會導致啟動失敗。直接設定後端 `Access:AllowedSources` 時，留空則不限制來源。
 
 > [!IMPORTANT]
 > - Docker 發布的埠不受 `ufw` 的一般規則限制。需要以防火牆阻擋時，依 [Docker 的說明](https://docs.docker.com/engine/network/packet-filtering-firewalls/)設定 `DOCKER-USER`。
@@ -153,9 +158,9 @@ CUEECHOES_ALLOWED_SOURCES=192.168.1.0/24,100.64.0.0/10
 
 ### Nginx 日誌與套用方式
 
-同機和遠端範例都在 HTTP、HTTPS 專用 `server` 將 `error_log` 導向 `/dev/null`。原生錯誤行可能含完整查詢與來源頁，無法用 `log_format` 遮罩。這會捨棄該站的連線與 TLS 錯誤細節，保留全域啟動診斷。存取日誌可依時間、方法、不含參數的路徑、回應狀態與 `upstream` 狀態查找 502；再核對後台是否啟動、位址及信任的憑證。
+兩份範例的存取日誌都省略查詢參數與來源頁。原生錯誤行無法遮罩，因此兩個 `server` 都將 `error_log` 導向 `/dev/null`，會失去站台連線與 TLS 錯誤細節。遇到 502 時，依存取日誌的 `upstream` 狀態檢查後台、位址及受信憑證。
 
-更新時備份原設定，依部署方式套用對應範例的 `log_format` 及兩個 `server` 的日誌設定，保留自己的網域、憑證與來源限制。確認上層代理、其他日誌及收集器也不記錄原始網址、來源頁或回應內容。在 Nginx 所在主機或容器執行 `nginx -t`，通過後執行 `nginx -s reload`。用假條件查詢及下載操作紀錄，核對存取、錯誤與容器日誌均無假條件。
+備份原設定，套用範例的 `log_format` 與兩個 `server` 的日誌設定，保留自己的網域、憑證與來源限制。執行 `nginx -t` 通過後再 `nginx -s reload`。用假條件查詢及下載操作紀錄，確認代理、容器與收集器均未記錄查詢參數、來源頁或回應內容。
 
 ### 其他主機的 Nginx
 
@@ -165,7 +170,7 @@ CUEECHOES_ALLOWED_SOURCES=192.168.1.0/24,100.64.0.0/10
 CUEECHOES_TRUSTED_PROXY=192.168.1.2/32
 ```
 
-啟動後匯出後台的憑證，複製到 Nginx 主機的 `/etc/nginx/certs/`。匯出的內容不含私鑰。
+使用自簽憑證時，啟動後匯出公開憑證，複製到 Nginx 主機的 `/etc/nginx/certs/`：
 
 ```bash
 docker compose exec -T cueechoes cat /keys/https/cueechoes.crt > cueechoes.crt
@@ -208,19 +213,22 @@ docker compose exec -T cueechoes cat /keys/https/cueechoes.crt > cueechoes.crt
 ### 安全界線
 
 - 使用同一台主機的 Nginx 時，能在這台主機上執行程式的人可以直接連到 `127.0.0.1:8088` 並冒充 Nginx，略過來源限制與登入限流，但仍需要管理員密碼。主機上有不受信任的使用者時，請改用直接 HTTPS 或容器內的 Nginx。
-- 不要把監控埠（`Metrics__Listen`）發布到主機或交給 Nginx 轉送。讓 Alloy 加入後台的容器網路。
+
+### 監控
+
+預設關閉。讓 [Grafana Alloy](monitoring/cueechoes.alloy) 加入後台容器網路，在 `.env` 設定 `Metrics__Listen=0.0.0.0:9464` 和 `Metrics__AllowedSources__0=172.31.88.3/32`（換成收集端實際的固定內網位址）。**禁止將監控埠發布到主機或交給代理轉送。**
 
 ## 開放修改功能
 
-在 `.env` 把需要的 `Writes__*` 改成 `true`，再執行 `docker compose up -d --wait`。需要暫停所有修改時，把 `Writes__ReadOnly` 改成 `true`；主題用途與 Token 備註只存在後台，仍可編輯。
+在 `.env` 逐項開啟 `Writes__*`，例如 `Writes__CreateUser=true`。`Writes__ReadOnly=true` 會暫停 ntfy 寫入與測試通知，本機主題與 Token 備註仍可編輯。修改設定後執行 `docker compose up -d --no-build --wait`。
 
-`Writes__SendTest` 另外需要專用的測試主題與兩個一般帳號，在 ntfy 的部署目錄建立：
+啟用 `Writes__SendTest` 前，在 ntfy 的部署目錄建立兩個一般帳號。將 `example-test` 換成專用測試主題：
 
 ```bash
 docker compose exec ntfy ntfy user add cueechoes-sender
 docker compose exec ntfy ntfy user add cueechoes-receiver
-docker compose exec ntfy ntfy access cueechoes-sender <測試主題> write-only
-docker compose exec ntfy ntfy access cueechoes-receiver <測試主題> read-only
+docker compose exec ntfy ntfy access cueechoes-sender example-test write-only
+docker compose exec ntfy ntfy access cueechoes-receiver example-test read-only
 docker compose exec ntfy ntfy token add --label=cueechoes-test cueechoes-sender
 docker compose exec ntfy ntfy token add --label=cueechoes-test cueechoes-receiver
 ```
@@ -239,24 +247,17 @@ docker compose exec ntfy ntfy token add --label=cueechoes-test cueechoes-receive
 | 管理員密碼 | 在「設定」輸入現用密碼、新密碼及確認。成功後所有裝置均須重新登入。忘記密碼時依下節復原 |
 | Data Protection 金鑰 | 自動輪替。懷疑外洩時停止後台、清空金鑰卷再啟動，自簽憑證也會重新產生 |
 
-總覽的「後台憑證檔」依連線方式顯示。只由 Nginx 提供 TLS、後台沒有套用 `compose.https.yaml` 時，顯示「由代理提供」。套用時只讀取 `CUEECHOES_TLS_CERTIFICATE` 指定的公開憑證，沒有指定時是金鑰卷的自簽憑證，不讀取私鑰，也不檢查連線。它不代表瀏覽器看到的憑證：
-
-- 剛更換檔案時，後台可能還在使用舊憑證。
-- 經由 Nginx 使用時，瀏覽器看到的是 Nginx 的憑證，要在 Nginx 主機查核：
-
-  ```bash
-  openssl x509 -noout -enddate -in <Nginx 的憑證檔>
-  ```
+總覽的「後台憑證檔」只讀公開憑證，剛換檔時連線可能仍使用舊憑證。只在 Nginx 終止 TLS 時顯示「由代理提供」。經代理連線請另查 Nginx 對外憑證的到期日：`openssl x509 -noout -enddate -in <憑證檔>`。
 
 ## 忘記管理員密碼
 
-只有能在部署主機操作本機 Docker 及資料卷的人能復原。限制這些權限與備份的存取。請使用已正常啟動並完成資料庫升級的版本，在 `deploy/` 的互動終端依序執行。腳本依停止容器的 `Database__Path` 選取 `/data` 卷內的資料庫。保留停止的容器，不要執行 `down`、刪庫或清除資料卷。密碼檔與設定碼都無法覆寫既有帳號。
+密碼檔與設定碼無法重設既有帳號。請由有本機 Docker 與資料卷權限的維運者，使用已完成資料庫升級的版本，在互動終端依序執行。腳本依停止容器的 `Database__Path` 選取 `/data` 內的資料庫，**不可執行 `down` 或刪除資料卷**。
 
 ```bash
 ./data.sh backup ~/cueechoes-before-reset-$(date +%Y%m%d-%H%M%S) --keep-stopped
 ./recover-admin.sh
 # 確認顯示重設成功並記下追蹤碼後才啟動
-docker compose up -d --wait cueechoes
+docker compose start --wait cueechoes
 ```
 
 備份須使用新目錄。兩次輸入相同的單行新密碼（至少 12 字元，須與原密碼不同，前後空白會保留）。輸入不回顯，按 Esc 取消。不要透過參數、環境變數、檔案或管線提供密碼。復原容器沒有網路，只掛載後台資料卷。重啟後以新密碼登入，核對操作紀錄、主題用途與憑證；原工作階段已失效，ntfy 收發與帳號權限不受影響。
@@ -269,58 +270,53 @@ docker compose up -d --wait cueechoes
 ./data.sh backup ~/cueechoes-backup-$(date +%F)
 ```
 
-後台會停止幾秒，通知不受影響。備份目錄只有自己可讀，包含：
+請指定新目錄。腳本暫停後台，完成後恢復原本執行中的服務；加 `--keep-stopped` 可在備份成功後保持停機。通知收發不受影響。
 
 | 檔案 | 內容 |
 |---|---|
 | `data.tar` | 管理員帳號、操作紀錄、主題目錄（含帳號註記）、Token 備註 |
 | `keys.tar` | Data Protection 金鑰、自簽憑證與私鑰 |
 | `env` | 當時的 `.env` |
-| `image`、`image-id` | 當時的映像標籤與 digest |
+| `image`、`image-id` | 本機備份標籤 `cueechoes:backup-*` 與 Docker 映像 ID |
 | `SHA256SUMS` | 內容檢查碼 |
 
 - `secrets/cueechoes/` 內的密碼檔、ntfy Token、自備 TLS 憑證與私鑰不在備份內，請另外保管。後台產生的自簽憑證與私鑰已包含在 `keys.tar`。
-- 備份存在主機，後台讀不到，總覽因此不顯示備份時間。在主機進入備份目錄，核對日期與內容：
-
-  ```bash
-  ls -l && sha256sum -c SHA256SUMS
-  ```
-
-- 映像只留在這台主機的 `cueechoes:backup-*` 標籤。要在其他主機回復時，用 `docker save` 一併保存。
+- 限制備份存取權。在備份目錄執行 `ls -l` 和 `sha256sum -c SHA256SUMS` 核對日期與內容。
+- 備份不含映像本體。跨主機回復前，以 `docker save` 保存 `image` 所列標籤，再於目標主機用 `docker load` 載入。
 - 刪除舊備份時，一併以 `docker image rm` 刪除對應的標籤。
 - ntfy 的資料要另外備份。
 
 ## 升級
 
-**保留原 `.env`，不要重新複製 `.env.example`。** 舊設定未指定 `COMPOSE_FILE` 時，仍只開放回環埠給同機 Nginx。原本指定的直接 HTTPS、遠端代理或容器代理也會沿用。若自動化每次都覆蓋設定，請先改為保留原檔或明確指定原模式。
+**保留原 `.env` 與連線方式。** 未指定 `COMPOSE_FILE` 的舊部署仍使用同機 Nginx。先檢查來源清單，移除空項目並確認管理員位址在允許範圍內。
 
-停止後台前，先檢查來源清單，移除多餘的逗號與空項目。若沒有留下有效項目，請明確填入 `private` 或允許的網段，並確認管理員的位址在允許範圍內。
+記下目前版本，選定目標正式版（以下以 `v1.1.0` 為例）。先取得標籤，再停機備份；每步成功才繼續：
 
 ```bash
-./data.sh backup ~/cueechoes-before-upgrade --keep-stopped
 git fetch --tags
-git checkout v1.1.0      # 換成最新的正式版本
+./data.sh backup ~/cueechoes-before-upgrade --keep-stopped
+git checkout v1.1.0
+```
+
+在 `.env` 將 `CUEECHOES_IMAGE` 改為[相同版本](#固定版本)。使用 `latest` 時，部署檔須對應最新正式版，`main` 可能較新。自行建置請改用[原始碼建置指令](#從原始碼建置)取代 `pull`。
+
+```bash
+docker compose config --quiet
 docker compose pull
 docker compose up -d --no-build --wait
 ```
-
-`latest` 是最新的正式版本，部署檔也要使用同一個版本。不要用 `git pull` 取得 `main` 的部署檔，內容可能比映像新。
-
-不要省略 `--no-build`，否則找不到映像時可能改在主機建置。已[固定版本](#固定版本)時，備份後先把 `.env` 的標籤改成新版本。
-
-原本在主機建置的部署，備份後先把 `.env` 的 `CUEECHOES_IMAGE` 改成 `ghcr.io/carpmhw/cueechoes:latest`，再執行 `docker compose pull`。
 
 確認可以登入、總覽的「後台版本」與部署檔的版本相同，而且操作紀錄還在。
 
 ### 固定版本
 
-備份後修改 `.env`，之後拉取與重新啟動都會維持這個版本。部署檔也要以 `git checkout` 切換到相同版本：
+在 `.env` 指定正式版標籤，例如：
 
 ```text
-CUEECHOES_IMAGE=ghcr.io/carpmhw/cueechoes:v1.0.0
+CUEECHOES_IMAGE=ghcr.io/carpmhw/cueechoes:v1.1.0
 ```
 
-總覽的「後台版本」就是映像的標籤。顯示提交代號時，代表映像是已合併但尚未發版的內容，標籤要加上 `sha-`，例如 `1a2b3c4` 對應 `sha-1a2b3c4`。
+正式映像的「後台版本」顯示 `vX.Y.Z`，即使用 `latest` 拉取也一樣。`main` 映像顯示提交前七碼，例如 `1a2b3c4` 對應 `sha-1a2b3c4`。
 
 請使用標籤，不要使用 `@sha256:` 開頭的 digest，否則[回復](#升級失敗時回復)時無法恢復映像名稱。舊版可能無法讀取新版的資料，要退回舊版時請從備份回復，不要只改標籤。
 
@@ -332,18 +328,18 @@ CUEECHOES_IMAGE=ghcr.io/carpmhw/cueechoes:v1.0.0
 CUEECHOES_VERSION=$(git describe --tags --always --dirty) docker compose build
 ```
 
-`CUEECHOES_VERSION` 會寫入映像，顯示在總覽的「後台版本」：有標籤時是標籤，否則是提交代號，結尾的 `-dirty` 代表含有未提交的修改。明確指定 `1.0.0` 或 `v1.0.0` 都會原樣顯示。省略或留空時仍可建置，總覽會顯示「無法辨識」，可用 `docker compose images` 對照建置紀錄查核映像。
+總覽顯示建置時的 `CUEECHOES_VERSION`，留空時顯示「無法辨識」。上例使用 Git 標籤、距標籤的提交數與短代號，無可用標籤時只顯示短代號；`-dirty` 表示已追蹤檔案有未提交的修改。
 
 ## 升級失敗時回復
 
-備份之後切換過連線方式時，先依備份的 `env` 改回 `.env` 的連線設定，否則舊版可能無法啟動。部署檔也要切換回升級前的版本。
+先限制入口，依備份的 `env` 將 `.env` 改回原版本、連線與寫入設定，並切回升級前的部署檔。腳本不會還原 `.env`。
 
 ```bash
 git checkout v1.0.0      # 換成升級前的版本
 ./data.sh restore ~/cueechoes-before-upgrade
 ```
 
-腳本會核對備份內容，先保存目前的資料，再以舊映像與舊資料**唯讀**啟動。`.env` 不會自動還原，升級時改過的其他設定也依備份的 `env` 改回。
+腳本核對備份與本機映像，將目前資料存入 `replaced-*`，再還原舊映像、資料與金鑰。**管理員密碼也會回到備份時的狀態。** 啟動時暫停 ntfy 寫入，核對前請勿修改本機資料。
 
 1. 登入，查看總覽、帳號與操作紀錄。
 2. 比對 ntfy 的差異。備份之後做過的帳號、規則與 Token 變更仍在 ntfy，但不在回復後的操作紀錄中。回復前的資料在腳本列出的 `replaced-*` 目錄。
