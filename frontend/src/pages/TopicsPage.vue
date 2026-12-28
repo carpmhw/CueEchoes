@@ -350,6 +350,7 @@ async function restore(topic: TopicNote) {
   </section>
   <TopicDialog
     v-if="editing" :key="opened" v-bind="editing" :registered="topics!.map((topic) => topic.name)"
+    :snapshot="pending || accessProblem ? undefined : snapshot" :rules-problem="pending ? '' : accessProblem"
     @done="finish" @close="editing = undefined"
   />
 </template>

@@ -319,6 +319,9 @@ test('空間不足或放大文字時堆疊顯示，標籤看得見且沒有橫�
   await row.getByRole('button', { name: '編輯 alerts' }).click()
   const dialog = page.getByRole('dialog', { name: '編輯「alerts」' })
   await expect(page.getByLabel('用途說明')).toBeFocused()
+  // 已有補充資料時預設展開，標題仍在焦點順序內。
+  await page.keyboard.press('Tab')
+  await expect(dialog.locator('summary')).toBeFocused()
   for (const label of ['服務名稱', '分類', '環境', '重要度', '標籤', '預期發送帳號', '預期訂閱帳號']) {
     await page.keyboard.press('Tab')
     await expect(dialog.getByLabel(label, { exact: true })).toBeFocused()

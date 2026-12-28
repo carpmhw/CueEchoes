@@ -26,6 +26,7 @@ const emit = defineEmits<{ done: [Result]; reload: []; close: [] }>()
 const dialog = useTemplateRef('dialog')
 const form = useTemplateRef('form')
 const secretHeading = useTemplateRef('secretHeading')
+const alert = useTemplateRef('alert')
 const pending = ref(false)
 const problem = ref('')
 const outdated = ref(false)
@@ -98,6 +99,9 @@ async function submit() {
   } catch (error) {
     problem.value = describeError(error)
     outdated.value = error instanceof ApiError && error.code === 'changed'
+    // 表單比畫面高，或剛展開收合的欄位時，說明會落在看不到的地方。
+    await nextTick()
+    alert.value?.scrollIntoView?.({ block: 'nearest' })
   } finally {
     pending.value = false
   }
@@ -167,7 +171,7 @@ function refresh() {
     <form v-else ref="form" class="grid grid-cols-1 gap-4" aria-labelledby="change-heading" @submit.prevent="submit">
       <h2 id="change-heading" class="text-xl font-bold wrap-anywhere">{{ heading }}</h2>
       <slot />
-      <p v-if="problem" role="alert" class="text-destructive">{{ problem }}</p>
+      <p v-if="problem" ref="alert" role="alert" class="scroll-my-4 text-destructive">{{ problem }}</p>
       <div class="flex flex-wrap gap-2 *:max-w-full *:whitespace-normal">
         <Button v-if="outdated" type="button" @click="refresh">關閉並重新整理</Button>
         <Button v-else type="submit" :variant="destructive ? 'destructive' : 'default'" :aria-disabled="pending">{{ pending ? '正在處理…' : action }}</Button>

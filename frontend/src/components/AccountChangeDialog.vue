@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { describePermission, permissions, type AccessList } from '@/ntfy'
 import ChangeDialog from './ChangeDialog.vue'
+import TopicPicker from './TopicPicker.vue'
 
 /** 帳號與規則的變更表單。開啟後內容固定，送出時附上當時的帳號版本，由後台判斷是否已被他人修改。規則沒有完整取得時 access 為 null，這時後台不開放修改規則。 */
 const { change, access } = defineProps<{ change: AccountChange; access: AccessList | null }>()
@@ -97,14 +98,12 @@ function check() {
     </template>
 
     <template v-if="change.kind === 'set'">
-      <div class="grid gap-1.5">
+      <div v-if="change.rule" class="grid gap-1.5">
         <Label for="change-topic">主題名稱</Label>
         <p id="change-topic-help" class="text-muted-foreground">單一主題，英文字母、數字、- 與 _，不含萬用字元 *。</p>
-        <Input
-          id="change-topic" v-model="topic" name="topic" required maxlength="64" pattern="[\-_A-Za-z0-9]+" class="font-mono read-only:opacity-70" :readonly="change.rule !== undefined"
-          :autofocus="change.rule === undefined" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="change-topic-help"
-        />
+        <Input id="change-topic" v-model="topic" name="topic" class="font-mono read-only:opacity-70" readonly autocomplete="off" aria-describedby="change-topic-help" />
       </div>
+      <TopicPicker v-else v-model="topic" :ruled="access!.rules.filter((rule) => rule.username === name).map((rule) => rule.topic)" />
       <fieldset>
         <legend class="font-medium">權限</legend>
         <label v-for="(label, value) in permissions" :key="value" class="flex min-h-9 w-fit items-center gap-2.5 pointer-coarse:min-h-11">

@@ -7,7 +7,7 @@ import ChangeDialog from './components/ChangeDialog.vue'
 import type { AccessRule } from './ntfy'
 import { createAppRouter } from './router'
 import { session } from './session'
-import { useFakeServer, writes } from './testing/fakeServer'
+import { topicNote, useFakeServer, writes } from './testing/fakeServer'
 import { open, resetApp, settle } from './testing/openApp'
 import { provideWorkspace } from './workspace'
 
@@ -165,6 +165,169 @@ test('新增已有規則的主題時不覆寫', async () => {
   expect(app.get('dialog [role=alert]').text()).toContain('已經有規則')
   expect(document.activeElement?.id).toBe('change-topic')
   expect(server.changes).toEqual([])
+})
+
+/** 登錄了五個主題的帳號頁，並開啟 ups 的新增規則。ups 已有 todo 的專屬規則與 ups_* 萬用規則。 */
+async function openPicker(prepare: (server: ReturnType<typeof useFakeServer>) => void = () => {}) {
+  const opened = await openAccounts()
+  opened.server.content['/api/topics'] = [
+    topicNote('todo', '待辦提醒'), topicNote('nas', '硬碟警告'), topicNote('ups_main', '市電中斷'), topicNote('Backup', '每日備份'), topicNote('backup-db', '資料庫'),
+  ]
+  prepare(opened.server)
+  await press(opened.app, '為 ups 新增規則')
+  return opened
+}
+const field = (app: VueWrapper) => app.get<HTMLInputElement>('#change-topic')
+/** 目前展開的選項名稱；收起時是空的。 */
+const choices = (app: VueWrapper) => app.findAll('dialog [role=option]').map((option) => option.get('[translate=no]').text())
+/** 在主題欄按鍵，回傳是否攔下瀏覽器原本的行為。 */
+async function key(app: VueWrapper, name: string, more: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...more })
+  field(app).element.dispatchEvent(event)
+  await settle()
+  return event.defaultPrevented
+}
+
+test('新增規則時以名稱或用途找到已登錄的主題，略過已有規則的', async () => {
+  const { app, server } = await openPicker()
+  expect(document.activeElement?.id).toBe('change-topic')
+  expect(choices(app)).toEqual([])
+  expect(field(app).attributes('aria-expanded')).toBe('false')
+  expect(text(app)).toContain('1 個已有規則的主題不列出')
+
+  await field(app).trigger('click')
+  expect(choices(app)).toEqual(['Backup', 'backup-db', 'nas', 'ups_main'])
+  expect(field(app).attributes('aria-expanded')).toBe('true')
+  await field(app).setValue('BACK')
+  expect(choices(app)).toEqual(['Backup', 'backup-db'])
+  await field(app).setValue('硬碟')
+  expect(choices(app)).toEqual(['nas'])
+  expect(app.get('dialog [role=option]').text()).toContain('硬碟警告')
+
+  await app.get('dialog [role=option]').trigger('click')
+  expect(field(app).element.value).toBe('nas')
+  expect(choices(app)).toEqual([])
+  expect(text(app)).toContain('用途：硬碟警告')
+  expect(app.find('input[name=permission]:checked').exists()).toBe(false)
+  await app.get('input[value="write-only"]').setValue()
+  await submit(app)
+  expect(server.changes).toEqual([{ call: 'PUT /api/acl', body: { username: 'ups', topic: 'nas', permission: 'write-only', version: 'ups-1' } }])
+})
+
+test('選入會被萬用規則覆蓋的主題時仍有提醒', async () => {
+  const { app, server } = await openPicker()
+  // 與 ups_main 等長的萬用規則，可發布的優先。
+  server.content['/api/acl'].lastValue!.rules.push({ username: 'ups', topic: 'ups_mai*', permission: 'write-only', provisioned: false })
+  await press(app, '取消')
+  await press(app, '重新整理')
+  await press(app, '為 ups 新增規則')
+  await field(app).setValue('市電')
+  await app.get('dialog [role=option]').trigger('click')
+  await app.get('input[value="read-only"]').setValue()
+  expect(text(app)).toContain('這條規則可能不會生效')
+})
+
+test('未登錄的名稱照常送出，不會自動登錄；只差大小寫時提醒', async () => {
+  const { app, server } = await openPicker()
+  await field(app).setValue('Todo')
+  expect(text(app)).toContain('已登錄的是「todo」，大小寫不同會視為另一個主題')
+  await field(app).setValue('BACKUP')
+  expect(text(app)).toContain('已登錄的是「Backup」')
+  await field(app).setValue('lab-new')
+  expect(choices(app)).toEqual([])
+  expect(field(app).attributes('aria-expanded')).toBe('false')
+  expect(text(app)).toContain('沒有符合的登錄，仍可使用輸入的名稱')
+  // 以用途搜尋不到時，輸入的文字不是合格的名稱，不能說可以使用。
+  await field(app).setValue('待辦')
+  expect(text(app)).toContain('沒有符合的登錄。')
+  expect(text(app)).not.toContain('仍可使用')
+  await field(app).setValue('lab-new')
+  await app.get('input[value="read-only"]').setValue()
+  await submit(app)
+  expect(server.changes).toEqual([{ call: 'PUT /api/acl', body: { username: 'ups', topic: 'lab-new', permission: 'read-only', version: 'ups-1' } }])
+})
+
+test('以方向鍵與 Enter 選擇主題，Esc 先收起清單，組字中不處理', async () => {
+  const { app, server } = await openPicker()
+  const active = () => {
+    const id = field(app).attributes('aria-activedescendant')
+    return id && document.getElementById(id)!.querySelector('[translate=no]')!.textContent
+  }
+  expect(await key(app, 'Enter')).toBe(false)
+  expect(await key(app, 'ArrowDown', { isComposing: true })).toBe(false)
+  expect(await key(app, 'ArrowDown', { keyCode: 229 })).toBe(false)
+  expect(choices(app)).toEqual([])
+
+  expect(await key(app, 'ArrowDown')).toBe(true)
+  expect(active()).toBe('Backup')
+  await key(app, 'ArrowDown')
+  expect(active()).toBe('backup-db')
+  expect(app.findAll('[role=option][aria-selected=true]')).toHaveLength(1)
+  await key(app, 'ArrowUp')
+  await key(app, 'ArrowUp')
+  expect(active()).toBe('ups_main')
+  await key(app, 'ArrowDown')
+  expect(active()).toBe('Backup')
+  for (const name of ['Enter', 'Escape']) expect(await key(app, name, { isComposing: true })).toBe(false)
+  expect(active()).toBe('Backup')
+
+  expect(await key(app, 'Escape')).toBe(true)
+  expect(choices(app)).toEqual([])
+  expect(active()).toBeUndefined()
+  // 清單已收起，Esc 與 Enter 交回對話框。
+  expect(await key(app, 'Escape')).toBe(false)
+  expect(await key(app, 'Enter')).toBe(false)
+
+  await key(app, 'ArrowUp')
+  expect(active()).toBe('ups_main')
+  // 重新篩選後不保留原本的選項，Enter 才不會帶入沒看到的主題。
+  await field(app).setValue('back')
+  expect(active()).toBeUndefined()
+  await key(app, 'ArrowDown')
+  await key(app, 'ArrowDown')
+  expect(await key(app, 'Enter')).toBe(true)
+  expect(field(app).element.value).toBe('backup-db')
+  expect(choices(app)).toEqual([])
+  expect(server.changes).toEqual([])
+  expect(app.find('dialog').exists()).toBe(true)
+})
+
+test('離開主題欄時收起清單，按鈕可以展開與收起', async () => {
+  const { app } = await openPicker()
+  await press(app, '列出已登錄的主題')
+  expect(choices(app)).toHaveLength(4)
+  await press(app, '列出已登錄的主題')
+  expect(choices(app)).toEqual([])
+  await key(app, 'ArrowDown')
+  await field(app).trigger('blur')
+  expect(choices(app)).toEqual([])
+})
+
+test.each([
+  ['還在讀取', (server) => Object.assign(server, { holdPath: '/api/topics', hold: new Promise(() => {}) }), /^(?!.*無法列出)/],
+  ['讀取失敗', (server) => { server.topicsUnavailable = true }, /無法列出已登錄的主題，請直接輸入名稱/],
+  ['沒有任何登錄', (server) => { server.content['/api/topics'] = [] }, /還沒有登錄任何主題，請直接輸入名稱/],
+  ['都已有規則', (server) => { server.content['/api/topics'] = [topicNote('todo', '待辦')] }, /已登錄的主題都有規則了，仍可輸入其他名稱/],
+] as [string, (server: ReturnType<typeof useFakeServer>) => void, RegExp][])('登錄%s時仍可直接輸入名稱並送出', async (_, prepare, message) => {
+  const { app, server } = await openPicker(prepare)
+  await key(app, 'ArrowDown')
+  expect(choices(app)).toEqual([])
+  expect(text(app)).toMatch(message)
+  await field(app).setValue('lab-new')
+  await app.get('input[value="read-only"]').setValue()
+  await submit(app)
+  expect(server.changes).toHaveLength(1)
+})
+
+test('只有新增規則時讀取登錄，變更既有規則不提供清單', async () => {
+  const { app, server } = await openAccounts()
+  await press(app, '變更 ups 對 todo 的權限')
+  expect(field(app).attributes('readonly')).toBeDefined()
+  expect(field(app).attributes('role')).toBeUndefined()
+  await press(app, '取消')
+  expect(server.calls).not.toContain('GET /api/topics')
+  await press(app, '為 ups 新增規則')
+  expect(server.calls.filter((call) => call === 'GET /api/topics')).toHaveLength(1)
 })
 
 test('他人已變更時不能直接重送，必須重新整理', async () => {
