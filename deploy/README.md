@@ -17,7 +17,12 @@
 
 **1. 準備設定**
 
+從 [Releases](https://github.com/carpmhw/CueEchoes/releases) 查出最新的正式版本，取得相同版本的部署檔：
+
 ```bash
+git clone https://github.com/carpmhw/CueEchoes.git
+cd CueEchoes/deploy
+git checkout v1.0.0      # 換成最新的正式版本
 cp .env.example .env
 docker network ls        # 確認 ntfy 所在的網路，填入 NTFY_NETWORK
 ```
@@ -241,24 +246,29 @@ docker compose up -d --wait cueechoes
 
 ```bash
 ./data.sh backup ~/cueechoes-before-upgrade --keep-stopped
-git pull
+git fetch --tags
+git checkout v1.1.0      # 換成最新的正式版本
 docker compose pull
 docker compose up -d --no-build --wait
 ```
+
+`latest` 是最新的正式版本，部署檔也要使用同一個版本。不要用 `git pull` 取得 `main` 的部署檔，內容可能比映像新。
 
 不要省略 `--no-build`，否則找不到映像時可能改在主機建置。已[固定版本](#固定版本)時，備份後先把 `.env` 的標籤改成新版本。
 
 原本在主機建置的部署，備份後先把 `.env` 的 `CUEECHOES_IMAGE` 改成 `ghcr.io/carpmhw/cueechoes:latest`，再執行 `docker compose pull`。
 
-確認可以登入、總覽的「後台版本」是預期的提交代號，而且操作紀錄還在。合併到 `main` 後要等發佈工作完成，`latest` 才會更新。
+確認可以登入、總覽的「後台版本」與部署檔的版本相同，而且操作紀錄還在。
 
 ### 固定版本
 
-總覽的「後台版本」加上 `sha-` 就是映像的標籤，例如 `1a2b3c4` 對應 `sha-1a2b3c4`。備份後修改 `.env`，之後拉取與重新啟動都會維持這個版本：
+備份後修改 `.env`，之後拉取與重新啟動都會維持這個版本。部署檔也要以 `git checkout` 切換到相同版本：
 
 ```text
-CUEECHOES_IMAGE=ghcr.io/carpmhw/cueechoes:sha-1a2b3c4
+CUEECHOES_IMAGE=ghcr.io/carpmhw/cueechoes:v1.0.0
 ```
+
+總覽的「後台版本」就是映像的標籤。顯示提交代號時，代表映像是已合併但尚未發版的內容，標籤要加上 `sha-`，例如 `1a2b3c4` 對應 `sha-1a2b3c4`。
 
 請使用標籤，不要使用 `@sha256:` 開頭的 digest，否則[回復](#升級失敗時回復)時無法恢復映像名稱。舊版可能無法讀取新版的資料，要退回舊版時請從備份回復，不要只改標籤。
 
@@ -274,9 +284,10 @@ CUEECHOES_VERSION=$(git describe --tags --always --dirty) docker compose build
 
 ## 升級失敗時回復
 
-備份之後切換過連線方式時，先依備份的 `env` 改回 `.env` 的連線設定，否則舊版可能無法啟動。
+備份之後切換過連線方式時，先依備份的 `env` 改回 `.env` 的連線設定，否則舊版可能無法啟動。部署檔也要切換回升級前的版本。
 
 ```bash
+git checkout v1.0.0      # 換成升級前的版本
 ./data.sh restore ~/cueechoes-before-upgrade
 ```
 

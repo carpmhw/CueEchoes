@@ -166,7 +166,15 @@ bash scripts/verify-lab.sh                # 完整驗收，需要 Docker，不�
 
 提交 PR 時會執行單元與契約測試、依賴稽核及映像建置。合併到 `main` 前另外執行 `verify-lab.sh`。
 
-合併到 `main` 後會建置 `linux/amd64` 映像，發佈到 `ghcr.io/carpmhw/cueechoes`，不會自動部署。`latest` 是最新版本，`sha-<提交代號>` 是該次合併的版本，可用來[固定版本](deploy/README.md#固定版本)。
+合併到 `main` 後會建置 `linux/amd64` 映像，以 `sha-<提交代號>` 標籤發佈到 `ghcr.io/carpmhw/cueechoes`。這是尚未發版的內容，不會更新 `latest`，也不會自動部署。
+
+### 發佈正式版本
+
+1. 依上一版之後的變更決定版本號：只有修正時升修訂版（`v1.0.1`），新增功能時升次版（`v1.1.0`），有不相容變更時升主版（`v2.0.0`）。
+2. 在 GitHub 的 Releases 選擇 **Draft a new release**，建立 `v1.0.0` 格式的標籤，Target 選 `main`，寫明升級前要留意的事項後發佈。
+3. 「發佈映像」完成後，會有同名的映像標籤，`latest` 也指向這個版本。
+
+標籤要建立在 `main` 的合併提交上，否則不會發佈。`v1.0`、`v1.0.0-rc.1` 等其他格式也不會發佈。已發佈的標籤不要改指向其他提交，有問題時發佈新的修訂版。
 
 ## 版本
 
