@@ -257,7 +257,7 @@ docker compose exec ntfy ntfy token add --label=cueechoes-test cueechoes-receive
 ./data.sh backup ~/cueechoes-before-reset-$(date +%Y%m%d-%H%M%S) --keep-stopped
 ./recover-admin.sh
 # 確認顯示重設成功並記下追蹤碼後才啟動
-docker compose start --wait cueechoes
+docker compose up -d --no-build --wait cueechoes
 ```
 
 備份須使用新目錄。兩次輸入相同的單行新密碼（至少 12 字元，須與原密碼不同，前後空白會保留）。輸入不回顯，按 Esc 取消。不要透過參數、環境變數、檔案或管線提供密碼。復原容器沒有網路，只掛載後台資料卷。重啟後以新密碼登入，核對操作紀錄、主題用途與憑證；原工作階段已失效，ntfy 收發與帳號權限不受影響。
