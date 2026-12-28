@@ -45,14 +45,13 @@ CUEECHOES_PORT=8088
 > [!WARNING]
 > 使用 `http` 時管理 Token 以明文傳輸，只適合同一台主機的容器網路。ntfy 在其他主機時請用 `https`。
 
-**2. 準備管理員初始密碼與 ntfy Token**
+**2. 準備 ntfy Token**
 
-在 CueEchoes 的 `deploy/` 建立後台初始密碼，另存至密碼管理器：
+在 CueEchoes 的 `deploy/` 建立存放秘密的目錄。目錄不存在時無法啟動：
 
 ```bash
 install -d -m 0700 secrets
 install -d -m 0755 secrets/cueechoes
-openssl rand -base64 24 > secrets/cueechoes/admin-password
 ```
 
 在 **ntfy 的部署目錄**為 ntfy 管理員建立專用 Token。若使用 `compose.ntfy.yaml`，請在 `docker compose` 後加上 `-f compose.ntfy.yaml`。
@@ -64,10 +63,12 @@ docker compose exec ntfy ntfy token add --label=cueechoes <管理員帳號>
 回到 CueEchoes 的 `deploy/`，將 `tk_` 開頭的 Token 存入 `secrets/cueechoes/ntfy-token`，再設定權限：
 
 ```bash
-chmod 0644 secrets/cueechoes/admin-password secrets/cueechoes/ntfy-token
+chmod 0644 secrets/cueechoes/ntfy-token
 ```
 
 外層目錄只有自己可以進入，內層檔案才能讓容器的執行身分（UID 1654）讀取。兩層的權限都不能省略。
+
+也可以先啟動並建立管理員，之後再存入 Token，不必重新啟動。沒有 Token 時仍可登入，但只會顯示診斷。
 
 **3. 啟動**
 
@@ -79,7 +80,7 @@ docker compose ps
 docker compose logs cueechoes
 ```
 
-設定檢查若指出缺少 `CUEECHOES_BIND` 或 `CUEECHOES_ADDRESS`，先補齊再啟動。直接 HTTPS 應只發布指定 IPv4 的 `8088` 到容器 `8443`。看到「管理員已建立」並確認已保存密碼後，執行 `rm secrets/cueechoes/admin-password`。
+設定檢查若指出缺少 `CUEECHOES_BIND` 或 `CUEECHOES_ADDRESS`，先補齊再啟動。直接 HTTPS 應只發布指定 IPv4 的 `8088` 到容器 `8443`。
 
 拉取時出現 `denied` 或 `unauthorized`，代表映像沒有公開。向映像的管理者取得權限，再以只有 `read:packages` 權限的 GitHub classic token 登入：
 
@@ -87,15 +88,33 @@ docker compose logs cueechoes
 docker login ghcr.io -u <GitHub 帳號>     # 在提示中貼上 token，不要寫在指令裡
 ```
 
-**4. 登入**
+**4. 建立管理員**
 
-開啟 `https://<主機 IP>:8088`。使用自簽憑證時，瀏覽器會警告憑證不受信任。在可信的部署主機執行：
+啟動後立即在可信的部署主機取得憑證指紋與一次性設定碼：
 
 ```bash
-docker compose logs cueechoes | grep 指紋
+docker compose logs cueechoes | grep -E '指紋|設定碼'
 ```
 
-比對瀏覽器顯示的 SHA-256 指紋與日誌最後一筆。若不一致或無法核對，請停止登入；確認一致後才接受警告並輸入已保存的後台初始密碼。使用 Nginx 時先完成對應設定，再從代理的 HTTPS 網址登入。
+1. 開啟 `https://<主機 IP>:8088`。使用自簽憑證時，瀏覽器會警告憑證不受信任。
+2. 比對瀏覽器顯示的 SHA-256 指紋與日誌最後一筆。若不一致或無法核對，請停止操作；確認一致後才接受警告。
+3. 輸入日誌最後一筆設定碼，並設定至少 12 個字元的管理員密碼。完成後會直接登入，請把密碼存至密碼管理器。
+
+設定碼只能使用一次，尚未使用時每次重新啟動都會更換。使用 Nginx 時先完成對應設定，再從代理的 HTTPS 網址操作；建立管理員之前，不要對其他人開放代理入口。
+
+> [!WARNING]
+> 已經使用過的後台不應該再要求建立管理員。出現時代表掛載到錯誤或空白的資料，請先執行 `docker compose stop`，核對專案名稱與資料卷，不要繼續設定。
+
+### 以密碼檔建立管理員
+
+自動化部署可以改用密碼檔，不必開啟瀏覽器。`v1.0.0` 不支援設定碼，也要使用這個方式。在第一次啟動前建立：
+
+```bash
+openssl rand -base64 24 > secrets/cueechoes/admin-password
+chmod 0644 secrets/cueechoes/admin-password
+```
+
+有密碼檔時不會產生設定碼，內容不合規則會拒絕啟動。把密碼另存至密碼管理器，看到日誌出現「管理員已建立」後執行 `rm secrets/cueechoes/admin-password`。
 
 ## 連線方式
 
@@ -229,7 +248,7 @@ docker compose exec ntfy ntfy token add --label=cueechoes-test cueechoes-receive
 
 ## 忘記管理員密碼
 
-只有能在部署主機操作本機 Docker 及資料卷的人能復原。限制這些權限與備份的存取。請使用已正常啟動並完成資料庫升級的版本，在 `deploy/` 的互動終端依序執行。腳本依停止容器的 `Database__Path` 選取 `/data` 卷內的資料庫。保留停止的容器，不要執行 `down`、刪庫或清除資料卷。初始化檔無法覆寫既有帳號。
+只有能在部署主機操作本機 Docker 及資料卷的人能復原。限制這些權限與備份的存取。請使用已正常啟動並完成資料庫升級的版本，在 `deploy/` 的互動終端依序執行。腳本依停止容器的 `Database__Path` 選取 `/data` 卷內的資料庫。保留停止的容器，不要執行 `down`、刪庫或清除資料卷。密碼檔與設定碼都無法覆寫既有帳號。
 
 ```bash
 ./data.sh backup ~/cueechoes-before-reset-$(date +%Y%m%d-%H%M%S) --keep-stopped
@@ -258,7 +277,7 @@ docker compose up -d --wait cueechoes
 | `image`、`image-id` | 當時的映像標籤與 digest |
 | `SHA256SUMS` | 內容檢查碼 |
 
-- `secrets/cueechoes/` 內的密碼、ntfy Token、自備 TLS 憑證與私鑰不在備份內，請另外保管。後台產生的自簽憑證與私鑰已包含在 `keys.tar`。
+- `secrets/cueechoes/` 內的密碼檔、ntfy Token、自備 TLS 憑證與私鑰不在備份內，請另外保管。後台產生的自簽憑證與私鑰已包含在 `keys.tar`。
 - 備份存在主機，後台讀不到，總覽因此不顯示備份時間。在主機進入備份目錄，核對日期與內容：
 
   ```bash

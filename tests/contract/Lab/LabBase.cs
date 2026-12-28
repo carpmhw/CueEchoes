@@ -17,6 +17,9 @@ public abstract class LabBase : IAsyncDisposable
 
     protected static readonly string Image = ImageOf(CapabilityManifest.Load().Baseline);
 
+    /// <summary>首次設定碼的格式。它可以出現在容器日誌，但不能留在報告。</summary>
+    protected const string SetupCodePattern = "[A-HJKMNP-Z2-9]{4}(-[A-HJKMNP-Z2-9]{4}){2}";
+
     private readonly ConcurrentDictionary<string, byte> secrets = [];
     private MaskedRecorder? transport;
 
@@ -86,7 +89,8 @@ public abstract class LabBase : IAsyncDisposable
     }
 
     /// <summary>換掉所有登記過的憑證。</summary>
-    protected string Mask(string text) => secrets.Keys.Aggregate(text, (masked, secret) => masked.Replace(secret, "***"));
+    protected string Mask(string text) => System.Text.RegularExpressions.Regex.Replace(
+        secrets.Keys.Aggregate(text, (masked, secret) => masked.Replace(secret, "***")), SetupCodePattern, "***");
 
     /// <summary>向系統要一個目前空閒的埠。</summary>
     public static int FindFreePort()

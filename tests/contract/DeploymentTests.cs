@@ -77,6 +77,33 @@ public sealed class DeploymentTests(LabImage image) : IClassFixture<LabImage>, I
     }
 
     [Fact]
+    public async Task 秘密目錄留空時以日誌的設定碼完成首次設定再連接ntfy()
+    {
+        // 啟動時會等待健康檢查通過。
+        admin = await DeploymentLab.StartAsync(ntfy, image.Name, https: true, fromExample: true, firstSetup: true);
+        Assert.Empty(Directory.GetFiles(admin.SecretsDirectory));
+        var code = Assert.Single(await admin.ReadSetupCodesAsync());
+        using var browser = new AdminBrowser(admin.Entrance);
+        await browser.SetUpAsync(code, admin.Password);
+        Assert.False(await IsManageableAsync(browser));
+
+        var started = await admin.InspectAsync("{{.State.StartedAt}}");
+        await admin.SaveNtfyTokenAsync(ntfy);
+        await Task.Delay(TimeSpan.FromSeconds(2.5));
+        Assert.True(await IsManageableAsync(browser));
+        Assert.Equal(started, await admin.InspectAsync("{{.State.StartedAt}}"));
+        Assert.Contains("admin.setup", await browser.GetStringAsync("/api/audit"));
+        await admin.AssertCleanLogsAsync();
+
+        // 已有管理員，重建後不再產生設定碼。
+        await admin.ComposeAsync("down");
+        await admin.ComposeAsync("up", "-d", "--no-build", "--wait");
+        Assert.Empty(await admin.ReadSetupCodesAsync());
+        await browser.SignInAsync(admin.Password);
+        await admin.AssertCleanLogsAsync();
+    }
+
+    [Fact]
     public async Task 只能從Nginx以HTTPS使用且停止後台不影響通知()
     {
         admin = await DeploymentLab.StartAsync(ntfy, image.Name);

@@ -22,7 +22,7 @@ export function resetApp() {
     this.open = false
     this.dispatchEvent(new Event('close'))
   }
-  Object.assign(session, { loaded: false, authenticated: false, expired: false, passwordChanged: false })
+  Object.assign(session, { loaded: false, authenticated: false, expired: false, passwordChanged: false, setupRequired: false, setupCompleted: false })
 }
 
 /** 以指定路徑開啟整個應用程式，掛到文件上才能檢查焦點。 */

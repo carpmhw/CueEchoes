@@ -23,6 +23,15 @@ public sealed class AdminBrowser(Uri origin) : HttpClient(new HttpClientHandler
         await RefreshTokenAsync();
     }
 
+    /// <summary>依前端的流程以設定碼建立管理員並直接登入，失敗時拋出例外。</summary>
+    public async Task SetUpAsync(string code, string password)
+    {
+        BaseAddress ??= Origin;
+        await RefreshTokenAsync();
+        (await this.PostAsJsonAsync("/api/session/setup", new { code, password })).EnsureSuccessStatusCode();
+        await RefreshTokenAsync();
+    }
+
     /// <summary>取得目前身分的防偽權杖。</summary>
     private async Task RefreshTokenAsync()
     {

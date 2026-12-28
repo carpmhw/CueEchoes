@@ -67,7 +67,7 @@ watch(() => route.params.id, () => {
   <p v-if="entry === null" role="alert">找不到這筆紀錄，可能已過期。</p>
   <section v-if="entry" class="mt-5 space-y-2 wrap-anywhere">
     <h2 class="text-xl font-bold">{{ actions[entry.action] ?? entry.action }}</h2>
-    <p>{{ entry.action.startsWith('admin.password.') ? '本機管理員' : '操作對象' }}：{{ entry.username }}</p>
+    <p>{{ entry.action.startsWith('admin.') ? '本機管理員' : '操作對象' }}：{{ entry.username }}</p>
     <p v-if="entry.topic">主題：{{ entry.topic }} <span v-if="entry.permission">{{ describePermission(entry.permission) }}</span></p>
     <p v-if="entry.token">Token 摘要：{{ entry.token }}</p>
     <p>操作者：{{ entry.actor }}</p>

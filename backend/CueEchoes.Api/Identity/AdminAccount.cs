@@ -31,10 +31,11 @@ public static class AdminAccount
     public static bool IsSingleLine(string password) => !password.AsSpan().ContainsAny('\r', '\n');
 
     /// <summary>
-    /// 沒有帳號時以初始化檔建立，傳回無法建立的原因。帳號已存在時完全不讀取檔案，
-    /// 留著或換掉初始化檔都不能用來重設密碼。
+    /// 沒有帳號時以初始化檔建立，傳回無法建立的原因；沒有檔案時改為等待以設定碼完成首次設定。
+    /// 檔案不合規時不改用設定碼，避免設定打錯卻沒有發現。
+    /// 帳號已存在時完全不讀取檔案，留著或換掉初始化檔都不能用來重設密碼。
     /// </summary>
-    public static async Task<string?> EnsureCreatedAsync(UserManager<IdentityUser> users, string? passwordFile, ILogger logger)
+    public static async Task<string?> EnsureCreatedAsync(UserManager<IdentityUser> users, string? passwordFile, AdminSetup setup, ILogger logger)
     {
         if (await users.Users.AnyAsync())
         {
@@ -43,7 +44,11 @@ public static class AdminAccount
             return null;
         }
         if (!File.Exists(passwordFile))
-            return "尚未建立管理員，且找不到 Admin:PasswordFile 指定的初始化密碼檔。";
+        {
+            // 設定碼是秘密不進日誌的唯一例外，只在這裡寫出一次。
+            logger.LogWarning("尚未建立管理員，請開啟後台並輸入設定碼 {Code}，重新啟動後會更換。若這個後台曾經使用過，請先停止並核對資料位置。", setup.Begin());
+            return null;
+        }
 
         // 多數編輯器與 echo 會在檔尾加上換行，不屬於密碼。
         var password = (await File.ReadAllTextAsync(passwordFile)).TrimEnd('\r', '\n');

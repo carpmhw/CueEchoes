@@ -4,10 +4,16 @@ import { ApiError, send } from './api'
 interface SessionState {
   authenticated: boolean
   antiforgeryToken: string
+  setupRequired: boolean
 }
 
-/** 目前的登入狀態。expired 用來區分被動結束與主動登出。 */
-export const session = reactive({ loaded: false, authenticated: false, expired: false, passwordChanged: false })
+/**
+ * 目前的登入狀態。expired 用來區分被動結束與主動登出。
+ * setupRequired 代表還沒有管理員；setupCompleted 代表等待設定時發現已由別處完成，登入頁據此說明。
+ */
+export const session = reactive({
+  loaded: false, authenticated: false, expired: false, passwordChanged: false, setupRequired: false, setupCompleted: false,
+})
 
 // 只留在記憶體，不寫入瀏覽器儲存空間。
 let antiforgeryToken = ''
@@ -17,15 +23,29 @@ let anonymousRefresh: Promise<void> | undefined
 export async function refreshSession() {
   const state = await send<SessionState>('GET', '/api/session', '')
   antiforgeryToken = state.antiforgeryToken
-  Object.assign(session, { loaded: true, authenticated: state.authenticated })
+  if (session.setupRequired && !state.setupRequired) session.setupCompleted = !state.authenticated
+  Object.assign(session, { loaded: true, authenticated: state.authenticated, setupRequired: state.setupRequired })
 }
 
-/** 以密碼登入。防偽權杖綁定身分，登入後要重新取得。 */
+/** 以設定碼建立管理員並直接登入。別處已經完成時不算失敗，由更新後的狀態帶到登入頁。 */
+export async function setUpAdmin(code: string, password: string) {
+  try {
+    await sendWithToken('POST', '/api/session/setup', { code, password })
+  } catch (error) {
+    if (!(error instanceof ApiError && error.code === 'setup-completed')) throw error
+  }
+  await refreshSession()
+}
+
+/** 以密碼登入。防偽權杖綁定身分，登入後要重新取得。後台改用空白資料時不算失敗，由更新後的狀態帶到首次設定頁。 */
 export async function signIn(password: string) {
   if (!antiforgeryToken) await (anonymousRefresh ?? refreshSession())
-  await sendWithToken('POST', '/api/session', { password })
-  session.expired = false
-  session.passwordChanged = false
+  try {
+    await sendWithToken('POST', '/api/session', { password })
+  } catch (error) {
+    if (!(error instanceof ApiError && error.code === 'setup-required')) throw error
+  }
+  Object.assign(session, { expired: false, passwordChanged: false, setupCompleted: false })
   await refreshSession()
 }
 

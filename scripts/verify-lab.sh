@@ -39,7 +39,8 @@ clean() {
     done
 }
 
-secret_pattern="tk_[-_A-Za-z0-9]{29}|$E2E_PASSWORD"
+# Token、本次的密碼，以及啟動日誌中的首次設定碼。
+secret_pattern="tk_[-_A-Za-z0-9]{29}|$E2E_PASSWORD|[A-HJKMNP-Z2-9]{4}(-[A-HJKMNP-Z2-9]{4}){2}"
 
 # 不論成功、失敗或中斷都會執行。
 finish() {

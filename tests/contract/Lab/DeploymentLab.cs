@@ -150,16 +150,20 @@ public sealed class DeploymentLab : LabBase
     /// <summary>
     /// 準備憑證、啟動後台與 Nginx。sharedNetwork 代表 Nginx 也在容器網路內；
     /// https 代表由後台直接提供 HTTPS，不啟動 Nginx，另外準備一台模擬的其他主機。
+    /// firstSetup 代表秘密目錄留空，啟動後才以設定碼建立管理員。
     /// </summary>
-    public static async Task<DeploymentLab> StartAsync(NtfyLab ntfy, string image, bool sharedNetwork = false, bool https = false, bool fromExample = false)
+    public static async Task<DeploymentLab> StartAsync(NtfyLab ntfy, string image, bool sharedNetwork = false, bool https = false, bool fromExample = false, bool firstSetup = false)
     {
         var lab = new DeploymentLab(ntfy, image, sharedNetwork, https, fromExample);
         try
         {
             Directory.CreateDirectory(lab.SecretsDirectory);
             lab.Password = lab.NewPassword();
-            File.WriteAllText(Path.Combine(lab.SecretsDirectory, "admin-password"), lab.Password);
-            File.WriteAllText(Path.Combine(lab.SecretsDirectory, "ntfy-token"), lab.Protect(await ntfy.AddTokenByCliAsync(NtfyLab.AdminName, "cueechoes")));
+            if (!firstSetup)
+            {
+                File.WriteAllText(Path.Combine(lab.SecretsDirectory, "admin-password"), lab.Password);
+                await lab.SaveNtfyTokenAsync(ntfy);
+            }
             if (sharedNetwork)
                 await lab.RunAsync(["network", "create", "--internal", "--subnet", $"{lab.proxyPrefix}.0/28", lab.ProxyName]);
             if (https)
@@ -175,6 +179,14 @@ public sealed class DeploymentLab : LabBase
             throw;
         }
     }
+
+    /// <summary>依部署手冊建立管理 Token 並存入秘密目錄。</summary>
+    public async Task SaveNtfyTokenAsync(NtfyLab ntfy) =>
+        File.WriteAllText(Path.Combine(SecretsDirectory, "ntfy-token"), Protect(await ntfy.AddTokenByCliAsync(NtfyLab.AdminName, "cueechoes")));
+
+    /// <summary>容器日誌中的首次設定碼，依出現順序排列。</summary>
+    public async Task<string[]> ReadSetupCodesAsync() =>
+        [.. System.Text.RegularExpressions.Regex.Matches(await ComposeAsync("logs", "--no-color", "cueechoes"), SetupCodePattern).Select(match => match.Value)];
 
     /// <summary>執行不含憑證的 docker 指令。</summary>
     public static async Task DockerAsync(params string[] arguments)
