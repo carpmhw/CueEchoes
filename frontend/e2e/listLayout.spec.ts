@@ -120,9 +120,11 @@ test.describe('寬螢幕', () => {
     })
   }
 
-  test('一般紀錄只佔一行，附帶結果與長名稱留在自己的欄位', async ({ page }) => {
+  // 系統字型的寬度各不相同；DejaVu Sans 是常見字型中偏寬的，沒有中文字型的 Linux 也會用到。
+  for (const font of ['系統字型', 'DejaVu Sans']) test(`一般紀錄以${font}顯示時只佔一行，附帶結果與長名稱留在自己的欄位`, async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 })
     await openAudit(page)
+    if (font !== '系統字型') await page.evaluate((name) => { document.body.style.fontFamily = `"${name}", sans-serif` }, font)
     for (const index of [0, 1, 2]) expect((await box(records(page).nth(index))).height).toBeLessThan(56)
     // 換到下一行的帳號與動作對齊，結果的文字與同列其他文字在同一條線上。
     const wrapped = records(page).nth(4)

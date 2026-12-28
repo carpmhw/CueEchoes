@@ -203,7 +203,7 @@ async function loadMore() {
   .columns,
   .record {
     display: grid;
-    grid-template-columns: 9.75rem minmax(0, 1.35fr) minmax(0, 1.1fr) minmax(0, 1fr) 4rem 10rem 4.25rem;
+    grid-template-columns: 9.75rem minmax(0, 1.35fr) minmax(0, 1.1fr) minmax(0, 1fr) 4rem 10.5rem 4.25rem;
     column-gap: 1rem;
   }
 
@@ -257,11 +257,11 @@ async function loadMore() {
   }
 }
 
-/* 含時區的完整時間要這個寬度才能排成一行，較窄時讓時區換行。 */
+/* 含時區的完整時間要這個寬度才能排成一行，較窄時讓時區換行。時間與追蹤碼欄依較寬的 DejaVu Sans 留寬。 */
 @container (width >= 75rem) {
   .columns,
   .record {
-    grid-template-columns: 13.5rem minmax(0, 1.35fr) minmax(0, 1.1fr) minmax(0, 1fr) 4rem 10rem 4.25rem;
+    grid-template-columns: 15.75rem minmax(0, 1.35fr) minmax(0, 1.1fr) minmax(0, 1fr) 4rem 10.5rem 4.25rem;
   }
 }
 </style>
