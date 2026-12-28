@@ -59,6 +59,22 @@ test('操作時收到 401 會標示工作階段已結束', async () => {
   expect(session).toMatchObject({ authenticated: false, expired: true })
 })
 
+test('收到 401 後須先取得匿名權杖，失敗時不送密碼也不重播原操作', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const attempts = vi.spyOn(globalThis, 'fetch')
+  await refreshSession()
+  server.authenticated = false
+  server.generation++
+  await expect(request('POST', '/api/anything')).rejects.toMatchObject({ status: 401 })
+  server.offline = true
+  await expect(signIn('right password')).rejects.toMatchObject({ status: 0 })
+  expect(attempts.mock.calls.map(([url, init]) => `${init?.method} ${url}`))
+    .toEqual(['GET /api/session', 'POST /api/anything', 'GET /api/session'])
+  server.offline = false
+  await signIn('right password')
+  expect(server.calls).toEqual(['GET /api/session', 'POST /api/anything', 'GET /api/session', 'POST /api/session', 'GET /api/session'])
+})
+
 test('防偽權杖失效時不自動重送，但更新權杖讓使用者可以再試', async () => {
   const server = useFakeServer({ authenticated: true })
   await refreshSession()

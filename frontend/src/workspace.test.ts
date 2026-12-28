@@ -219,6 +219,21 @@ describe('搜尋選取', () => {
     await settle()
   }
 
+  test('返回主題保留環境與服務，搜尋指定其他主題時清除衝突', async () => {
+    const server = useFakeServer({ authenticated: true })
+    server.content['/api/topics'] = [topicNote('foo', '甲', { environment: 'prod', serviceName: 'mail' }), topicNote('bar', '乙')]
+    const { app, router } = await open('/topics')
+    await app.get('#filter-environment').setValue('prod')
+    await app.get('#filter-serviceName').setValue('mail')
+    await router.push('/accounts')
+    await router.push('/topics')
+    await settle()
+    expect(names(app)).toEqual(['foo'])
+    await pick('bar')
+    expect(names(app)).toEqual(['bar', 'foo'])
+    expect((document.activeElement as HTMLElement).dataset.name).toBe('bar')
+  })
+
   test('定位到大小寫完全相同的主題，名稱不進網址、瀏覽紀錄或儲存空間', async () => {
     const server = useFakeServer({ authenticated: true })
     server.content['/api/topics'] = [topicNote('todo', '小寫'), topicNote('Todo', '大寫')]
@@ -741,6 +756,22 @@ describe('未送出的編輯', () => {
     expect(app.text()).toContain('已移除「todo」')
     await press('移除 nas')
     expect(server.content['/api/topics']).toEqual([])
+  })
+
+  test('捨棄備註後重新盤點只取得其他帳號，原項目再出現也不恢復草稿', async () => {
+    const { server, app, saved } = await draft(forms[2]!)
+    const original = server.content['/api/tokens']
+    server.content['/api/tokens'] = { ...original, state: 'partial', checkedAccounts: 1, items: original.items.slice(0, 1),
+      failures: [{ username: 'ups', state: 'timeout', reason: '逾時', manual: null }] }
+    await press('重新整理')
+    await press('捨棄修改')
+    expect(app.text()).toContain('只查到')
+    server.content['/api/tokens'] = original
+    await press('重新整理')
+    expect(app.find('#token-note').exists()).toBe(false)
+    await forms[2]!.edit()
+    expect(app.get<HTMLInputElement>('#token-note').element.value).not.toBe('draft-value')
+    expect(saved()).toEqual([])
   })
 
   test('編輯備註時切換到期篩選，先確認再收起表單', async () => {

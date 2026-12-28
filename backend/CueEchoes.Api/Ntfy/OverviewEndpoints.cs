@@ -29,13 +29,20 @@ public sealed record DashboardView(
 /// <summary>總覽的本機摘要，以及上游狀態與清單的唯讀查詢。</summary>
 public static class OverviewEndpoints
 {
-    /// <summary>建置時沒有指定版本或提交時，.NET 一律填入 1.0.0，無法分辨是哪一版，因此視為沒有資料。</summary>
-    public static string? DescribeVersion(string? informational) => informational is null or "" or "1.0.0" ? null : informational;
+    /// <summary>組件資訊的預設值無法識別版本，需另外區分建置時明確提供的值。</summary>
+    public static string? DescribeVersion(string? informational, string? specified)
+    {
+        if (!string.IsNullOrEmpty(specified)) return specified;
+        return informational is null or "" or "1.0.0" ? null : informational;
+    }
 
-    /// <summary>上游失敗時仍回 200 並附上狀態，前端才能顯示診斷與舊資料。</summary>
+    /// <summary>啟動時只讀一次組件版本；上游失敗時仍回 200 並附上狀態，供前端顯示診斷與舊資料。</summary>
     public static void MapOverviewEndpoints(this IEndpointRouteBuilder routes)
     {
-        var version = DescribeVersion(typeof(OverviewEndpoints).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
+        var assembly = typeof(OverviewEndpoints).Assembly;
+        var version = DescribeVersion(
+            assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
+            assembly.GetCustomAttributes<AssemblyMetadataAttribute>().SingleOrDefault(a => a.Key == "CueEchoesVersion")?.Value);
         routes.MapGet("/api/dashboard", async (AuditLog audit, AdminDbContext db, IConfiguration configuration, TimeProvider time) =>
         {
             var now = time.GetUtcNow();

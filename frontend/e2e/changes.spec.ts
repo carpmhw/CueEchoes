@@ -219,7 +219,7 @@ test('修改主題時從導覽離開，取消後回到編輯區，送出中離�
   await expect(page).toHaveTitle('主題與規則 | CueEchoes')
   await expect(page.getByLabel('用途說明')).toBeFocused()
   await expect(page.getByLabel('用途說明')).toHaveValue('改過')
-  expect(written).toEqual(['PUT /api/topics/lab-leave'])
+  expect(written).toEqual(['POST /api/topics/lab-leave'])
 
   let release = () => {}
   const held = new Promise<void>((resolve) => { release = resolve })
@@ -240,7 +240,7 @@ test('修改主題時從導覽離開，取消後回到編輯區，送出中離�
   await expect(page.locator('[data-name="lab-leave"]')).toContainText('改過')
   await page.getByRole('button', { name: '移除 lab-leave' }).click()
   await expect(page.getByText('已移除「lab-leave」')).toBeVisible()
-  expect(written).toEqual(['PUT /api/topics/lab-leave', 'PUT /api/topics/lab-leave', 'DELETE /api/topics/lab-leave'])
+  expect(written).toEqual(['POST /api/topics/lab-leave', 'PUT /api/topics/lab-leave', 'DELETE /api/topics/lab-leave'])
 })
 
 test('帳號分頁與條件在往返後保留，複製被拒絕時可以手選', async ({ page, ntfy }) => {

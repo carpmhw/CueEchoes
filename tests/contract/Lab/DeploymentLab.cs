@@ -162,6 +162,17 @@ public sealed class DeploymentLab : LabBase
     /// <summary>操作後台的 Compose 專案。</summary>
     public Task<string> ComposeAsync(params string[] arguments) => RunAsync(["compose", .. arguments]);
 
+    /// <summary>以獨立標籤替換測試後台；省略版本時完全不傳建置參數，避免沿用驗收腳本的版本。</summary>
+    public async Task DeployBuildAsync(string? version)
+    {
+        var name = $"cueechoes-lab:{RunId}-version";
+        string[] args = version is null ? [] : ["--build-arg", $"CUEECHOES_VERSION={version}"];
+        await RunAsync(["build", "-q", .. args, "-t", name, Root]);
+        extraImages.Add(name);
+        Variables["CUEECHOES_IMAGE"] = name;
+        await ComposeAsync("up", "-d", "--no-build", "--wait", "--wait-timeout", "60");
+    }
+
     /// <summary>缺少指定的部署設定時檢查 Compose，傳回錯誤訊息。</summary>
     public async Task<string> CheckWithoutAsync(string variable)
     {
@@ -321,7 +332,7 @@ public sealed class DeploymentLab : LabBase
         return Convert.ToHexStringLower(certificate.GetCertHash(HashAlgorithmName.SHA256));
     }
 
-    /// <summary>以交付的跨主機範例，在模擬的其他主機啟動 Nginx，傳回入口。</summary>
+    /// <summary>遠端代理由 docker exec 啟動，須將兩種日誌接回容器主程序才能驗證實際輸出。</summary>
     public async Task<Uri> StartRemoteProxyAsync()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -339,16 +350,38 @@ public sealed class DeploymentLab : LabBase
             ("/etc/nginx/certs/ntfy-admin.example.com.key", key.ExportPkcs8PrivateKeyPem()),
         })
             await RemoteAsync(["sh", "-c", $"cat > {path}"], content);
-        await RemoteAsync(["sh", "-c", "cp /tmp/cueechoes.crt /etc/nginx/certs/ && nginx"]);
+        await RemoteAsync(["sh", "-ec", """
+            cp /tmp/cueechoes.crt /etc/nginx/certs/
+            ln -sf /proc/1/fd/1 /var/log/nginx/access.log
+            ln -sf /proc/1/fd/2 /var/log/nginx/error.log
+            nginx -t
+            nginx
+            """]);
         return new Uri($"https://{RemoteAddress(10)}");
     }
 
-    /// <summary>後台與 Nginx 的日誌。Nginx 還沒啟動就失敗時只有後台的部分。</summary>
-    private async Task<string> CollectLogsAsync() =>
-        await ComposeAsync("logs", "--no-color")
-        + (await RunAsync(["ps", "-aq", "--filter", $"name=^{ProxyName}$"]) == "" ? "" : await RunAsync(["logs", ProxyName]));
+    /// <summary>合併 Docker 的兩條輸出，避免漏掉 Nginx 寫到標準錯誤的完整請求。</summary>
+    private async Task<string> CollectLogsAsync()
+    {
+        using var logs = new MemoryStream();
+        var proxy = https ? RemoteName : ProxyName;
+        var admin = (await ComposeAsync("ps", "-aq", "cueechoes")).Trim();
+        var nginx = (await RunAsync(["ps", "-aq", "--filter", $"name=^{proxy}$"])).Trim();
+        foreach (var id in new[] { admin, nginx }.Where(id => id.Length > 0))
+            await RunProgramAsync("sh", ["-c", "docker logs \"$1\" 2>&1", "logs", id], Stream.Null, logs);
+        return Encoding.UTF8.GetString(logs.ToArray());
+    }
 
-    /// <summary>以交付的範例啟動 Nginx，並等到能從 HTTPS 入口連到後台。</summary>
+    /// <summary>先檢查保密，再核對存取紀錄，避免失敗報告印出未遮罩內容。</summary>
+    public async Task AssertAuditLogsAsync(int status)
+    {
+        var logs = await CollectLogsAsync();
+        AssertNoSecrets("後台與代理日誌", logs);
+        foreach (var path in new[] { "/api/audit", "/api/audit/export" })
+            Assert.Matches($@"\[\d{{2}}/\w{{3}}/\d{{4}}:\d{{2}}:\d{{2}}:\d{{2}} [+-]\d{{4}}\] ""GET {path} HTTP/[\d.]+"" {status} upstream={status}\b", logs);
+    }
+
+    /// <summary>以實際掛載的設定驗證語法，並等到能從 HTTPS 入口連到後台。</summary>
     private async Task StartProxyAsync()
     {
         using var key = RSA.Create(2048);
@@ -370,6 +403,7 @@ public sealed class DeploymentLab : LabBase
         if (sharedNetwork)
             await RunAsync(["network", "connect", "--ip", $"{proxyPrefix}.10", ProxyName, ProxyName]);
         await RunAsync(["start", ProxyName]);
+        await RunAsync(["exec", ProxyName, "nginx", "-t"]);
 
         Entrance = new Uri($"https://127.0.0.1:{https}");
         PlainEntrance = new Uri($"http://127.0.0.1:{http}");

@@ -150,17 +150,20 @@ export function useFakeServer({ authenticated = false } = {}) {
     if (path === server.failPath) return problem(504)
     if (path === '/api/topics' && server.topicsUnavailable) return problem(503)
     if (path.startsWith('/api/topics/')) {
-      if (init.method === 'PUT' && server.rejectSave) return problem(500)
-      if (init.method === 'PUT' && server.rejectTopic) return Response.json({ code: 'invalid-topic', title: server.rejectTopic }, { status: 400 })
+      const write = init.method === 'PUT' || init.method === 'POST'
+      if (write && server.rejectSave) return problem(500)
+      if (write && server.rejectTopic) return Response.json({ code: 'invalid-topic', title: server.rejectTopic }, { status: 400 })
       const name = decodeURIComponent(path.slice('/api/topics/'.length))
       const old = server.content['/api/topics'].find((topic) => topic.name === name)
+      if (old && init.method === 'POST') return Response.json({ code: 'topic-exists', title: '主題已經登錄過，請重新整理清單後再編輯。' }, { status: 409 })
       server.content['/api/topics'] = server.content['/api/topics'].filter((topic) => topic.name !== name)
-      if (init.method === 'PUT') {
+      if (write) {
         const body = JSON.parse(init.body as string) as Partial<TopicNote>
         server.changes.push({ call, body })
         // 省略或 null 的欄位保留舊值，因此漏送欄位的復原會在測試中遺失資料。
         const sent = Object.fromEntries(Object.entries(body).filter(([, value]) => value !== null))
         server.content['/api/topics'].push({ ...old ?? topicNote(name, ''), ...sent, name })
+        if (init.method === 'POST') return new Response(null, { status: 201 })
       }
       return new Response(null, { status: 204 })
     }

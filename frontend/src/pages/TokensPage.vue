@@ -51,7 +51,7 @@ function show(next: NonNullable<typeof dialog.value>) {
 
 /** 單獨建立或撤銷。換發中的引導隨之結束，否則可能在剛撤銷新的之後又撤銷舊的。這次可能就是撤銷舊的，因此只提醒核對。 */
 function open(token?: NtfyToken) {
-  rotationNotice.value = rotation.value?.step === 'switch' ? '換發引導已結束。這個帳號可能有兩枚有效的 Token，請核對清單。' : ''
+  rotationNotice.value = rotation.value?.step === 'switch' ? '換發引導已結束，請核對清單與到期時間。' : ''
   rotation.value = undefined
   show({ user: data.value!.user!, token })
 }
@@ -112,9 +112,15 @@ async function proceed() {
 
 /**
  * 離開網頁時結束換發，瀏覽器的「上一頁」還原後才不會接著撤銷，因此連撤銷確認一起關閉；它可能已經送出，不能說成沒有撤銷。
- * 建立中的對話框留給它自己丟棄明文。這裡比對話框先登記，明文還沒保存時也會先停止。
+ * 關閉建立對話框，讓離頁後才收到的結果無法再開啟保存步驟。
  */
 function abandon() {
+  if (dialog.value && !dialog.value.token) {
+    rotationNotice.value = rotation.value ? stopped : '建立流程已停止，請核對清單與操作紀錄，避免重複建立。'
+    rotation.value = undefined
+    dialog.value = undefined
+    return
+  }
   if (!rotation.value || (rotation.value.step === 'create' && !dialog.value)) return
   const revoking = rotation.value.step === 'switch' && dialog.value !== undefined
   rotation.value = undefined
@@ -132,13 +138,13 @@ onUnmounted(() => window.removeEventListener('pagehide', abandon))
   <template v-if="data">
     <section v-if="rotation?.step === 'switch'" class="mb-6 rounded-md border bg-card p-4" aria-labelledby="rotation-heading">
       <h2 id="rotation-heading" class="mb-2 text-lg font-bold">換發 <span class="font-mono" translate="no">{{ rotation.masked }}</span>：切換使用端</h2>
-      <p>新的 Token 已經建立，舊的仍然有效。接下來由你在使用端完成：</p>
+      <p>新的 Token 已經建立。這次操作尚未撤銷舊的 Token，請核對到期時間。接下來由你在使用端完成：</p>
       <ol class="my-2 grid list-decimal gap-1 pl-5">
         <li>把新的 Token 填入實際使用舊 Token 的服務。</li>
         <li>確認該服務可以如預期發送或接收。「最近使用」時間或後台的測試通知都不能代替這個步驟。</li>
         <li>在這裡繼續，另外確認撤銷舊的 Token。</li>
       </ol>
-      <p class="text-muted-foreground">離開或重新載入這個頁面會結束引導，兩枚都會繼續有效，請回到清單核對。</p>
+      <p class="text-muted-foreground">離開或重新載入這個頁面會結束引導，不會自動撤銷，請回到清單核對。</p>
       <form class="mt-3 grid gap-3" aria-labelledby="rotation-heading" @submit.prevent="proceed">
         <label class="flex items-start gap-2.5 pointer-coarse:py-2">
           <input v-model="verified" type="checkbox" name="verified" required class="mt-1.5 size-4.5 shrink-0">
@@ -154,7 +160,10 @@ onUnmounted(() => window.removeEventListener('pagehide', abandon))
     <ReadingNotice :reading="data.tokens" />
     <template v-if="data.tokens.lastValue">
       <p v-if="protection" class="mb-4">{{ protection }}</p>
-      <Button v-else-if="data.enabled.has('tokens.others.create')" class="mb-4" @click="open()">建立 Token</Button>
+      <template v-else-if="data.enabled.has('tokens.others.create')">
+        <p class="mb-2 text-muted-foreground">若在建立途中離頁，請先核對清單與操作紀錄，避免重複建立。</p>
+        <Button class="mb-4" @click="open()">建立 Token</Button>
+      </template>
 
       <p v-if="data.tokens.lastValue.length === 0">這個帳號沒有任何 Token。</p>
       <template v-else>

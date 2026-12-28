@@ -72,7 +72,8 @@ const summary = computed(() => {
 const rows = computed(() => {
   const { health, version, users, rules } = status.value!
   return [
-    { label: '服務', reading: health, value: health.state === 'ok' ? '正常' : health.state === 'unhealthy' ? '異常' : null },
+    // 上游回報異常時保留上次成功的健康值；後台失聯時不能沿用異常標籤。
+    { label: '服務', reading: health, value: !statusProblem.value && health.state === 'unhealthy' ? '異常' : health.lastValue === null ? null : health.lastValue ? '正常' : '異常' },
     { label: '版本', reading: version, value: version.lastValue },
     { label: '帳號', reading: users, value: users.lastValue === null ? null : `${users.lastValue} 個` },
     { label: '權限規則', reading: rules, value: rules.lastValue === null ? null : `${rules.lastValue} 條` },

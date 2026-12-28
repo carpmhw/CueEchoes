@@ -46,7 +46,12 @@ onMounted(() => {
   dialog.value!.showModal()
   window.addEventListener('pagehide', finish)
 })
-onUnmounted(() => window.removeEventListener('pagehide', finish))
+// 卸載後的回應已沒有原本的接收者，尤其不能再保存新建 Token。
+onUnmounted(() => {
+  settled = true
+  received.value = undefined
+  window.removeEventListener('pagehide', finish)
+})
 // 對話框擋不住瀏覽器的「上一頁」，還沒保存就離開會永久失去明文。工作階段已經結束時優先離開。
 const keepSecret = () => !received.value || !session.authenticated
 onBeforeRouteLeave(keepSecret)
@@ -78,6 +83,7 @@ async function submit() {
   problem.value = ''
   try {
     const result = await send()
+    if (settled || !session.authenticated) return
     pending.value = false
     if (result.secret) {
       received.value = result

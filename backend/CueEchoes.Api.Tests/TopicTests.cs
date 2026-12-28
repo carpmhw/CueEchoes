@@ -28,6 +28,25 @@ public sealed class TopicTests : IAsyncLifetime
     public async Task DisposeAsync() => await lab.DisposeAsync();
 
     [Fact]
+    public async Task 新增不能覆寫同名主題且保留舊版更新()
+    {
+        var body = new { description = "原用途", serviceName = "Mail" };
+        const string path = "/api/topics/lab";
+        Assert.Equal(HttpStatusCode.Unauthorized, (await lab.Open().SendAsync("POST", path, token, body)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await browser.SendAsync("POST", path, body: body)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await browser.SendAsync("POST", path, token, new { description = " " })).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await browser.SendAsync("POST", path, token, body)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await browser.SendAsync("POST", path, token, new { description = "覆寫" })).StatusCode);
+        Assert.Equal("原用途", (string?)Assert.Single(await ListAsync())!["description"]);
+        Assert.Equal(HttpStatusCode.NoContent, await PutAsync("lab", "新用途"));
+        var item = Assert.Single(await ListAsync())!;
+        Assert.Equal("新用途", (string?)item["description"]);
+        Assert.Equal("Mail", (string?)item["serviceName"]);
+        Assert.Equal(HttpStatusCode.Created, (await browser.SendAsync("POST", "/api/topics/Lab", token, body)).StatusCode);
+        Assert.Equal(2, (await ListAsync()).Count);
+    }
+
+    [Fact]
     public async Task 登錄修改與刪除後重新啟動仍正確()
     {
         Assert.Equal(HttpStatusCode.NoContent, await PutAsync("todo", "待辦"));

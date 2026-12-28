@@ -27,8 +27,20 @@ test('改密後兩台裝置均須重新登入', async ({ browser, page, isolated
     await page.keyboard.press('Enter')
     await expect(page.getByRole('status')).toContainText('密碼已更換')
     await expect(page.getByLabel('管理員密碼')).toHaveValue('')
-    await second.reload()
+    const responses: string[] = []
+    second.on('response', response => {
+      const path = new URL(response.url()).pathname
+      if (path === '/api/session' || path === '/api/audit') responses.push(`${response.request().method()} ${path} ${response.status()}`)
+    })
+    const menu = second.getByRole('button', { name: '選單' })
+    if (await menu.isVisible()) await menu.click()
+    await second.locator('a[href="/audit"]:visible').first().click()
     await expect(second.getByLabel('管理員密碼')).toBeVisible()
+    await second.getByLabel('管理員密碼').fill(next)
+    await second.keyboard.press('Enter')
+    await expect(second.getByLabel('只看需要核對的項目')).toBeVisible()
+    expect(responses.slice(0, 3)).toEqual(['GET /api/audit 401', 'GET /api/session 200', 'POST /api/session 204'])
+    expect(responses.filter(line => line.startsWith('POST'))).toHaveLength(1)
     await page.keyboard.type(next)
     await page.keyboard.press('Enter')
     await expect(page.getByRole('heading', { name: '總覽' })).toBeVisible()

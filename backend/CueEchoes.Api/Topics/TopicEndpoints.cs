@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using CueEchoes.Api.Identity;
 using CueEchoes.Api.Ntfy;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace CueEchoes.Api.Topics;
@@ -25,7 +26,8 @@ public static partial class TopicEndpoints
     {
         routes.MapGet("/api/topics", (AdminDbContext db) => db.TopicNotes.AsNoTracking().OrderBy(t => t.Name).ToListAsync());
 
-        routes.MapPut("/api/topics/{name}", async (string name, TopicNoteRequest request, AdminDbContext db) =>
+        // 新增與復原不得覆寫同名資料；舊版 PUT 仍可建立或局部更新。
+        routes.MapMethods("/api/topics/{name}", ["POST", "PUT"], async (HttpRequest http, string name, TopicNoteRequest request, AdminDbContext db) =>
         {
             var description = request.Description.Trim();
             var serviceName = request.ServiceName?.Trim();
@@ -53,7 +55,9 @@ public static partial class TopicEndpoints
                     statusCode: StatusCodes.Status400BadRequest, title: problem,
                     extensions: new Dictionary<string, object?> { ["code"] = "invalid-topic" });
 
-            if (await db.TopicNotes.FindAsync(name) is not { } topic)
+            var create = HttpMethods.IsPost(http.Method);
+            var topic = create ? null : await db.TopicNotes.FindAsync(name);
+            if (topic is null)
                 db.TopicNotes.Add(topic = new TopicNote { Name = name, Description = description });
             topic.Description = description;
             topic.ServiceName = serviceName ?? topic.ServiceName;
@@ -63,8 +67,17 @@ public static partial class TopicEndpoints
             topic.Tags = tags?.Distinct().ToArray() ?? topic.Tags;
             topic.Publishers = publishers?.Distinct().ToArray() ?? topic.Publishers;
             topic.Subscribers = subscribers?.Distinct().ToArray() ?? topic.Subscribers;
-            await db.SaveChangesAsync();
-            return Results.NoContent();
+            try
+            {
+                await db.SaveChangesAsync();
+            }
+            // 只將 SQLite 主鍵衝突視為重名，避免把其他儲存錯誤誤報成已登錄。
+            catch (DbUpdateException error) when (create && error.InnerException is SqliteException { SqliteExtendedErrorCode: 1555 })
+            {
+                return Results.Problem(statusCode: 409, title: "主題已經登錄過，請重新整理清單後再編輯。",
+                    extensions: new Dictionary<string, object?> { ["code"] = "topic-exists" });
+            }
+            return create ? Results.Created($"/api/topics/{name}", (object?)null) : Results.NoContent();
         });
 
         routes.MapDelete("/api/topics/{name}", async (string name, AdminDbContext db) =>

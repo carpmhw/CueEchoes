@@ -177,6 +177,22 @@ test.each(['/api/dashboard', '/api/status', '/api/capabilities'] as const)('只�
   expect(app.text()).toContain('可以查看與修改')
 })
 
+test.each([true, false])('健康異常後失聯，歷史依據最後成功觀測：%s', async success => {
+  const server = useFakeServer({ authenticated: true })
+  const status = server.content['/api/status']
+  if (!success) status.health = failed(status.health, 'unreachable', '無回應')
+  const { app } = await open('/')
+  status.health = failed(status.health, 'unhealthy', '異常', true)
+  status.observedAt = '2026-12-25T06:05:00Z'
+  await press(app, '重新整理')
+  expect(row(app, '服務')).toContain('異常')
+  server.offline = true
+  await press(app, '重新整理')
+  expect(row(app, '服務')).toContain('無法取得')
+  if (success) expect(row(app, '服務')).toMatch(/14:03:00 .*當時是 正常/)
+  else expect(row(app, '服務')).not.toContain('上次成功')
+})
+
 test('更新失敗時舊數字附上時間，舊的能力清單不再顯示', async () => {
   const server = useFakeServer({ authenticated: true })
   server.content['/api/capabilities'] = writes
@@ -479,6 +495,45 @@ const listedTopics = (app: VueWrapper) => app.findAll('[data-topic]').map((item)
 /** 登錄數的整段說明。 */
 const topicCount = (app: VueWrapper) => app.get('#topic-count').text()
 
+test('寫入後清單過時不會讓同名登錄覆蓋服務', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const { app } = await open('/topics')
+  server.topicsUnavailable = true
+  await fillTopic(app, { name: 'lab', description: '原用途', service: 'Mail' })
+  await submitTopic(app)
+  expect(app.text()).toContain('已登錄「lab」。清單未更新')
+  await fillTopic(app, { name: 'lab', description: '重複' })
+  await submitTopic(app)
+  expect(app.get('form [role=alert]').text()).toContain('重新整理')
+  expect(server.content['/api/topics']).toContainEqual(topicNote('lab', '原用途', { serviceName: 'Mail' }))
+  server.topicsUnavailable = false
+  await press(app, '重新整理')
+  expect(app.text()).not.toContain('清單未更新')
+})
+
+test('主題重新讀取成功後移除過期提示，仍可復原', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const { app } = await open('/topics')
+  server.topicsUnavailable = true
+  await press(app, '移除 todo')
+  expect(app.text()).toContain('清單未更新')
+  server.topicsUnavailable = false
+  await press(app, '重新整理')
+  expect(app.text()).not.toContain('清單未更新')
+  await press(app, '復原')
+  expect(app.text()).toContain('已復原')
+})
+
+test('復原遇到其他分頁同名登錄時保留新資料', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const { app } = await open('/topics')
+  await press(app, '移除')
+  server.content['/api/topics'] = [detailed]
+  await press(app, '復原')
+  expect(app.text()).toContain('還沒有復原')
+  expect(server.content['/api/topics']).toEqual([detailed])
+})
+
 test('ntfy 沒有回應時仍能登錄全部欄位，移除後完整復原', async () => {
   const server = useFakeServer({ authenticated: true })
   server.content['/api/topics'] = []
@@ -503,6 +558,26 @@ test('ntfy 沒有回應時仍能登錄全部欄位，移除後完整復原', asy
   await press(app, '復原')
   expect(server.content['/api/topics']).toEqual([detailed])
   expect(app.get('[data-topic]').text()).toBe(shown)
+})
+
+test('主題的環境與服務取交集，保留含空白的搜尋及完整登錄數', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/topics'] = [
+    topicNote('a', 'mail service', { environment: 'prod', serviceName: 'mail' }),
+    topicNote('b', 'news', { environment: 'prod', serviceName: 'news' }),
+    topicNote('c', 'test', { environment: 'test', serviceName: 'mail' }),
+  ]
+  const { app } = await open('/topics')
+  await app.get('#filter-environment').setValue('prod')
+  await app.get('#filter-serviceName').setValue('mail')
+  expect(listedTopics(app)).toEqual(['a'])
+  expect(topicCount(app)).toBe('符合 1 筆，共 3 筆登錄')
+  await app.get('#topic-query').setValue('mail service')
+  expect(listedTopics(app)).toEqual(['a'])
+  await app.get('#topic-query').setValue('prod mail')
+  expect(app.text()).toContain('查無符合')
+  await press(app, '清除條件')
+  expect(listedTopics(app)).toEqual(['a', 'b', 'c'])
 })
 
 test('只有用途的登錄把其他欄位標為未指定', async () => {
@@ -768,7 +843,7 @@ test('登錄數只看本機清單，搜尋與規則中斷都不影響，也沒�
   await press(app, '重新整理')
   expect(topicCount(app)).toBe('符合 1 筆，共 3 筆登錄')
   expect(server.content['/api/topics']).toHaveLength(3)
-  expect(server.calls.filter((call) => !call.startsWith('GET '))).toEqual(['PUT /api/topics/ups'])
+  expect(server.calls.filter((call) => !call.startsWith('GET '))).toEqual(['POST /api/topics/ups'])
 })
 
 test('較早送出的更新晚到時，不會蓋掉剛登錄的主題', async () => {

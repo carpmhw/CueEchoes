@@ -361,21 +361,27 @@ public sealed class OverviewTests : IAsyncLifetime
         Assert.DoesNotContain("tls.", summary.ToJsonString());
     }
 
+    /// <summary>明確指定的版本優先，只有缺少來源時才排除 SDK 的預設值。</summary>
     [Theory]
-    [InlineData(null, null)]
-    [InlineData("", null)]
-    [InlineData("1.0.0", null)]
-    [InlineData("1.0.0+0123abc", "1.0.0+0123abc")]
-    [InlineData("1.2.0", "1.2.0")]
-    public void 建置時沒有指定版本就不顯示預設值(string? informational, string? expected) =>
-        Assert.Equal(expected, OverviewEndpoints.DescribeVersion(informational));
+    [InlineData(null, null, null)]
+    [InlineData("", "", null)]
+    [InlineData("1.0.0", null, null)]
+    [InlineData("1.0.0", "1.0.0", "1.0.0")]
+    [InlineData("1.0.0", "v1.0.0", "v1.0.0")]
+    [InlineData("1.0.0+other", "0123abc", "0123abc")]
+    [InlineData("1.0.0+0123abc", "", "1.0.0+0123abc")]
+    [InlineData("1.2.0", null, "1.2.0")]
+    public void 明確建置版本優先於組件預設值(string? informational, string? specified, string? expected) =>
+        Assert.Equal(expected, OverviewEndpoints.DescribeVersion(informational, specified));
 
+    /// <summary>摘要應使用實際執行的後台組件，即使測試本身也有版本。</summary>
     [Fact]
     public async Task 摘要的版本取自後台組件()
     {
-        var informational = typeof(OverviewEndpoints).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-
-        Assert.Equal(OverviewEndpoints.DescribeVersion(informational), (string?)(await GetAsync("/api/dashboard"))["appVersion"]);
+        var assembly = typeof(OverviewEndpoints).Assembly;
+        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        var specified = assembly.GetCustomAttributes<AssemblyMetadataAttribute>().SingleOrDefault(a => a.Key == "CueEchoesVersion")?.Value;
+        Assert.Equal(OverviewEndpoints.DescribeVersion(informational, specified), (string?)(await GetAsync("/api/dashboard"))["appVersion"]);
     }
 
     /// <summary>以指定的憑證重新啟動，並重新登入。</summary>

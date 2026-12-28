@@ -65,10 +65,10 @@ watch(days, () => {
   if (!saving.value && document.getElementById('token-note')) editing.value = ''
 })
 
-/** 展開或收起一枚的備註表單，有修改過的內容時先確認。等待儲存時不切換，否則結果會套用到另一枚的表單。 */
+/** 盤點可能移除整列，等清單穩定後再開放編輯，避免新草稿隨表單消失。 */
 async function toggle(item: Item, event: MouseEvent) {
   const button = event.currentTarget as HTMLElement
-  if (saving.value || !await confirmDiscard()) return
+  if (pending.value || saving.value || !await confirmDiscard()) return
   if (editing.value === keyOf(item)) return close()
   opener = button
   editing.value = keyOf(item)
@@ -86,35 +86,43 @@ async function cancel() {
 /** 收起表單並把焦點還給原本的按鈕。 */
 function close() {
   editing.value = ''
+  draft.value = original = ''
   opener?.focus()
+}
+
+/** 先詢問再盤點，避免清單缺漏時連同表單一起丟失修改。 */
+async function refresh() {
+  if (saving.value || !await confirmDiscard()) return
+  if (editing.value) close()
+  await reload()
 }
 
 /**
  * 儲存後只更新畫面上的這一項，不為了一則備註重新查詢所有帳號。
- * 若剛好正在重新整理，那次查詢可能讀到舊備註，因此再讀一次。
+ * 盤點與編輯互斥，使用送出時的文字更新原項目。
  */
 async function save(item: Item) {
   if (saving.value) return
   saving.value = true
   noteProblem.value = ''
+  const submitted = draft.value
   try {
-    await request('PUT', `/api/users/${encodeURIComponent(item.username)}/tokens/${item.token.id}/note`, { note: draft.value })
+    await request('PUT', `/api/users/${encodeURIComponent(item.username)}/tokens/${item.token.id}/note`, { note: submitted })
   } catch (error) {
     noteProblem.value = describeError(error)
     return
   } finally {
     saving.value = false
   }
-  const note = draft.value.trim() || null
+  const note = submitted.trim() || null
   data.value = { ...data.value!, items: data.value!.items.map((other) => keyOf(other) === keyOf(item) ? { ...other, note } : other) }
   message.value = `已${note ? '儲存' : '清除'}備註：${item.username} ${item.token.masked}`
   close()
-  if (pending.value) void reload()
 }
 </script>
 
 <template>
-  <PageHeader title="Token" :pending="pending" :problem="problem" :time="data && `查詢時間 ${showTime(data.asOf)}`" @reload="reload" />
+  <PageHeader title="Token" :pending="pending || saving" :problem="problem" :time="data && `查詢時間 ${showTime(data.asOf)}`" @reload="refresh" />
   <p class="mb-4">所有一般帳號的 Token。快到期的項目只會列在這裡，後台不會發送提醒，也不會自動換發或撤銷，請定期進來查看。</p>
 
   <template v-if="data">
@@ -172,7 +180,7 @@ async function save(item: Item) {
             </div>
             <Button
               variant="outline" size="sm" :aria-label="`編輯備註：${item.username} ${item.token.label} ${item.token.masked}`"
-              :aria-expanded="editing === keyOf(item)" @click="toggle(item, $event)"
+              :aria-disabled="pending || saving" :aria-expanded="editing === keyOf(item)" @click="toggle(item, $event)"
             >
               編輯備註
             </Button>
@@ -180,7 +188,7 @@ async function save(item: Item) {
           <form v-if="editing === keyOf(item)" class="mt-3 grid gap-3" @submit.prevent="save(item)">
             <div class="grid gap-1.5">
               <Label for="token-note">備註</Label>
-              <Input id="token-note" v-model="draft" name="note" maxlength="256" autocomplete="off" aria-describedby="token-note-help" />
+              <Input id="token-note" v-model="draft" :readonly="saving" name="note" maxlength="256" autocomplete="off" aria-describedby="token-note-help" />
               <p id="token-note-help" class="text-muted-foreground">最多 256 個字元，只存在後台，不會改動 ntfy 的用途。清空後儲存即可刪除。會進入備份，不要填入密碼或 Token。</p>
             </div>
             <p v-if="noteProblem" role="alert" class="text-destructive">{{ noteProblem }}</p>

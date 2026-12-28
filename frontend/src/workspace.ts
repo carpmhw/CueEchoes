@@ -17,7 +17,7 @@ interface Arrival {
 const createWorkspace = () => reactive({
   arrival: undefined as Arrival | undefined,
   accounts: { ...createConditions(), role: '' },
-  topics: createConditions(),
+  topics: { ...createConditions(), environment: '', serviceName: '' },
   /** 以網址表示條件的頁面，記住最後一次的查詢字串。只保留條件，內容一律重新讀取。 */
   queries: { '/tokens': {}, '/audit': {} } as Record<string, LocationQuery>,
   /** 等待使用者決定是否捨棄編輯；有值時由版面顯示確認。 */

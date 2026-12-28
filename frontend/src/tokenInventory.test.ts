@@ -270,21 +270,25 @@ describe('全域頁', () => {
     expect(app.text()).not.toContain('已儲存備註')
   })
 
-  test('儲存期間的重新整理不會把舊備註蓋回來', async () => {
+  test('盤點完成前不能編輯可能已消失的項目', async () => {
     const server = useFakeServer({ authenticated: true })
     const { app } = await open('/tokens')
-    await press(app, edit)
-    await app.get('#token-note').setValue('新的')
-    // 查詢在儲存之前就取得舊內容，卻在儲存之後才回應。
+    const original = server.content['/api/tokens']
+    server.content['/api/tokens'] = { ...original, items: original.items.slice(0, 1) }
     let release = () => {}
     server.hold = new Promise((resolve) => { release = resolve })
     server.holdPath = '/api/tokens'
     await press(app, '重新整理')
-    await app.get('[data-token] form').trigger('submit')
-    await settle()
+    await press(app, edit)
+    expect(app.find('#token-note').exists()).toBe(false)
     release()
     await settle()
 
-    expect(rows(app)[1]).toContain('新的')
+    expect(rows(app)).toHaveLength(1)
+    server.content['/api/tokens'] = original
+    await press(app, '重新整理')
+    expect(app.find('#token-note').exists()).toBe(false)
+    await press(app, edit)
+    expect(app.find('#token-note').exists()).toBe(true)
   })
 })

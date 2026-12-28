@@ -53,9 +53,23 @@ const removed = ref<TopicNote>()
 /** 只篩選畫面上的清單；總數與重名檢查一律使用完整資料。搜尋文字只留在這次登入的記憶體，不送往後台，也不寫入網址。 */
 const conditions = useWorkspace().topics
 const { query } = toRefs(conditions)
+// 即使已選條件的最後一筆被移除，仍要看得到該條件並能清除。
+const filters = computed(() => (['environment', 'serviceName'] as const).map(key => ({
+  key, label: key === 'environment' ? '篩選環境' : '篩選服務',
+  values: [...new Set([conditions[key], ...(topics.value ?? []).map(topic => topic[key])].filter(Boolean))].sort(),
+})))
+const filtered = computed(() => Boolean(query.value.trim() || conditions.environment || conditions.serviceName))
+
+/** 手動清除與全域搜尋定位共用相同條件，保留排序與每頁筆數。 */
+function clearFilters() {
+  Object.assign(conditions, { query: '', environment: '', serviceName: '' })
+}
+
 const matches = computed(() => {
   const keyword = query.value.trim().toLowerCase()
-  return topics.value?.filter((topic) => [
+  return topics.value?.filter((topic) =>
+    (!conditions.environment || conditions.environment === topic.environment) &&
+    (!conditions.serviceName || conditions.serviceName === topic.serviceName) && [
     topic.name, topic.description, topic.serviceName, topic.category, topic.environment,
     topic.importance, topic.importance && importances[topic.importance], ...topic.tags, ...topic.publishers, ...topic.subscribers,
   ].some((text) => text.toLowerCase().includes(keyword))) ?? []
@@ -63,14 +77,14 @@ const matches = computed(() => {
 const { shown, pages, page, range, total, reveal, turn } = useList(conditions, () => matches.value, (topic) => topic.name)
 const notice = useArrival('/topics', {
   pending: topicsPending, reload: reloadTopics, reveal,
-  clear: () => { conditions.query = '' },
+  clear: clearFilters,
   isCurrent: () => !topicsProblem.value,
 })
 const count = computed(() => {
   // 這裡會自動朗讀，因此固定用完整時間，不隨相對時間更新。
   if (topicsProblem.value) return topics.value ? `登錄數無法取得，以下是 ${formatTime(topicsReadAt.value)} 讀到的內容` : '登錄數無法取得'
   if (!topics.value) return '正在讀取登錄…'
-  return `${query.value.trim() ? `符合 ${total.value} 筆，` : ''}共 ${topics.value.length} 筆登錄${range.value && `，目前是第 ${range.value} 筆`}`
+  return `${filtered.value ? `符合 ${total.value} 筆，` : ''}共 ${topics.value.length} 筆登錄${range.value && `，目前是第 ${range.value} 筆`}`
 })
 
 /**
@@ -157,7 +171,7 @@ async function change(action: () => Promise<unknown>, done: string) {
 }
 
 /** 一律送出所有欄位：後台會保留省略的欄位，漏送就無法清空，復原也會不完整。 */
-const save = ({ name, ...content }: TopicNote) => request('PUT', `/api/topics/${encodeURIComponent(name)}`, content)
+const save = ({ name, ...content }: TopicNote, editing = false) => request(editing ? 'PUT' : 'POST', `/api/topics/${encodeURIComponent(name)}`, content)
 
 /** 每行一項，略過空行。其餘規則由後台檢查並說明。 */
 const lines = (text: string) => text.split('\n').map((line) => line.trim()).filter(Boolean)
@@ -172,7 +186,7 @@ async function submit() {
   const topic = { ...fields, tags: lines(fields.tags), publishers: lines(fields.publishers), subscribers: lines(fields.subscribers) }
   if (saving.value) return
   submitting = true
-  const saved = await change(() => save(topic), editing ? `已更新「${topic.name}」。` : `已登錄「${topic.name}」。`)
+  const saved = await change(() => save(topic, editing), editing ? `已更新「${topic.name}」。` : `已登錄「${topic.name}」。`)
   submitting = false
   if (!saved) return
   resetDraft()
@@ -215,20 +229,29 @@ async function restore(topic: TopicNote) {
         <Label for="topic-query">搜尋登錄</Label>
         <Input id="topic-query" v-model="query" type="search" name="query" autocomplete="off" autocapitalize="off" spellcheck="false" />
       </div>
+      <div v-for="{ key, label, values } in filters" :key="key" class="grid min-w-[min(8rem,100%)] flex-1 gap-1.5">
+        <Label :for="`filter-${key}`">{{ label }}</Label>
+        <select :id="`filter-${key}`" v-model="conditions[key]" :name="key" autocomplete="off"
+          class="min-h-10 min-w-0 rounded-md border border-input bg-card px-2 text-base text-foreground pointer-coarse:min-h-12">
+          <option value="">全部</option>
+          <option v-for="value in values" :key="value" :value="value" translate="no">{{ value }}</option>
+        </select>
+      </div>
       <ListOrder id="topic-order" v-model="conditions.order" />
+      <Button type="button" variant="outline" class="self-end" @click="clearFilters">清除條件</Button>
     </search>
     <p id="topic-count" role="status" tabindex="-1" class="mb-2 w-fit text-muted-foreground tabular-nums">{{ count }}</p>
 
     <div role="status">
       <p v-if="message" class="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-        {{ message }}
+        {{ message }}{{ topicsProblem ? '清單未更新，請重新整理，無須重送。' : '' }}
         <button v-if="removed" ref="undo" type="button" class="text-primary underline underline-offset-4 pointer-coarse:min-h-11" @click="restore(removed)">復原</button>
       </p>
     </div>
 
     <template v-if="topics">
       <p v-if="topics.length === 0" class="mb-4 text-muted-foreground">還沒有登錄任何主題。</p>
-      <p v-else-if="total === 0" class="mb-4">查無符合的登錄，請調整搜尋文字。</p>
+      <p v-else-if="total === 0" class="mb-4">查無符合的登錄，請調整搜尋文字或篩選條件。</p>
       <ul v-else class="mb-5">
         <li v-for="topic in shown" :key="topic.name" data-topic :data-name="topic.name" tabindex="-1" class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t py-2.5 last:border-b">
           <div class="min-w-[min(10rem,100%)] flex-1">

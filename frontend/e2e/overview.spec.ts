@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 import { users } from './fakeNtfy'
-import { expectAccessible, tabTo, test, visit } from './fixtures'
+import { expectAccessible, password, tabTo, test, visit } from './fixtures'
 
 test.beforeEach(async ({ context, signedIn, ntfy }) => {
   ntfy.reset()
@@ -182,6 +182,62 @@ test('放大文字後帳號與主題頁沒有橫向捲動', async ({ page }) => 
   await expect(page.getByText('還沒有登錄任何主題')).toBeVisible()
 })
 
+test('登錄後重讀失敗仍不能以同名登錄清空服務', async ({ page, isolatedAdmin, consoleErrors }) => {
+  await page.goto(`${isolatedAdmin}/topics`)
+  await page.locator('#password').fill(password)
+  await page.keyboard.press('Enter')
+  await page.locator('#topic-name').fill('lab')
+  await page.locator('#topic-description').fill('原用途')
+  await page.locator('#topic-service').fill('Mail')
+  await page.route('**/api/topics', route => route.fulfill({ status: 503 }), { times: 1 })
+  const submit = page.getByRole('button', { name: '登錄', exact: true })
+  await submit.click()
+  await expect(page.getByText(/已登錄「lab」。清單未更新/)).toBeVisible()
+  await page.locator('#topic-name').fill('lab')
+  await page.locator('#topic-description').fill('重複')
+  await submit.click()
+  await expect(page.getByText(/已經登錄過，請重新整理/)).toBeVisible()
+  expect(await (await page.request.get(`${isolatedAdmin}/api/topics`)).json()).toMatchObject([{ description: '原用途', serviceName: 'Mail' }])
+  expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('503'), expect.stringContaining('409')])
+})
+
+test('鍵盤組合篩選主題，失效後重新登入不沿用條件', async ({ page, isolatedAdmin, consoleErrors }) => {
+  await page.goto(`${isolatedAdmin}/topics`)
+  await page.locator('#password').fill(password)
+  await page.keyboard.press('Enter')
+  await page.locator('#topic-name').fill('Topic-A')
+  await page.locator('#topic-description').fill('通知')
+  await page.locator('#topic-service').fill('mail')
+  await page.locator('#topic-environment').fill('prod')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#topic-count')).toHaveText('共 1 筆登錄')
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
+  const environment = page.getByLabel('篩選環境')
+  const service = page.getByLabel('篩選服務')
+  await page.getByLabel('搜尋登錄').focus()
+  for (const field of [environment, service]) {
+    await page.keyboard.press('Tab')
+    await expect(field).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+  }
+  await expect(environment).toHaveValue('prod')
+  await expect(service).toHaveValue('mail')
+  await page.getByLabel('搜尋登錄').fill('other')
+  await expect(page.getByText(/查無符合的登錄/)).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
+  await page.route('**/api/topics', route => route.fulfill({ status: 401 }), { times: 1 })
+  await page.getByRole('button', { name: '重新整理' }).click()
+  await expect(page.locator('#password')).toBeVisible()
+  // 真正結束伺服器工作階段，避免重新登入時仍帶著有效的 Cookie。
+  await page.context().clearCookies()
+  await page.locator('#password').fill(password)
+  await page.keyboard.press('Enter')
+  await expect(environment).toHaveValue('')
+  await expect(service).toHaveValue('')
+  await expect(page.getByLabel('搜尋登錄')).toHaveValue('')
+  expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('401')])
+})
+
 test('只用鍵盤登錄與移除主題，萬用規則分開列出', async ({ page }, info) => {
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.goto('/topics')
@@ -287,7 +343,7 @@ test('只用鍵盤登錄完整資料與復原，兩類提醒都能帶主題到�
   await page.getByRole('button', { name: '移除 todo' }).click()
   await expect(page.getByText('還沒有登錄任何主題')).toBeVisible()
   // 只有本機目錄的寫入，ntfy 沒有收到任何變更。
-  expect(written).toEqual(['PUT /api/topics/todo', 'DELETE /api/topics/todo', 'PUT /api/topics/todo', 'DELETE /api/topics/todo'])
+  expect(written).toEqual(['POST /api/topics/todo', 'DELETE /api/topics/todo', 'POST /api/topics/todo', 'DELETE /api/topics/todo'])
   expect(ntfy.writes).toEqual([])
 })
 
@@ -328,7 +384,7 @@ test('三筆登錄的總數不受同名規則、搜尋與 ntfy 斷線影響', as
     await expect(page.getByText(new RegExp(`已移除「${name}」`))).toBeVisible()
   }
   expect(await registered()).toBe(0)
-  expect(written).toEqual([...['nas', 'todo', 'Todo'].map((name) => `PUT /api/topics/${name}`), ...['nas', 'todo', 'Todo'].map((name) => `DELETE /api/topics/${name}`)])
+  expect(written).toEqual([...['nas', 'todo', 'Todo'].map((name) => `POST /api/topics/${name}`), ...['nas', 'todo', 'Todo'].map((name) => `DELETE /api/topics/${name}`)])
   expect(ntfy.writes).toEqual([])
 })
 

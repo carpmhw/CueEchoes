@@ -71,6 +71,60 @@ public sealed class DeploymentTests(LabImage image) : IClassFixture<LabImage>, I
         await ntfy.SaveReportAsync("deployment.jsonl");
     }
 
+    /// <summary>直接讀取發布映像的摘要，避免只驗證 Compose 參數而漏掉組件預設值。</summary>
+    [Theory]
+    [InlineData("1.0.0")]
+    [InlineData("v1.0.0")]
+    [InlineData("0123abc")]
+    [InlineData(null)]
+    public async Task 映像保留明確版本且省略時不推測(string? version)
+    {
+        admin = await DeploymentLab.StartAsync(ntfy, image.Name);
+        await admin.DeployBuildAsync(version);
+        using var browser = new AdminBrowser(admin.Entrance);
+        await browser.SignInAsync(admin.Password);
+        var dashboard = await browser.GetFromJsonAsync<JsonObject>("/api/dashboard");
+        Assert.True(dashboard!.ContainsKey("appVersion"));
+        Assert.Equal(version, (string?)dashboard["appVersion"]);
+    }
+
+    /// <summary>用不同帳號確認兩種查詢都確實篩選，停機後仍要有診斷紀錄且不得洩漏來源頁。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Nginx稽核查詢與匯出在正常及停機時均保密(bool remote)
+    {
+        admin = await DeploymentLab.StartAsync(ntfy, image.Name, https: remote);
+        var proxy = admin.Entrance;
+        if (remote)
+        {
+            File.AppendAllText(admin.EnvironmentFile, $"\nCUEECHOES_TRUSTED_PROXY={admin.RemoteAddress(10)}/32\n");
+            await admin.ComposeAsync("up", "-d", "--no-build", "--wait", "--wait-timeout", "60");
+            await admin.TrustCertificateAsync();
+            proxy = await admin.StartRemoteProxyAsync();
+        }
+        using var browser = new AdminBrowser(proxy);
+        await browser.SignInAsync(admin.Password);
+        var query = admin.NewPassword();
+        var export = admin.NewPassword();
+        await CreateUserAsync(browser, query);
+        await CreateUserAsync(browser, export);
+        browser.DefaultRequestHeaders.Referrer = new Uri(proxy, $"/audit?account={admin.NewPassword()}");
+        var searchUrl = $"/api/audit?account={query}";
+        var exportUrl = $"/api/audit/export?format=json&account={export}";
+        var plain = remote ? new Uri($"http://{proxy.Host}") : admin.PlainEntrance;
+        Assert.Equal(HttpStatusCode.MovedPermanently, (await browser.GetAsync(new Uri(plain, searchUrl))).StatusCode);
+        var result = await browser.GetFromJsonAsync<JsonNode>(searchUrl);
+        Assert.Equal(query, (string?)Assert.Single(result!["entries"]!.AsArray())!["username"]);
+        var download = await browser.GetFromJsonAsync<JsonArray>(exportUrl);
+        Assert.Equal(export, (string?)Assert.Single(download!)!["username"]);
+        await admin.AssertAuditLogsAsync(200);
+        await admin.ComposeAsync("stop");
+        foreach (var url in new[] { searchUrl, exportUrl })
+            Assert.Equal(HttpStatusCode.BadGateway, (await browser.GetAsync(url)).StatusCode);
+        await admin.AssertAuditLogsAsync(502);
+    }
+
     [Fact]
     public async Task Nginx在容器內時經共用網路連入且不發布主機埠()
     {
