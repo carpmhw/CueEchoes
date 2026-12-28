@@ -118,14 +118,19 @@ export function useUnsaved(dirty: () => boolean, form: () => HTMLElement | null 
     if (target instanceof HTMLElement && target.matches(fields) && form()?.contains(target)) field = target
   })
 
-  /** 可以捨棄或沒有修改時傳回 true。又有新的詢問時，前一個視為不捨棄。選擇繼續編輯時回到最後使用的欄位，因為觸發離開的通常是表單以外的連結。 */
+  /** 可以捨棄或沒有修改時傳回 true。又有新的詢問時，前一個視為不捨棄。選擇繼續編輯時回到最後使用的欄位，因為觸發離開的通常是表單以外的連結；欄位已被收合時先展開，否則焦點進不去。 */
   async function confirm() {
     if (!form() || !dirty()) return true
     const discard = await new Promise<boolean>((resolve) => {
       workspace.answer?.(false)
       workspace.answer = resolve
     })
-    if (!discard && session.authenticated && !workspace.answer) (field?.isConnected ? field : form()?.querySelector<HTMLElement>(fields))?.focus()
+    if (!discard && session.authenticated && !workspace.answer) {
+      const target = field?.isConnected ? field : form()?.querySelector<HTMLElement>(fields)
+      const details = target?.closest('details')
+      if (details) details.open = true
+      target?.focus()
+    }
     return discard
   }
 

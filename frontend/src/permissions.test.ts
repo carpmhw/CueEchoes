@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import cases from '../../tests/contract/permission-cases.json'
 import { fresh } from './testing/fakeServer'
-import { inspect, simulate } from './permissions'
+import { inspect, simulate, suggestAccounts } from './permissions'
 import { findEffectiveRule } from './changes'
 
 /** 以隔離實測的規則建立同一次觀測，期望值直接取自共用案例。 */
@@ -107,4 +107,56 @@ test('結果未變仍分辨來源改變、萬用覆蓋與受保護情況', () =>
   rules.pop()
   data.access.state = 'timeout'
   expect(trial('deny-all')).toBeUndefined()
+})
+
+/** 一般帳號 a 到 e 與管理員 root 的觀測，規則以「帳號 主題 權限」表示。 */
+function observed(...rules: string[]) {
+  const users = fresh([...'abcde'].map((username) => ({ username, role: 'user', provisioned: false, version: username })).concat({ username: 'root', role: 'admin', provisioned: false, version: 'r' }))
+  return { users, observedAt: users.lastSuccessAt!, upstreamVersion: fresh('2.39.0'), access: fresh({ defaultAccess: 'read-write', rules: rules.map((rule) => {
+    const [username, topic, permission] = rule.split(' ') as [string, string, string]
+    return { username, topic, permission, provisioned: false }
+  }) }) }
+}
+/** 建議的精簡寫法：「帳號 權限」。 */
+const brief = (found: ReturnType<typeof suggestAccounts>) => [found.publishers, found.subscribers].map((side) => side.map(({ username, permission }) => `${username} ${permission}`))
+
+test('只列有專屬規則的一般帳號，依權限分到發送與訂閱', () => {
+  const data = observed('c todo read-write', 'a todo write-only', 'b todo read-only', 'd todo deny-all', 'e to* read-write', '* todo read-write', 'root todo read-write', 'gone todo read-write', 'e Todo read-only')
+  const found = suggestAccounts(data, 'todo')
+  expect(brief(found)).toEqual([['a write-only', 'c read-write'], ['b read-only', 'c read-write']])
+  expect(found).toMatchObject({ problem: '', uncertain: false })
+  expect(brief(suggestAccounts(data, 'Todo'))).toEqual([[], ['e read-only']])
+  // 輸入到一半的萬用樣式不是主題名稱。
+  for (const name of ['', 'to', 'to*']) expect(brief(suggestAccounts(data, name)), name).toEqual([[], []])
+})
+
+test('專屬規則被萬用規則覆蓋時依實際生效的權限分類', () => {
+  const found = suggestAccounts(observed('a todo read-only', 'a todo* write-only', 'b todo deny-all', 'b todo* read-only', 'c todo read-write', 'c todo* deny-all'), 'todo')
+  expect(brief(found)).toEqual([['a write-only'], ['b read-only']])
+  expect(found.uncertain).toBe(false)
+})
+
+test('無法判定實際權限時依專屬規則分類並標記', () => {
+  const unverified = observed('a todo read-only', 'a todo* write-only')
+  unverified.upstreamVersion.state = 'unverified'
+  expect(brief(suggestAccounts(unverified, 'todo'))).toEqual([[], ['a read-only']])
+  expect(suggestAccounts(unverified, 'todo').uncertain).toBe(true)
+  expect(suggestAccounts(unverified, 'other').uncertain).toBe(false)
+
+  // 專屬規則是拒絕時沒有可選入的帳號，但實際可能由別的規則放行，仍要說明無法確認。
+  unverified.access.lastValue!.rules = [{ username: 'a', topic: 'todo', permission: 'deny-all', provisioned: false }]
+  expect(suggestAccounts(unverified, 'todo')).toEqual({ problem: '', publishers: [], subscribers: [], uncertain: true })
+
+  // 兩條同長且同樣可發布的萬用規則無法排出順序。
+  const tied = suggestAccounts(observed('a todo read-only', 'a todo** write-only', 'a **todo read-write', 'b todo write-only'), 'todo')
+  expect(brief(tied)).toEqual([['b write-only'], ['a read-only']])
+  expect(tied.uncertain).toBe(true)
+})
+
+test.each(['access', 'users'] as const)('%s 只有舊資料時不建議並說明原因，未驗證版本的本次資料仍可用', (key) => {
+  const data = observed('a todo write-only')
+  data[key].state = 'unverified'
+  expect(brief(suggestAccounts(data, 'todo'))[0]).toEqual(['a write-only'])
+  Object.assign(data[key], { state: 'timeout', reason: '讀取沒有完成。' })
+  expect(suggestAccounts(data, 'todo')).toEqual({ problem: '讀取沒有完成。', publishers: [], subscribers: [], uncertain: false })
 })

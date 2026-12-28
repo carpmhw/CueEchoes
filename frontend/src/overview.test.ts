@@ -757,6 +757,62 @@ test('移除後下一個操作失敗，仍能復原移除的內容', async () =>
   expect(server.content['/api/topics']).toEqual([detailed])
 })
 
+/** 補充資料區；收合時欄位仍在表單內，只是看不到。 */
+const details = (app: VueWrapper) => app.get<HTMLDetailsElement>('dialog details')
+
+test('登錄時補充資料收合，編輯時只有已填才展開', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/topics'] = [detailed, topicNote('nas', '硬碟'), topicNote('ups', '電力', { subscribers: ['ops'] })]
+  const { app } = await open('/topics')
+  for (const [button, expanded, summary] of [['登錄主題', false, '補充資料（選填）'], ['編輯 nas', false, '補充資料（選填）'], ['編輯 ups', true, '已填 1 項'], ['編輯 todo', true, '已填 7 項']] as const) {
+    await press(app, button)
+    expect(details(app).element.open, button).toBe(expanded)
+    expect(details(app).get('summary').text(), button).toContain(summary)
+    if (!expanded) expect(details(app).get('summary').text()).not.toContain('已填')
+    await press(app, '取消')
+  }
+})
+
+test('填寫後收合仍會送出，取消時也會先詢問', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const { app } = await open('/topics')
+  await press(app, '登錄主題')
+  details(app).element.open = true
+  await fillTopic(app, { service: 'Mail', tags: '家庭' })
+  details(app).element.open = false
+  await settle()
+  expect(details(app).get('summary').text()).toContain('已填 2 項')
+  // 最後使用的欄位已經收合，繼續編輯時要展開才回得去。
+  app.get<HTMLElement>('#topic-tags').element.focus()
+  details(app).element.open = false
+  await press(app, '取消')
+  await press(app, '繼續編輯')
+  expect(details(app).element.open).toBe(true)
+  expect(document.activeElement?.id).toBe('topic-tags')
+  details(app).element.open = false
+
+  await fillTopic(app, { name: 'lab', description: '測試' })
+  await submitTopic(app)
+  expect(server.content['/api/topics']).toContainEqual(topicNote('lab', '測試', { serviceName: 'Mail', tags: ['家庭'] }))
+})
+
+test('收合時後台拒絕內容會展開，其他失敗不展開', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const { app } = await open('/topics')
+  server.rejectSave = true
+  await registerTopic(app, { name: 'lab', description: '測試', tags: '太長' })
+  expect(app.get('dialog [role=alert]').text()).toContain('後台發生錯誤')
+  expect(details(app).element.open).toBe(false)
+
+  server.rejectSave = false
+  server.rejectTopic = '標籤最多 20 個，每個 1 到 32 個字元。'
+  await submitTopic(app)
+  expect(app.get('dialog [role=alert]').text()).toContain('標籤最多 20 個')
+  expect(details(app).element.open).toBe(true)
+  expect(app.get<HTMLTextAreaElement>('#topic-tags').element.value).toBe('太長')
+  expect(listedTopics(app)).toEqual(['todo'])
+})
+
 test('後台拒絕時說明是哪一欄，並保留已輸入的內容', async () => {
   const server = useFakeServer({ authenticated: true })
   server.rejectTopic = '標籤最多 20 個，每個 1 到 32 個字元。'
@@ -766,6 +822,106 @@ test('後台拒絕時說明是哪一欄，並保留已輸入的內容', async ()
   expect(app.get('dialog [role=alert]').text()).toBe('標籤最多 20 個，每個 1 到 32 個字元。')
   expect((app.get('#topic-tags').element as HTMLTextAreaElement).value).toBe('太長')
   expect(listedTopics(app)).toEqual(['todo'])
+})
+
+/** 可選入預期發送或預期訂閱的帳號按鈕。 */
+const picks = (app: VueWrapper, side: '發送' | '訂閱') => app.findAll(`dialog [aria-label="可選入的預期${side}帳號"] button`)
+/** 按鈕文字，已選的加上星號。 */
+const listedPicks = (app: VueWrapper) => (['發送', '訂閱'] as const).map((side) => picks(app, side).map((button) => button.text() + (button.attributes('aria-pressed') === 'true' ? ' *' : '')))
+/** 按下指定帳號。 */
+const pick = (app: VueWrapper, side: '發送' | '訂閱', username: string) => picks(app, side).find((button) => button.text().startsWith(username))!.trigger('click')
+/** ups、phone、home 對 lab 各有專屬規則的主題頁。 */
+async function openWithRules() {
+  const server = useFakeServer({ authenticated: true })
+  for (const username of ['phone', 'home']) server.content['/api/users'].lastValue!.push({ username, role: 'user', provisioned: false, version: username })
+  server.content['/api/acl'].lastValue!.rules.push(...[['ups', 'write-only'], ['phone', 'read-only'], ['home', 'read-write'], ['nas', 'deny-all']]
+    .map(([username, permission]) => ({ username: username!, topic: 'lab', permission: permission!, provisioned: false })))
+  return { server, ...await open('/topics') }
+}
+
+test('由規則選入與移除預期帳號，手動輸入的保留，不寫入 ntfy', async () => {
+  const { app, server } = await openWithRules()
+  await press(app, '登錄 lab')
+  expect(listedPicks(app)).toEqual([['home（讀寫）', 'ups（唯寫）'], ['home（讀寫）', 'phone（唯讀）']])
+  expect(details(app).element.open).toBe(false)
+  expect(details(app).get('summary').text()).toContain('3 個帳號可選入')
+  const value = (field: string) => app.get<HTMLTextAreaElement>(`#topic-${field}`).element.value
+  expect([value('publishers'), value('subscribers')]).toEqual(['', ''])
+
+  await fillTopic(app, { publishers: 'grafana\n' })
+  await pick(app, '發送', 'ups')
+  expect(value('publishers')).toBe('grafana\nups')
+  expect(listedPicks(app)[0]).toEqual(['home（讀寫）', 'ups（唯寫） *'])
+  await pick(app, '發送', 'ups')
+  expect(value('publishers')).toBe('grafana')
+  await fillTopic(app, { publishers: 'grafana\n ups ' })
+  expect(listedPicks(app)[0]).toEqual(['home（讀寫）', 'ups（唯寫） *'])
+  // 讀寫的帳號選進其中一邊就算處理過。
+  await pick(app, '訂閱', 'home')
+  expect(details(app).get('summary').text()).toMatch(/已填 2 項.*1 個帳號可選入/)
+
+  await fillTopic(app, { description: '測試' })
+  await submitTopic(app)
+  expect(server.content['/api/topics']).toContainEqual(topicNote('lab', '測試', { publishers: ['grafana', 'ups'], subscribers: ['home'] }))
+  expect(server.calls.filter((call) => !call.startsWith('GET'))).toEqual(['POST /api/topics/lab'])
+
+  // 之後移除規則，登錄的預期帳號仍保留。
+  server.content['/api/acl'].lastValue!.rules = []
+  await press(app, '重新整理')
+  await press(app, '編輯 lab')
+  expect(listedPicks(app)).toEqual([[], []])
+  expect([value('publishers'), value('subscribers')]).toEqual(['grafana\nups', 'home'])
+})
+
+test('補充資料的提醒與整組欄位關聯', async () => {
+  useFakeServer({ authenticated: true })
+  const { app } = await open('/topics')
+  await press(app, '登錄主題')
+  const group = app.get('#topic-tags').element.closest('[role=group]')!
+  expect(document.getElementById(group.getAttribute('aria-describedby')!)!.textContent).toContain('不要填入密碼或 Token')
+})
+
+test('改變主題名稱時重列建議，已填的帳號不變', async () => {
+  const { app } = await openWithRules()
+  await press(app, '登錄主題')
+  expect(listedPicks(app)).toEqual([[], []])
+  expect(details(app).get('summary').text()).not.toContain('可選入')
+  await fillTopic(app, { name: 'lab' })
+  await pick(app, '發送', 'ups')
+  await fillTopic(app, { name: 'Lab' })
+  expect(listedPicks(app)).toEqual([[], []])
+  expect(app.get<HTMLTextAreaElement>('#topic-publishers').element.value).toBe('ups')
+})
+
+test('無法確認實際權限時依規則分類並說明', async () => {
+  const { app, server } = await openWithRules()
+  await press(app, '登錄 lab')
+  expect(details(app).text()).not.toContain('無法確認實際權限')
+  await press(app, '取消')
+
+  server.content['/api/status'].version = { ...fresh('2.40.0'), state: 'unverified', reason: '上游版本 2.40.0 未經驗證。' }
+  await press(app, '重新整理')
+  await press(app, '登錄主題')
+  await fillTopic(app, { name: 'lab' })
+  expect(listedPicks(app)).toEqual([['home（讀寫）', 'ups（唯寫）'], ['home（讀寫）', 'phone（唯讀）']])
+  expect(details(app).text()).toContain('無法確認實際權限')
+})
+
+test.each(['讀取中', '請求失敗', '只有舊資料'])('規則%s時不列建議，仍能登錄', async (state) => {
+  const server = useFakeServer({ authenticated: true })
+  if (state === '讀取中') Object.assign(server, { holdPath: '/api/accounts', hold: new Promise(() => {}) })
+  if (state === '請求失敗') server.failPath = '/api/accounts'
+  if (state === '只有舊資料') Object.assign(server.content['/api/acl'], { state: 'timeout', reason: '讀取規則沒有完成。' })
+  const { app } = await open('/topics')
+  await press(app, '登錄主題')
+  await fillTopic(app, { name: 'todo' })
+  expect(listedPicks(app)).toEqual([[], []])
+  if (state === '讀取中') expect(details(app).text()).not.toContain('無法列出')
+  else expect(details(app).text()).toMatch(state === '只有舊資料' ? /無法列出.*自行輸入.*讀取規則沒有完成。/ : /無法列出.*自行輸入/)
+
+  await fillTopic(app, { name: 'lab', description: '測試', publishers: 'ups' })
+  await submitTopic(app)
+  expect(server.content['/api/topics']).toContainEqual(topicNote('lab', '測試', { publishers: ['ups'] }))
 })
 
 test.each([

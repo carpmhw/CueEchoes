@@ -119,3 +119,25 @@ export function inspect(data: Snapshot, username: string, topic: string): Result
     source: admin ? 'admin' : winner?.topic ?? 'default', winner: admin ? undefined : winner ?? undefined,
     reason, candidates: evidence, warning: defaultWarning }
 }
+
+/**
+ * 登錄主題時可選入的帳號：只列對該主題有專屬規則的一般帳號，依實際生效的權限分類，萬用規則覆蓋時才不會分錯邊。
+ * 無法判定時改用規則所寫的權限並標記 uncertain。結果只供選入，不用來宣稱能否收發，因此未驗證的版本也提供。
+ */
+export function suggestAccounts(data: Snapshot, topic: string) {
+  const outdated = [data.users, data.access].find(({ state }) => state !== 'ok' && state !== 'unverified')
+  if (outdated) return { problem: outdated.reason ?? '沒有取得完整的規則。', publishers: [], subscribers: [], uncertain: false }
+  const names = new Set(data.users.lastValue!.filter(({ role }) => role === 'user').map(({ username }) => username))
+  const accounts = data.access.lastValue!.rules
+    .filter((rule) => rule.topic === topic && !topic.includes('*') && names.has(rule.username))
+    .map(({ username, permission }) => {
+      const winner = inspect(data, username, topic).winner
+      return { username, permission: winner?.permission ?? permission, uncertain: !winner }
+    })
+    .sort((a, b) => a.username < b.username ? -1 : 1)
+  // 規則寫拒絕的帳號不會列出，但無法判定時實際可能由別的規則放行，因此仍算在 uncertain 內。
+  return {
+    problem: '', uncertain: accounts.some(({ uncertain }) => uncertain),
+    publishers: accounts.filter(({ permission }) => writable(permission)), subscribers: accounts.filter(({ permission }) => readable(permission)),
+  }
+}

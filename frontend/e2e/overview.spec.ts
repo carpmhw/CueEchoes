@@ -196,6 +196,7 @@ test('登錄後重讀失敗仍不能以同名登錄清空服務', async ({ page,
   await open.click()
   await page.locator('#topic-name').fill('lab')
   await page.locator('#topic-description').fill('原用途')
+  await page.locator('dialog summary').click()
   await page.locator('#topic-service').fill('Mail')
   await page.route('**/api/topics', route => route.fulfill({ status: 503 }), { times: 1 })
   const submit = page.getByRole('button', { name: '登錄', exact: true })
@@ -217,6 +218,7 @@ test('鍵盤組合篩選主題，失效後重新登入不沿用條件', async ({
   await page.getByRole('button', { name: '登錄主題' }).click()
   await page.locator('#topic-name').fill('Topic-A')
   await page.locator('#topic-description').fill('通知')
+  await page.locator('dialog summary').click()
   await page.locator('#topic-service').fill('mail')
   await page.locator('#topic-environment').fill('prod')
   await page.keyboard.press('Enter')
@@ -305,7 +307,15 @@ test('只用鍵盤登錄完整資料與復原，兩類提醒都能帶主題到�
   await page.keyboard.press('Enter')
   await expect(page.getByLabel('主題名稱')).toBeFocused()
   // 依焦點順序逐欄輸入；清單欄位的 Enter 是換行，不會送出表單。
-  for (const text of ['todo', '家庭待辦', 'NextCueX', '生活', '正式']) {
+  for (const text of ['todo', '家庭待辦']) {
+    await page.keyboard.type(text)
+    await page.keyboard.press('Tab')
+  }
+  await expect(page.locator('dialog summary')).toBeFocused()
+  await expectFocusVisible(page)
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  for (const text of ['NextCueX', '生活', '正式']) {
     await page.keyboard.type(text)
     await page.keyboard.press('Tab')
   }
@@ -413,8 +423,17 @@ test('只用鍵盤由提示登錄主題、編輯與取消，焦點都回到原�
   await page.keyboard.press('Enter')
   await expect(page.getByLabel('用途說明')).toBeFocused()
   await expect(page.getByLabel('用途說明')).toHaveValue('大寫改過')
-  // 多行欄位在窄螢幕可能略超出畫面，從最後一欄接著移到按鈕；逐欄的順序由版面測試檢查。
-  await page.getByLabel('預期訂閱帳號').focus()
+  // 只有用途的主題預設收合，Tab 不會進入看不到的欄位；展開後再收合也一樣。
+  const summary = page.locator('dialog summary')
+  await page.keyboard.press('Tab')
+  await expect(summary).toBeFocused()
+  await expect(page.getByLabel('服務名稱')).toBeHidden()
+  await page.keyboard.press('Space')
+  await expect(page.getByLabel('服務名稱')).toBeVisible()
+  await page.keyboard.press('Space')
+  await expect(page.getByLabel('服務名稱')).toBeHidden()
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('button', { name: '儲存修改' })).toBeFocused()
   await tabTo(page, page.getByRole('button', { name: '取消' }))
   await page.keyboard.press('Enter')
   await expect(page.getByRole('button', { name: '繼續編輯' })).toBeFocused()
@@ -429,6 +448,83 @@ test('只用鍵盤由提示登錄主題、編輯與取消，焦點都回到原�
   await expect(page.getByRole('button', { name: '復原' })).toBeFocused()
   await expect(page.getByText('1 個主題有具名規則但未登錄')).toBeVisible()
   expect(ntfy.writes).toEqual([])
+})
+
+test('只用鍵盤由規則選入預期帳號，長名稱與放大文字都能操作', async ({ page, ntfy, isMobile }, info) => {
+  const longest = `nas-${'a'.repeat(60)}`
+  const grant = (permission: string, topic = 'lab-pick') => [{ topic, permission }]
+  ntfy.users = [
+    { username: 'boss', role: 'admin' },
+    { username: longest, role: 'user', grants: grant('write-only') },
+    { username: 'home', role: 'user', grants: grant('read-write') },
+    // 較長的萬用規則會蓋過專屬規則，實際只能發布。
+    { username: 'ups', role: 'user', grants: [...grant('read-only'), ...grant('write-only', 'lab-pick*')] },
+    { username: 'old', role: 'user', grants: grant('deny-all') },
+    { username: '*', role: 'anonymous', default_access: 'deny-all', grants: grant('read-only', 'lab-*') },
+  ]
+  await page.goto('/topics')
+  await refreshUntil(page, '共 6 條規則')
+  if (!isMobile) await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
+  await page.getByRole('button', { name: '登錄 lab-pick' }).focus()
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('選入測試')
+  await page.keyboard.press('Tab')
+  await expect(page.locator('dialog summary')).toContainText('3 個帳號可選入')
+  await page.keyboard.press('Enter')
+
+  const senders = page.getByRole('group', { name: '可選入的預期發送帳號' }).getByRole('button')
+  const receivers = page.getByRole('group', { name: '可選入的預期訂閱帳號' }).getByRole('button')
+  await expect(senders).toHaveText(['home（讀寫）', `${longest}（唯寫）`, 'ups（唯寫）'])
+  await expect(receivers).toHaveText(['home（讀寫）'])
+  // 多行欄位在窄螢幕可能略超出畫面，從欄位接著移到按鈕。
+  await page.getByLabel('預期發送帳號', { exact: true }).focus()
+  await tabTo(page, senders.nth(1))
+  await page.keyboard.press('Space')
+  await tabTo(page, senders.nth(2))
+  await page.keyboard.press('Enter')
+  await page.getByLabel('預期訂閱帳號', { exact: true }).focus()
+  await tabTo(page, receivers.first())
+  await page.keyboard.press('Space')
+  await expect(page.getByLabel('預期發送帳號', { exact: true })).toHaveValue(`${longest}\nups`)
+  await expect(senders.nth(1)).toHaveAttribute('aria-pressed', 'true')
+  await expect(senders.first()).toHaveAttribute('aria-pressed', 'false')
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme })
+    await expectAccessible(page)
+    expect(await page.getByRole('dialog').evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
+    await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-主題-選入帳號-${colorScheme}.png` })
+  }
+  await tabTo(page, page.getByRole('button', { name: '登錄', exact: true }))
+  await page.keyboard.press('Enter')
+  await expect(page.locator('[data-name="lab-pick"]')).toBeFocused()
+  expect(await (await page.request.get('/api/topics')).json()).toMatchObject([{ name: 'lab-pick', publishers: [longest, 'ups'], subscribers: ['home'] }])
+  expect(ntfy.writes).toEqual([])
+})
+
+test('補充資料收合後，繼續編輯回到原欄位，後台拒絕時看得到原因', async ({ page, consoleErrors }, info) => {
+  await page.goto('/topics')
+  await page.getByRole('button', { name: '登錄主題' }).click()
+  await page.getByLabel('主題名稱').fill('lab-fold')
+  await page.getByLabel('用途說明').fill('測試')
+  const summary = page.locator('dialog summary')
+  await summary.click()
+  await page.getByLabel('標籤').fill('長'.repeat(33))
+  await summary.click()
+  await expect(summary).toContainText('已填 1 項')
+  await page.getByRole('button', { name: '取消' }).click()
+  await page.getByRole('button', { name: '繼續編輯' }).click()
+  await expect(page.getByLabel('標籤')).toBeFocused()
+
+  await summary.click()
+  await page.getByRole('button', { name: '登錄', exact: true }).click()
+  const alert = page.getByRole('alert')
+  await expect(alert).toContainText('標籤最多 20 個')
+  await expect(alert).toBeInViewport({ ratio: 1 })
+  await expect(page.getByLabel('標籤')).toHaveValue('長'.repeat(33))
+  await expect(page.locator('dialog details')).toHaveAttribute('open')
+  await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-主題-後台拒絕.png` })
+  expect(await (await page.request.get('/api/topics')).json()).toEqual([])
+  expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('400')])
 })
 
 test('三筆登錄的總數不受同名規則、搜尋與 ntfy 斷線影響', async ({ page, ntfy }) => {

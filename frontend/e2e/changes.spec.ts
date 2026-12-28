@@ -71,6 +71,80 @@ test('只用鍵盤建立帳號、授權、移除並刪除', async ({ page, ntfy 
   await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-操作紀錄.png`, fullPage: true })
 })
 
+test('只用鍵盤選入已登錄的主題並授權，清單完整可見', async ({ page, ntfy, isMobile }, info) => {
+  const names = ['pick-alerts', 'pick-backup', 'pick-doors', 'pick-printer', `pick-${'z'.repeat(59)}`]
+  const { antiforgeryToken } = await (await page.request.get('/api/session')).json()
+  const headers = { 'X-CSRF-TOKEN': antiforgeryToken }
+  for (const [index, name] of names.entries()) expect((await page.request.post(`/api/topics/${name}`, { headers, data: { description: index === 4 ? '很長的用途'.repeat(20) : `用途 ${index}` } })).ok()).toBe(true)
+  try {
+    await page.goto('/accounts')
+    await page.locator('summary', { hasText: 'ups' }).click()
+    if (!isMobile) await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
+    await page.getByRole('button', { name: '為 ups 新增規則' }).focus()
+    await page.keyboard.press('Enter')
+    const field = page.getByRole('combobox', { name: '主題名稱' })
+    const dialog = page.getByRole('dialog', { name: '為「ups」新增規則' })
+    const list = page.getByRole('listbox', { name: '已登錄的主題' })
+    const active = list.locator('[aria-selected=true]')
+    await expect(field).toBeFocused()
+    await expect(page.getByRole('button', { name: '列出已登錄的主題' })).toBeVisible()
+    await expect(list).toBeHidden()
+
+    // 逐一移到每個選項，選項與用途都要捲進清單與畫面內。
+    for (const name of names) {
+      await page.keyboard.press('ArrowDown')
+      await expect(active).toContainText(name)
+      await expect(field).toBeFocused()
+      const cut = await active.evaluate((option) => {
+        const [inner, ...outer] = [option, option.parentElement!, option.closest('dialog')!].map((element) => element.getBoundingClientRect())
+        // 用途很長時選項比清單高，只能捲動閱讀。
+        return { fits: inner!.height > outer[0]!.height || outer.every((box) => inner!.top >= box.top - 1 && inner!.bottom <= box.bottom + 1), wide: option.scrollWidth - option.clientWidth }
+      })
+      expect(cut, name).toEqual({ fits: true, wide: 0 })
+    }
+    await page.keyboard.press('ArrowDown')
+    await expect(active).toContainText(names[0]!)
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await expectAccessible(page)
+      expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
+      await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-新增規則-選主題-${colorScheme}.png` })
+    }
+
+    // 第一次 Esc 只收起清單；沒有修改時第二次才關閉對話框。
+    await page.keyboard.press('Escape')
+    await expect(list).toBeHidden()
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('dialog[open]')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '為 ups 新增規則' })).toBeFocused()
+
+    await page.keyboard.press('Enter')
+    await page.getByRole('button', { name: '列出已登錄的主題' }).click()
+    await expect(field).toBeFocused()
+    await list.getByRole('option', { name: 'pick-doors' }).click()
+    await expect(field).toHaveValue('pick-doors')
+    await expect(field).toBeFocused()
+    await field.fill('')
+    await page.keyboard.type('用途 1')
+    await expect(list.getByRole('option')).toHaveCount(1)
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+    await expect(field).toHaveValue('pick-backup')
+    await expect(list).toBeHidden()
+    await expect(page.getByText('用途：用途 1')).toBeVisible()
+    expect(ntfy.writes).toEqual([])
+    await tabTo(page, page.getByRole('radio', { name: '讀寫' }))
+    await page.keyboard.press('Space')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('button', { name: '移除 ups 對 pick-backup 的規則' })).toBeVisible()
+    expect(ntfy.writes).toEqual(['PUT /v1/users/access'])
+  } finally {
+    // 登錄由所有測試共用，不能留給下一項。
+    for (const name of names) await page.request.delete(`/api/topics/${name}`, { headers })
+  }
+})
+
 test('兩個分頁修改同一條規則時，後送出的不會覆寫', async ({ page, context, ntfy, consoleErrors }) => {
   const other = await context.newPage()
   for (const tab of [page, other]) {
