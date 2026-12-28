@@ -48,13 +48,14 @@ test.each(['確認不符', '錯密碼', '斷線', '成功', '稽核失敗'])('�
   }
 })
 
-test('操作紀錄區分改密與復原', async () => {
+test('操作紀錄區分首次設定、改密與復原', async () => {
   const server = useFakeServer({ authenticated: true })
-  server.content['/api/audit?unresolved=false'].entries = ['change', 'recover'].map((action, id) => ({
-    id, action: `admin.password.${action}`, username: 'admin', actor: id ? 'local-host' : 'admin',
+  server.content['/api/audit?unresolved=false'].entries = ['setup', 'password.change', 'password.recover'].map((action, id) => ({
+    id, action: `admin.${action}`, username: 'admin', actor: id === 2 ? 'local-host' : 'admin',
     startedAt: '2026-12-25T06:03:00Z', outcome: 'succeeded', trackingId: `ABC${id}`,
   }))
   const { app } = await open('/audit')
+  expect(app.text()).toContain('建立管理員')
   expect(app.text()).toContain('更換管理員密碼')
   expect(app.text()).toContain('離線復原管理員密碼')
 })

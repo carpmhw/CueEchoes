@@ -20,7 +20,7 @@ services:
       # 回復舊版後先以唯讀方式核對，由 data.sh 設定；平常依 .env 的 Writes__ReadOnly。
       Writes__ReadOnly: ${CUEECHOES_READ_ONLY:-${Writes__ReadOnly:-false}}
     ports:
-      # 後台本身不提供 TLS，只能由同機的 Nginx 連入。
+      # 單用此檔時只供同機 Nginx 連入。新版 .env.example 另套用 compose.https.yaml 覆寫此埠。
       - "127.0.0.1:${CUEECHOES_PORT:-8088}:8080"
     volumes:
       - data:/data

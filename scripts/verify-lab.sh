@@ -33,13 +33,18 @@ clean() {
     names=$(docker ps -aq --filter "name=^$prefix"); [ -z "$names" ] || docker rm -f $names
     names=$(docker network ls -q --filter "name=^$prefix"); [ -z "$names" ] || docker network rm $names
     names=$(docker volume ls -q --filter "name=^$prefix"); [ -z "$names" ] || docker volume rm $names
+    # Portainer 部署的資料夾由容器的執行身分擁有，以只掛載本次暫存目錄的容器取回，才能讀取與刪除。
+    if [ -n "$(find "$work/tmp" ! -user "$(id -u)" -print -quit 2> /dev/null)" ]; then
+        docker run --rm --user 0 --network none -v "$work/tmp:/work" --entrypoint chown "$CUEECHOES_LAB_IMAGE" -R "$(id -u):$(id -g)" /work
+    fi
     # 備份腳本建立的標籤記在備份目錄內，只刪除這些，不碰其他備份。
     for tag in $(find "$work/tmp" -name image -type f -exec cat {} +) $(docker images --format '{{.Repository}}:{{.Tag}}' "cueechoes-lab:$run*"); do
         docker image rm "$tag" || true
     done
 }
 
-secret_pattern="tk_[-_A-Za-z0-9]{29}|$E2E_PASSWORD"
+# Token、本次的密碼，以及啟動日誌中的首次設定碼。
+secret_pattern="tk_[-_A-Za-z0-9]{29}|$E2E_PASSWORD|[A-HJKMNP-Z2-9]{4}(-[A-HJKMNP-Z2-9]{4}){2}"
 
 # 不論成功、失敗或中斷都會執行。
 finish() {

@@ -61,6 +61,10 @@ public sealed class AdminLab : IAsyncDisposable
     /// <summary>所有層級的日誌，用來確認沒有寫出密碼。</summary>
     public FakeLog Log { get; } = new();
 
+    /// <summary>日誌中出現過的設定碼，依啟動順序排列。以完整格式比對，其他日誌重複列出時也會算進來。</summary>
+    public IReadOnlyList<string> SetupCodes =>
+        [.. System.Text.RegularExpressions.Regex.Matches(Log.Text, "[A-HJKMNP-Z2-9]{4}(-[A-HJKMNP-Z2-9]{4}){2}").Select(match => match.Value)];
+
     public string DatabasePath => Path.Combine(directory, "data", "admin.db");
 
     public IServiceProvider Services => app!.Services;

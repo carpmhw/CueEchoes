@@ -7,29 +7,42 @@ import { startFakeNtfy, type FakeNtfy } from './fakeNtfy'
 
 export const password = process.env.E2E_PASSWORD!
 
-// 內容安全政策擋下資源、或程式出錯時畫面可能看似正常，因此每項測試都檢查主控台。
-export const test = base.extend<{ consoleErrors: string[]; isolatedAdmin: string }, { signedIn: Awaited<ReturnType<BrowserContext['storageState']>>; ntfy: FakeNtfy }>({
-  // 改密會清掉整個程序的票證。沿用臨時部署腳本，由 Kestrel 配置空閒埠。
-  isolatedAdmin: async ({}, use) => {
-    const server = spawn('bash', ['e2e/serve.sh'], {
-      env: { ...process.env, E2E_PORT: '0', E2E_WRITES: 'false', CUEECHOES_LAB_RUN: `${process.env.CUEECHOES_LAB_RUN}-password` },
-      stdio: ['ignore', 'pipe', 'inherit'],
-    })
-    const stopped = once(server, 'exit')
-    try {
-      for await (const line of createInterface({ input: server.stdout })) {
-        const address = line.match(/Now listening on: (https:\/\/127\.0\.0\.1:\d+)/)
-        if (address) {
-          await use(address[1]!)
-          return
-        }
+/** 啟動獨立的後台，沿用臨時部署腳本並由 Kestrel 配置空閒埠。設定碼只在記憶體，不印出也不寫入報告。 */
+async function serveAdmin(name: string, settings: Record<string, string>, use: (admin: { address: string; setupCode: string }) => Promise<void>) {
+  const server = spawn('bash', ['e2e/serve.sh'], {
+    env: { ...process.env, E2E_PORT: '0', E2E_WRITES: 'false', CUEECHOES_LAB_RUN: `${process.env.CUEECHOES_LAB_RUN}-${name}`, ...settings },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  const stopped = once(server, 'exit')
+  let setupCode = ''
+  try {
+    for await (const line of createInterface({ input: server.stdout })) {
+      setupCode ||= line.match(/設定碼 (\S{4}-\S{4}-\S{4})/)?.[1] ?? ''
+      const address = line.match(/Now listening on: (https:\/\/127\.0\.0\.1:\d+)/)
+      if (address) {
+        await use({ address: address[1]!, setupCode })
+        return
       }
-      throw new Error('獨立後台無法啟動')
-    } finally {
-      server.kill('SIGTERM')
-      await stopped
     }
-  },
+    throw new Error('獨立後台無法啟動')
+  } finally {
+    server.kill('SIGTERM')
+    await stopped
+  }
+}
+
+interface TestFixtures {
+  consoleErrors: string[]
+  isolatedAdmin: string
+  freshAdmin: { address: string; setupCode: string }
+}
+
+// 內容安全政策擋下資源、或程式出錯時畫面可能看似正常，因此每項測試都檢查主控台。
+export const test = base.extend<TestFixtures, { signedIn: Awaited<ReturnType<BrowserContext['storageState']>>; ntfy: FakeNtfy }>({
+  // 改密會清掉整個程序的票證，不能與其他測試共用。
+  isolatedAdmin: ({}, use) => serveAdmin('password', {}, ({ address }) => use(address)),
+  // 還沒有管理員的後台。
+  freshAdmin: ({}, use) => serveAdmin('setup', { E2E_FIRST_SETUP: 'true' }, use),
   ntfy: [async ({}, use) => {
     const ntfy = await startFakeNtfy()
     await use(ntfy)

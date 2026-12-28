@@ -67,17 +67,7 @@ public sealed class AuditLog(IDbContextFactory<AdminDbContext> databases, IConfi
     /// </summary>
     public async Task<AuditEntry?> BeginAsync(string actor, string action, AuditTarget target, bool prune = true)
     {
-        var entry = new AuditEntry
-        {
-            TrackingId = Convert.ToHexString(RandomNumberGenerator.GetBytes(6)),
-            Actor = actor,
-            Action = action,
-            Username = target.Username,
-            Topic = target.Topic,
-            Permission = target.Permission,
-            Token = target.Token,
-            StartedAt = time.GetUtcNow(),
-        };
+        var entry = Create(actor, action, target);
         try
         {
             await using var db = await databases.CreateDbContextAsync();
@@ -94,6 +84,30 @@ public sealed class AuditLog(IDbContextFactory<AdminDbContext> databases, IConfi
             return null;
         }
     }
+
+    /// <summary>
+    /// 記錄已完成的本機操作，由呼叫端的交易一起提交。沒有送往上游的步驟，失敗時整筆回滾即可，不需要先保存待處理事件。
+    /// </summary>
+    public void AddCompleted(AdminDbContext db, string actor, string action, AuditTarget target)
+    {
+        var entry = Create(actor, action, target);
+        entry.Outcome = AuditOutcome.Succeeded;
+        entry.CompletedAt = entry.StartedAt;
+        db.AuditEntries.Add(entry);
+    }
+
+    /// <summary>建立尚無結果的紀錄，並配發對照用的追蹤碼。</summary>
+    private AuditEntry Create(string actor, string action, AuditTarget target) => new()
+    {
+        TrackingId = Convert.ToHexString(RandomNumberGenerator.GetBytes(6)),
+        Actor = actor,
+        Action = action,
+        Username = target.Username,
+        Topic = target.Topic,
+        Permission = target.Permission,
+        Token = target.Token,
+        StartedAt = time.GetUtcNow(),
+    };
 
     /// <summary>
     /// 寫回結果，傳回是否成功。received 只用於測試通知。變更已經送出，因此失敗時不拋出例外，紀錄維持待處理並由畫面提醒核對。

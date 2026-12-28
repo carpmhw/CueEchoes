@@ -40,6 +40,7 @@ public static class AdminHost
             services.AddDataProtection().SetApplicationName("CueEchoes").PersistKeysToFileSystem(new DirectoryInfo(keys));
 
         services.AddSingleton<SessionStore>();
+        services.AddSingleton<AdminSetup>();
         services.AddAuthentication(IdentityConstants.ApplicationScheme).AddCookie(IdentityConstants.ApplicationScheme);
         services.AddOptions<CookieAuthenticationOptions>(IdentityConstants.ApplicationScheme).Configure<SessionStore>((options, sessions) =>
         {
@@ -71,7 +72,7 @@ public static class AdminHost
                 return ValueTask.CompletedTask;
             };
             // 依來源位址計次而不鎖帳號，避免他人故意輸錯密碼讓唯一的管理員無法登入。
-            foreach (var policy in new[] { SessionEndpoints.LoginLimit, SessionEndpoints.PasswordLimit })
+            foreach (var policy in new[] { SessionEndpoints.LoginLimit, SessionEndpoints.PasswordLimit, SessionEndpoints.SetupLimit })
                 options.AddPolicy(policy, context => RateLimitPartition.GetFixedWindowLimiter(
                     context.Connection.RemoteIpAddress,
                     _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1) }));
@@ -176,7 +177,7 @@ public static class AdminHost
         return app;
     }
 
-    /// <summary>更新資料庫結構並確保管理員存在，傳回無法啟動的原因。</summary>
+    /// <summary>更新資料庫結構，並建立管理員或等待首次設定，傳回無法啟動的原因。</summary>
     public static async Task<string?> InitializeAsync(this WebApplication app)
     {
         if (NtfyAdminClient.DescribeInvalidUrl(app.Configuration["Ntfy:Url"]) is { } problem)
@@ -196,7 +197,8 @@ public static class AdminHost
         await using var scope = app.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<AdminDbContext>().Database.MigrateAsync();
         return await AdminAccount.EnsureCreatedAsync(
-            scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>(), app.Configuration["Admin:PasswordFile"], app.Logger);
+            scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>(), app.Configuration["Admin:PasswordFile"],
+            app.Services.GetRequiredService<AdminSetup>(), app.Logger);
     }
 
     /// <summary>實際讀取一次資料表；只確認能否連線的話，檔案損壞時也會通過。</summary>

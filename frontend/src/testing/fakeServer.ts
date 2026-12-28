@@ -4,6 +4,9 @@ import type { TokenInventory } from '@/tokenInventory'
 
 const at = '2026-12-25T06:03:00Z'
 
+/** 替身接受的設定碼。 */
+export const setupCode = 'ABCD-EFGH-JKMN'
+
 /** 剛成功取得的資料。 */
 export const fresh = <T>(value: T): Reading<T> => ({ state: 'ok', reason: null, lastValue: value, lastSuccessAt: at })
 
@@ -76,9 +79,13 @@ function healthy() {
  * 依後端契約回應的替身，狀態碼與欄位對應 SessionEndpoints 與防偽檢查。
  * 權杖綁定身分：登入或登出後，先前取得的權杖就不再有效。
  */
-export function useFakeServer({ authenticated = false } = {}) {
+export function useFakeServer({ authenticated = false, setupRequired = false } = {}) {
   const server = {
     authenticated,
+    /** 還沒有管理員。設定碼固定為 setupCode。 */
+    setupRequired,
+    /** 取代首次設定的回應；函式可以直接丟出例外來模擬斷線。 */
+    rejectSetup: undefined as (() => Response) | undefined,
     offline: false,
     limited: false,
     /** 登出成功後隨即斷線。 */
@@ -115,16 +122,29 @@ export function useFakeServer({ authenticated = false } = {}) {
     const call = `${init.method} ${path}`
     server.calls.push(call)
     if (call === 'GET /api/session') {
-      const response = Response.json({ authenticated: server.authenticated, antiforgeryToken: `token-${server.generation}` })
+      const response = Response.json({ authenticated: server.authenticated, antiforgeryToken: `token-${server.generation}`, setupRequired: server.setupRequired })
       if (server.holdPath === path) await server.hold
       return response
     }
-    if (call === 'POST /api/session' && server.limited) return problem(429, undefined, { 'Retry-After': '42' })
-    if (call !== 'POST /api/session' && !server.authenticated) return problem(401)
+    const anonymous = call === 'POST /api/session' || call === 'POST /api/session/setup'
+    if (anonymous && server.limited) return problem(429, undefined, { 'Retry-After': '42' })
+    if (!anonymous && !server.authenticated) return problem(401)
     if (init.method !== 'GET' && new Headers(init.headers).get('X-CSRF-TOKEN') !== `token-${server.generation}`) {
       server.offline = server.dropAfterRejection
       return problem(400, 'antiforgery')
     }
+    if (call === 'POST /api/session/setup') {
+      const body = JSON.parse(init.body as string) as { code: string }
+      server.changes.push({ call, body })
+      if (server.rejectSetup) return server.rejectSetup()
+      if (!server.setupRequired) return problem(409, 'setup-completed')
+      if (body.code !== setupCode) return problem(400, 'invalid-setup-code')
+      server.setupRequired = false
+      server.authenticated = true
+      server.generation++
+      return new Response(null, { status: 204 })
+    }
+    if (call === 'POST /api/session' && server.setupRequired) return problem(409, 'setup-required')
     if (call === 'POST /api/session' && JSON.parse(init.body as string).password !== 'right password') return problem(401, 'invalid-password')
     if (call === 'POST /api/session/password') {
       server.changes.push({ call, body: JSON.parse(init.body as string) })

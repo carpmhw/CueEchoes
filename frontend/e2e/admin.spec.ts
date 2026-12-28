@@ -53,6 +53,51 @@ test('改密後兩台裝置均須重新登入', async ({ browser, page, isolated
   }
 })
 
+test('只用鍵盤以設定碼建立管理員', async ({ page, browser, freshAdmin, consoleErrors }, info) => {
+  const { address, setupCode } = freshAdmin
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto(`${address}/settings`)
+  await expect(page).toHaveURL(`${address}/setup`)
+  await expect(page.getByLabel('設定碼')).toBeFocused()
+  await expect(page.getByText('先停止後台並核對資料位置')).toBeInViewport()
+  await expectAccessible(page)
+  await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-首次設定-淺色.png`, fullPage: true })
+
+  await page.keyboard.type('AAAA-AAAA-AAAA')
+  await tabTo(page, page.getByLabel('管理員密碼'))
+  await page.keyboard.type(password)
+  await tabTo(page, page.getByLabel('確認密碼'))
+  await page.keyboard.type(password)
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('alert')).toContainText('設定碼不正確')
+  await expect(page.getByLabel('設定碼')).toBeFocused()
+  await expectFocusVisible(page)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expectAccessible(page)
+  await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-首次設定-深色.png`, fullPage: true })
+  expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('400')])
+
+  await page.keyboard.press('ControlOrMeta+A')
+  await page.keyboard.type(setupCode)
+  await tabTo(page, page.getByRole('button', { name: '建立管理員' }))
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { name: '總覽' })).toBeFocused()
+  const stored = await page.evaluate(() => document.cookie + JSON.stringify(localStorage) + JSON.stringify(sessionStorage) + JSON.stringify(history.state))
+  for (const secret of [password, setupCode]) expect(stored.includes(secret)).toBe(false)
+
+  // 設定只有一次，其他裝置改用剛才的密碼登入。
+  const second = await browser.newPage({ ignoreHTTPSErrors: true })
+  try {
+    await second.goto(`${address}/setup`)
+    await expect(second).toHaveURL(`${address}/login`)
+    await second.getByLabel('管理員密碼').fill(password)
+    await second.keyboard.press('Enter')
+    await expect(second.getByRole('heading', { name: '總覽' })).toBeVisible()
+  } finally {
+    await second.close()
+  }
+})
+
 test('只用鍵盤登入、切換主題並登出', async ({ page }, info) => {
   await page.emulateMedia({ colorScheme: 'light' })
   await page.goto('/settings')
