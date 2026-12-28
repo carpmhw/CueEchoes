@@ -292,8 +292,11 @@ test('未送出的密碼不阻擋登出與工作階段失效，也不留下內�
   await page.keyboard.type(password)
   await page.keyboard.press('Enter')
   await expect(page.getByRole('heading', { name: '總覽' })).toBeVisible()
+  // 每次回應都會重設 Cookie；等設定頁讀完再清除，晚到的回應才不會讓工作階段恢復有效。
+  const loaded = page.waitForResponse('**/api/session/security')
   await page.goto(`${isolatedAdmin}/settings`)
   await page.getByLabel('新密碼', { exact: true }).fill(draft)
+  await (await loaded).finished()
   await page.context().clearCookies()
   // 開啟搜尋會讀取資料，收到 401 後立即回到登入頁，不詢問是否捨棄。
   await page.getByRole('button', { name: '搜尋' }).click()
