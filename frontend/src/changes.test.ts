@@ -39,7 +39,7 @@ test('部署沒有開放時不顯示修改按鈕，並說明原因在哪裡', as
   const { app } = await open('/accounts')
 
   expect(app.text()).toContain('目前只能查看')
-  expect(app.findAll('main button').map((button) => button.text())).toEqual(['重新整理'])
+  expect(app.findAll('main button').map((button) => button.text())).toEqual(['重新整理', '改看相對時間', '複製', '複製', '複製'])
 })
 
 test('只顯示有開放的操作', async () => {
@@ -47,18 +47,18 @@ test('只顯示有開放的操作', async () => {
   server.content['/api/capabilities'] = writes.map((write) => ({ ...write, enabled: write.id === 'users.password' }))
   const { app } = await open('/accounts')
 
-  expect(app.findAll('main button').map((button) => button.text())).toEqual(['重新整理', '重設密碼'])
+  expect(app.findAll('main button').map((button) => button.text())).toEqual(['重新整理', '改看相對時間', '複製', '複製', '複製', '重設密碼'])
 })
 
 test('管理員、設定檔帳號與萬用規則沒有修改按鈕', async () => {
   const { app } = await openAccounts()
   const [boss, nas, ups] = app.findAll('main li')
 
-  expect(boss!.findAll('button')).toHaveLength(0)
+  expect(boss!.findAll('button').map((button) => button.text())).toEqual(['複製'])
   expect(boss!.text()).toContain('受保護')
-  expect(nas!.findAll('button')).toHaveLength(0)
+  expect(nas!.findAll('button').map((button) => button.text())).toEqual(['複製'])
   expect(nas!.text()).toContain('設定檔維護，請修改設定檔')
-  expect(ups!.findAll('button').map((button) => button.text())).toEqual(['變更', '移除', '新增規則', '重設密碼', '刪除帳號'])
+  expect(ups!.findAll('button').map((button) => button.text())).toEqual(['變更', '移除', '複製', '新增規則', '重設密碼', '刪除帳號'])
   expect(ups!.text()).toContain('萬用規則，只能查看')
 })
 
@@ -288,7 +288,7 @@ test('操作紀錄顯示對象與結果，可以接續讀取', async () => {
   const { app } = await open('/audit')
   const rows = () => app.findAll('main li').map((row) => row.text().replace(/\s+/g, ' '))
 
-  expect(rows()[0]).toMatch(/設定規則 ?ups ?todo：拒絕 ?成功 ?12\/25 14:03:00/)
+  expect(rows()[0]).toMatch(/設定規則 ?ups ?todo：拒絕 ?成功 ?2026\/12\/25 14:03:00/)
   await press(app, '顯示更早的紀錄')
   expect(rows()).toHaveLength(2)
   expect(rows()[1]).toMatch(/撤銷 Token ?ups ?tk_…wxyz nas-backup ?失敗，沒有執行/)

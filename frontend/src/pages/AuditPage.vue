@@ -3,12 +3,16 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { actions, decisions, outcomes, outcomeLabel, type AuditEntry } from '@/audit'
 import { ApiError, describeError } from '@/api'
+import CopyButton from '@/components/CopyButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StateMark from '@/components/StateMark.vue'
 import { Button } from '@/components/ui/button'
 import { useFetched } from '@/fetched'
-import { describePermission, formatTime } from '@/ntfy'
+import { describePermission } from '@/ntfy'
 import { request } from '@/session'
+import { useTime } from '@/workspace'
+
+const showTime = useTime()
 
 interface AuditPage {
   entries: AuditEntry[]
@@ -67,7 +71,7 @@ async function fetchPage(query: Record<string, string>, before?: number) {
 const moreProblem = ref('')
 const loadingMore = ref(false)
 let generation = 0
-const { data, problem, pending, reload } = useFetched(() => {
+const { data, problem, pending, readAt, reload } = useFetched(() => {
   generation++
   downloadError.value = ''
   loadingMore.value = false
@@ -103,7 +107,7 @@ async function loadMore() {
 </script>
 
 <template>
-  <PageHeader title="操作紀錄" :pending="pending" :problem="problem" :time="data && '由新到舊，時間為台北時間'" @reload="reload" />
+  <PageHeader title="操作紀錄" :pending="pending" :problem="problem" :time="data && `讀取時間 ${showTime(readAt)}，由新到舊`" @reload="reload" />
   <p class="mb-3">包含管理員密碼異動及從後台修改 ntfy 的操作。直接在 ntfy 主機上做的變更不會出現在這裡。</p>
   <search>
     <form action="/audit" method="get" autocomplete="off" class="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" @submit.prevent="applyFilters">
@@ -162,9 +166,9 @@ async function loadMore() {
           <p v-if="entry.review">人工核對：{{ decisions[entry.review.decision] }}</p>
         </div>
         <div class="min-w-0 wrap-anywhere text-muted-foreground sm:text-right">
-          <p class="tabular-nums"><time :datetime="entry.startedAt">{{ formatTime(entry.startedAt) }}</time></p>
+          <p class="tabular-nums"><time :datetime="entry.startedAt">{{ showTime(entry.startedAt) }}</time></p>
           <p>操作者 <span translate="no">{{ entry.actor }}</span></p>
-          <p>追蹤碼 <span class="font-mono" translate="no">{{ entry.trackingId }}</span></p>
+          <p>追蹤碼 <span class="font-mono" translate="no">{{ entry.trackingId }}</span> <CopyButton label="追蹤碼" :text="entry.trackingId" /></p>
           <RouterLink v-if="!pending" :to="{ path: `/audit/${entry.id}`, query: data.query.unresolved === 'false' ? { ...data.query, unresolved: undefined } : data.query }" class="text-primary underline">查看詳情</RouterLink>
         </div>
       </li>

@@ -18,7 +18,7 @@ report=$root/artifacts/verify-lab
 step_pid=
 
 # 測試的暫存檔也放在同一個目錄，中斷後才能一併刪除。
-export TMPDIR=$work/tmp CUEECHOES_LAB_RUN=$run CUEECHOES_LAB_IMAGE=cueechoes-lab:$run
+export TMPDIR=$work/tmp CUEECHOES_LAB_RUN=$run CUEECHOES_LAB_IMAGE=cueechoes-lab:$run CUEECHOES_VERSION=lab-$run
 # 不留下以暫存目錄為工作目錄的常駐建置程序。
 export MSBUILDDISABLENODEREUSE=1 UseSharedCompilation=false DOTNET_CLI_USE_MSBUILD_SERVER=0
 # 由這裡產生瀏覽器測試的密碼，才能從工具的輸出遮罩。
@@ -88,7 +88,7 @@ git ls-files -z --cached --others --exclude-standard | tar --null --ignore-faile
 cd "$work/repo"
 
 step 設定檢查 docker compose -f deploy/compose.yaml config --quiet
-step 建置映像 docker build --progress plain -t "$CUEECHOES_LAB_IMAGE" .
+step 建置映像 docker build --progress plain --build-arg CUEECHOES_VERSION -t "$CUEECHOES_LAB_IMAGE" .
 step 契約與部署測試 dotnet test tests/contract
 cd frontend
 step 安裝前端套件 npm ci --no-audit --no-fund

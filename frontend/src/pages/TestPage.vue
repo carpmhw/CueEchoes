@@ -2,6 +2,7 @@
 import { nextTick, ref, shallowRef, useTemplateRef } from 'vue'
 import { describeError } from '@/api'
 import { isUnanswered } from '@/changes'
+import CopyButton from '@/components/CopyButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StateMark from '@/components/StateMark.vue'
 import { Button } from '@/components/ui/button'
@@ -92,7 +93,7 @@ function describeLost(sent: string): TestResult {
       <h2 id="result-heading" ref="resultHeading" tabindex="-1" class="text-lg font-bold wrap-anywhere">
         <span class="font-mono" translate="no">{{ result.topic }}</span> 的測試結果
       </h2>
-      <p v-if="result.trackingId">測試碼 <RouterLink :to="{ path: '/audit', query: { trackingId: result.trackingId } }" class="text-primary underline"><span class="font-mono font-bold wrap-anywhere" translate="no">{{ result.trackingId }}</span></RouterLink></p>
+      <p v-if="result.trackingId">測試碼 <RouterLink :to="{ path: '/audit', query: { trackingId: result.trackingId } }" class="text-primary underline"><span class="font-mono font-bold wrap-anywhere" translate="no">{{ result.trackingId }}</span></RouterLink> <CopyButton label="測試碼" :text="result.trackingId" /></p>
       <p v-else>稍後到<RouterLink to="/audit" class="text-primary underline underline-offset-4">操作紀錄</RouterLink>，依主題與時間找這次的測試碼。剛斷線時可能還沒有紀錄，不代表沒有送出。</p>
       <dl class="mt-3">
         <div class="grid gap-x-4 border-t py-3 sm:grid-cols-[8rem_1fr]">

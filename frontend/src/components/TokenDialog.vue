@@ -54,7 +54,9 @@ async function send() {
     </template>
     <template v-else>
       <p v-if="replacing" class="wrap-anywhere">
-        要換掉的是 <strong>{{ replacing.label || '沒有填寫用途' }}</strong> <span class="font-mono" translate="no">{{ replacing.masked }}</span>。這一步只建立新的 Token，舊的會繼續有效，等你確認切換完成後再另外撤銷。
+        要換掉的是 <strong>{{ replacing.label || '沒有填寫用途' }}</strong> <span class="font-mono" translate="no">{{ replacing.masked }}</span>。
+        <template v-if="replacing.expiresAt">舊的 Token {{ Date.parse(replacing.expiresAt) <= Date.now() ? '已到期' : `將於 ${formatDate(replacing.expiresAt)} 到期` }}。</template>
+        這一步只建立新的 Token，等你確認切換完成後再另外撤銷舊的。
       </p>
       <p>Token 擁有這個帳號的所有權限。每個服務使用各自的 Token，之後才能單獨撤銷。</p>
       <div class="grid gap-1.5">

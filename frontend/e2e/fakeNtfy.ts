@@ -21,6 +21,7 @@ export const users = [
 export async function startFakeNtfy() {
   const ntfy = {
     healthy: true,
+    version: '2.39.0',
     /** 中斷所有連線，後台看起來就是連不上。 */
     offline: false,
     users: users as unknown,
@@ -35,7 +36,7 @@ export async function startFakeNtfy() {
     requests: [] as { path: string; authorization?: string; userAgent?: string }[],
     /** 還原成正常狀態，供下一項測試使用。 */
     reset() {
-      Object.assign(ntfy, { healthy: true, offline: false, silent: false, delivering: true, users, tokens: [], writes: [], requests: [] })
+      Object.assign(ntfy, { healthy: true, version: '2.39.0', offline: false, silent: false, delivering: true, users, tokens: [], writes: [], requests: [] })
     },
     /** 結束監聽；後台會保留連線，因此主動切斷。 */
     stop: () => new Promise<void>((resolve) => {
@@ -95,7 +96,7 @@ export async function startFakeNtfy() {
     const content: Record<string, unknown> = {
       '/v1/account': manager ? { username: 'boss', role: 'admin' } : { username: 'cueechoes-test', role: 'user' },
       '/v1/health': { healthy: ntfy.healthy },
-      '/v1/version': { version: '2.39.0', commit: '052c966', date: '' },
+      '/v1/version': { version: ntfy.version, commit: '052c966', date: '' },
       '/v1/users': ntfy.users,
     }
     const owner = /^\/v1\/users\/tokens\?username=(.+)$/.exec(request.url!)?.[1]

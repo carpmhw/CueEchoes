@@ -1,13 +1,18 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createMemoryHistory } from 'vue-router'
 import App from '@/App.vue'
 import { createAppRouter } from '@/router'
 import { session } from '@/session'
 
-/** 還原到剛開啟網頁的狀態。 */
+let opened: VueWrapper | undefined
+
+/** 還原到剛開啟網頁的狀態。先卸載上一個應用程式，它掛在文件末端的對話框才不會在清空後出錯。 */
 export function resetApp() {
+  opened?.unmount()
+  opened = undefined
   document.head.innerHTML = '<meta name="color-scheme" content="light dark">'
   document.body.innerHTML = ''
+  localStorage.clear()
   // jsdom 沒有實作對話框，只補上開關與初始焦點；焦點限制與返回由瀏覽器測試驗證。
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true
@@ -26,6 +31,7 @@ export async function open(path: string) {
   history.replace(path)
   const router = createAppRouter(history)
   const app = mount(App, { attachTo: document.body, global: { plugins: [router] } })
+  opened = app
   await settle()
   return { app, router }
 }

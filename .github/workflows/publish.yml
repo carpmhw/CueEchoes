@@ -1,0 +1,49 @@
+name: 發佈映像
+
+# main 只能經由通過 CI 的 PR 更新，因此這裡只建置與發佈，不重跑測試，也不部署。
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# 依序發佈，較早的提交才不會較晚完成而覆寫 latest。
+# 不要重新執行舊的發佈工作，latest 會退回舊版；發生時重新執行最新一次即可恢復。
+concurrency:
+  group: publish-image
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/carpmhw/cueechoes
+
+jobs:
+  publish:
+    name: 建置並發佈映像
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # 總覽顯示的版本與 sha- 標籤使用同一個提交代號，才能互相對應。
+      - name: 建置映像
+        run: |
+          version=${GITHUB_SHA::7}
+          docker build --platform linux/amd64 \
+            --build-arg "CUEECHOES_VERSION=$version" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE:sha-$version" -t "$IMAGE:latest" .
+      - name: 登入 GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      # latest 最後才推送，不會指向沒有 sha- 標籤的映像。
+      - name: 發佈映像
+        run: |
+          docker push "$IMAGE:sha-${GITHUB_SHA::7}"
+          docker push "$IMAGE:latest"

@@ -1,3 +1,5 @@
+import type { AuditEntry } from './audit'
+
 /** 後端對每項讀取的分類，名稱與 ReadState 相同。 */
 export type ReadState =
   | 'ok' | 'notConfigured' | 'missingToken' | 'unreachable' | 'timeout' | 'interrupted' | 'insecureConnection' | 'redirected'
@@ -19,6 +21,21 @@ export interface Status {
   version: Reading<string>
   users: Reading<number>
   rules: Reading<number>
+}
+
+/** 總覽的本機摘要，只取自後台自己的資料，與 ntfy 是否正常無關。 */
+export interface Dashboard {
+  observedAt: string
+  topicCount: number
+  unresolvedCount: number
+  failed24h: number
+  /** 由新到舊，最多五筆。 */
+  recent: Pick<AuditEntry, 'action' | 'startedAt' | 'outcome' | 'trackingId'>[]
+  /** null 代表建置時沒有留下可辨識的版本。 */
+  appVersion: string | null
+  certificateExpiresAt: string | null
+  /** external 代表後台沒有自己的憑證；unavailable 代表設定了憑證檔但讀不到。 */
+  certificateState: 'available' | 'external' | 'unavailable'
 }
 
 export interface NtfyUser {
@@ -69,9 +86,17 @@ export interface Capability {
   manual: string | null
 }
 
+/** 本機登錄的主題。未填的欄位是空字串或空陣列；帳號只是預期用途，不代表實際授權。 */
 export interface TopicNote {
   name: string
   description: string
+  serviceName: string
+  category: string
+  tags: string[]
+  environment: string
+  importance: keyof typeof importances
+  publishers: string[]
+  subscribers: string[]
 }
 
 /** 各種失敗的下一步。原因由後端說明，這裡只補上管理員可以做什麼。 */
@@ -101,6 +126,9 @@ export const permissions: Record<string, string> = {
   'deny-all': '拒絕',
 }
 
+/** 主題重要度，依此順序顯示。 */
+export const importances = { '': '未指定', low: '低', normal: '一般', high: '高' }
+
 const roles: Record<string, string> = { admin: '管理員', user: '一般帳號' }
 
 /** 上游新增的權限種類直接顯示原文，不猜測意思。 */
@@ -110,11 +138,20 @@ export const describePermission = (permission: string) => permissions[permission
 export const describeRole = (role: string) => roles[role] ?? role
 
 const clock = new Intl.DateTimeFormat('zh-TW', {
-  timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  timeZone: 'Asia/Taipei', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZoneName: 'shortOffset',
 })
 
-/** 固定以台北時間顯示，不受瀏覽器所在時區影響。 */
+/** 含時區的完整時間。固定以台北時間顯示，不受瀏覽器所在時區影響。 */
 export const formatTime = (time: string) => clock.format(new Date(time))
+
+/** 以本機時鐘換算經過多久，捨去不滿的單位。時間晚於本機時鐘時代表兩邊沒有對時，改列完整時間。 */
+export function formatElapsed(time: string, now: number) {
+  const minutes = Math.floor((now - Date.parse(time)) / 60_000)
+  if (minutes < -1) return formatTime(time)
+  if (minutes < 1) return '不到 1 分鐘前'
+  if (minutes < 60) return `${minutes} 分鐘前`
+  return minutes < 1440 ? `${Math.floor(minutes / 60)} 小時前` : `${Math.floor(minutes / 1440)} 天前`
+}
 
 const calendar = new Intl.DateTimeFormat('zh-TW', {
   timeZone: 'Asia/Taipei', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',

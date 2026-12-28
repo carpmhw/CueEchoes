@@ -203,7 +203,41 @@ test('只用鍵盤換發，人工驗證後另行確認才撤銷舊的', async ({
   expect(ntfy.tokens.map((token) => token.label)).toEqual(['', 'grafana-new'])
 })
 
-test('換發中途離開後不會撤銷，也找不到明文', async ({ page, ntfy }) => {
+test('換發已送出但回應前離頁，返回時提示核對且不重送', async ({ page, ntfy }, info) => {
+  ntfy.tokens = [old]
+  await page.goto('/accounts/ups/tokens')
+  await page.getByRole('button', { name: /^換發 grafana tk/ }).click()
+  await page.getByLabel('用途').fill('pending-new')
+  await page.getByRole('radio', { name: '不到期' }).check()
+  let sent!: () => void
+  const created = new Promise<void>(resolve => { sent = resolve })
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/users/ups/tokens', async route => {
+    const response = await route.fetch()
+    sent()
+    await gate
+    await route.fulfill({ response })
+  }, { times: 1 })
+  await page.evaluate(() => window.addEventListener('pageshow', event => {
+    document.documentElement.dataset.restored = String(event.persisted)
+  }))
+  await page.getByRole('dialog').getByRole('button', { name: '建立 Token' }).click()
+  await created
+  await page.goto('/accounts')
+  release()
+  await page.goBack()
+  const restored = await page.locator('html').getAttribute('data-restored')
+  info.annotations.push({ type: '往返快取', description: restored === 'true' ? '命中' : '未命中' })
+  await expect(page.getByText(/建立途中離頁|換發已停止/).first()).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(guide(page)).toHaveCount(0)
+  const visible = await page.evaluate(() => document.documentElement.outerHTML + JSON.stringify([localStorage, sessionStorage, history.state]))
+  expect(visible.includes(ntfy.tokens.at(-1)!.token)).toBe(false)
+  expect(ntfy.writes).toEqual(['POST /v1/users/tokens'])
+})
+
+test('換發中途離開後不會撤銷，也找不到明文', async ({ page, ntfy }, info) => {
   ntfy.tokens = [old]
   await page.goto('/accounts/ups/tokens')
   await createReplacement(page)
@@ -216,9 +250,16 @@ test('換發中途離開後不會撤銷，也找不到明文', async ({ page, nt
   await createReplacement(page)
   await page.getByRole('button', { name: '我已保存，關閉' }).click()
   await expect(guide(page)).toBeVisible()
+  await page.evaluate(() => window.addEventListener('pageshow', event => {
+    document.documentElement.dataset.restored = String(event.persisted)
+  }))
   await page.goto('/accounts')
   await page.goBack()
   await expect(page.getByRole('button', { name: /^撤銷 grafana tk/ })).toBeVisible()
+  const restored = await page.locator('html').getAttribute('data-restored')
+  info.annotations.push({ type: '往返快取', description: restored === 'true' ? '命中' : '未命中' })
+  const visible = await page.evaluate(() => document.documentElement.outerHTML + JSON.stringify([localStorage, sessionStorage, history.state]))
+  for (const item of ntfy.tokens.slice(1)) expect(visible.includes(item.token)).toBe(false)
   await expect(guide(page)).toBeHidden()
   expect(ntfy.writes).toEqual(['POST /v1/users/tokens', 'POST /v1/users/tokens'])
 })
@@ -249,4 +290,53 @@ test('放大文字後盤點與換發引導沒有橫向捲動', async ({ page, nt
   await page.getByRole('button', { name: '我已保存，關閉' }).click()
   await expect(guide(page)).toBeVisible()
   expect(await overflow()).toBeLessThanOrEqual(0)
+})
+
+test('重新盤點前可取消，捨棄後即使失聯也不恢復草稿', async ({ page, ntfy, consoleErrors }) => {
+  ntfy.tokens = [old]
+  await page.goto('/tokens')
+  const edit = page.getByRole('button', { name: /^編輯備註：ups grafana/ })
+  await edit.click()
+  const note = page.locator('#token-note')
+  await note.fill('local-draft')
+  const refresh = page.getByRole('button', { name: '重新整理' })
+  const requests: string[] = []
+  page.on('request', req => requests.push(req.method()))
+  await refresh.click()
+  await page.getByRole('button', { name: '繼續編輯' }).click({ timeout: 3000 })
+  await expect(note).toBeFocused()
+  await expect(note).toHaveValue('local-draft')
+  expect(requests).toEqual([])
+  await page.route('**/api/tokens', route => route.fulfill({ status: 503 }), { times: 1 })
+  await refresh.click()
+  await page.getByRole('button', { name: '捨棄修改' }).click()
+  await expect(page.getByRole('alert')).toContainText('503')
+  await expect(note).toHaveCount(0)
+  await edit.click()
+  await expect(note).not.toHaveValue('local-draft')
+  expect(requests).toEqual(['GET'])
+  expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('503')])
+})
+
+test('未儲存的備註與 Token 表單離開前先確認，離頁後找不到草稿', async ({ page, ntfy }) => {
+  ntfy.tokens = [old]
+  await page.goto('/tokens')
+  await page.getByRole('button', { name: /^編輯備註：ups grafana/ }).click()
+  await page.getByLabel('備註', { exact: true }).fill('draft-note')
+  await page.getByRole('link', { name: 'ups', exact: true }).click()
+  await page.getByRole('button', { name: '繼續編輯' }).click()
+  await expect(page.getByLabel('備註', { exact: true })).toBeFocused()
+  await page.getByRole('link', { name: 'ups', exact: true }).click()
+  await page.getByRole('button', { name: '捨棄修改' }).click()
+  await expect(page.getByRole('heading', { name: '「ups」的 Token' })).toBeFocused()
+
+  await page.getByRole('button', { name: '建立 Token' }).click()
+  await page.getByLabel('用途').fill('draft-label')
+  await page.goBack({ waitUntil: 'commit' }).catch(() => {})
+  await page.getByRole('button', { name: '捨棄修改' }).click()
+  await expect(page).toHaveURL('/tokens')
+  await expect(page.locator('dialog[open]')).toHaveCount(0)
+  const kept = await page.evaluate(() => document.documentElement.outerHTML + JSON.stringify([{ ...localStorage }, { ...sessionStorage }, history.state]))
+  expect(kept).not.toMatch(/draft-(note|label)/)
+  expect(ntfy.writes).toEqual([])
 })

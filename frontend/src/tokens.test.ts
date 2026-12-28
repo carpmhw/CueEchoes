@@ -37,6 +37,29 @@ async function create(app: VueWrapper, server: ReturnType<typeof useFakeServer>,
   await submit(app)
 }
 
+test('備註儲存期間唯讀且不重送或重新盤點', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const { app } = await open('/tokens')
+  await press(app, '編輯備註：ups nas-backup tk_…wxyz')
+  const input = app.get<HTMLInputElement>('#token-note')
+  await input.setValue(' A ')
+  let release = () => {}
+  server.hold = new Promise(resolve => { release = resolve })
+  server.holdPath = `${path}/aa11/note`
+  const form = app.get('[data-token] form')
+  await form.trigger('submit')
+  expect(input.element.readOnly).toBe(true)
+  await form.trigger('submit')
+  await press(app, '重新整理')
+  expect(server.calls.filter(call => call === 'GET /api/tokens')).toHaveLength(1)
+  release()
+  await settle()
+  expect(server.changes).toHaveLength(1)
+  expect(app.text()).toContain('備註：A')
+  await press(app, '重新整理')
+  expect(app.text()).toContain('備註：A')
+})
+
 test('從帳號頁進入，管理員帳號沒有入口', async () => {
   useFakeServer({ authenticated: true })
   const { app, router } = await open('/accounts')
@@ -51,7 +74,7 @@ test('從帳號頁進入，管理員帳號沒有入口', async () => {
 
 test('清單顯示遮罩、到期與最近使用，並列出停用的操作與人工步驟', async () => {
   const { app } = await openTokens()
-  const rows = app.findAll('main li').map((row) => row.text().replace(/\s+/g, ' '))
+  const rows = app.findAll('main ul li').map((row) => row.text().replace(/\s+/g, ' '))
 
   expect(rows[0]).toMatch(/nas-backup ?tk_…wxyz ?不到期 ?最近使用：2026\/12\/24 09:00/)
   expect(rows[1]).toMatch(/沒有填寫用途 ?tk_…1234 ?2027\/3\/1 08:00 到期 ?最近使用：沒有紀錄/)
@@ -64,7 +87,7 @@ test('已經到期的 Token 會標明', async () => {
   server.content[path].tokens.lastValue![1]!.expiresAt = '2020-01-01T00:00:00Z'
   const { app } = await open('/accounts/ups/tokens')
 
-  expect(app.findAll('main li')[1]!.text()).toMatch(/已在 2020\/1\/1\s08:00 到期/)
+  expect(app.findAll('main ul li')[1]!.text()).toMatch(/已在 2020\/1\/1\s08:00 到期/)
 })
 
 test('明文只顯示到關閉為止，之後畫面與瀏覽器儲存都找不到', async () => {
@@ -194,7 +217,7 @@ test('設定檔維護的帳號只能查看', async () => {
   server.content[path].user!.provisioned = true
   const { app } = await open('/accounts/ups/tokens')
 
-  expect(app.findAll('main button').map((button) => button.text())).toEqual(['重新整理'])
+  expect(app.findAll('main button').map((button) => button.text())).toEqual(['重新整理', '改看相對時間'])
   expect(app.get('main').text()).toContain('請修改設定檔')
 })
 
@@ -387,6 +410,65 @@ describe('換發', () => {
     expect(deletions(server)).toEqual([])
   })
 
+  test.each([0, 1000])('舊 Token 距到期 %i 毫秒，切換期間不宣稱有效', async remaining => {
+    const server = useFakeServer({ authenticated: true })
+    server.content[path].tokens.lastValue![0]!.expiresAt = '2026-12-01T00:00:00Z'
+    const expiry = Date.parse('2026-12-01T00:00:00Z')
+    vi.setSystemTime(expiry - remaining)
+    try {
+      const { app } = await open('/accounts/ups/tokens')
+      await press(app, rotate)
+      expect(app.get('dialog').text()).toContain(remaining ? '將於' : '已到期')
+      await press(app, '取消')
+      await replace(app, server)
+      vi.setSystemTime(expiry + 1000)
+      await press(app, '我已保存，關閉')
+      expect(guide(app).text()).toContain('到期')
+      expect(guide(app).text()).not.toMatch(/繼續有效|仍然有效/)
+      expect(deletions(server)).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test.each(['卸載', '失效'])('換發回應晚於%s不會重新顯示明文', async reason => {
+    const { app, server, router } = await openTokens()
+    let release = () => {}
+    server.hold = new Promise(resolve => { release = resolve })
+    server.holdPath = path
+    await replace(app, server)
+    if (reason === '失效') server.authenticated = false
+    await router.push('/accounts')
+    await settle()
+    release()
+    await settle()
+    expect(router.currentRoute.value.path).toBe(reason === '失效' ? '/login' : '/accounts')
+    if (reason === '卸載') {
+      await router.push('/accounts/ups/tokens')
+      await settle()
+      expect(app.text()).toContain('建立途中離頁')
+    }
+    expect(app.html().includes(secret)).toBe(false)
+    expect(deletions(server)).toEqual([])
+  })
+
+  test.each(['建立', '換發'])('%s在離頁後才回應時不得再次顯示明文', async kind => {
+    const { app, server } = await openTokens()
+    let release = () => {}
+    server.hold = new Promise(resolve => { release = resolve })
+    server.holdPath = path
+    if (kind === '建立') await create(app, server)
+    else await replace(app, server)
+    window.dispatchEvent(new Event('pagehide'))
+    release()
+    await settle()
+    expect(app.find('dialog').exists()).toBe(false)
+    expect(app.html().includes(secret)).toBe(false)
+    expect(app.text()).toContain('核對清單')
+    expect(guide(app).exists()).toBe(false)
+    expect(server.changes.map(change => change.call)).toEqual([`POST ${path}`])
+  })
+
   test.each(['保存明文前', '等待驗證時'])('%s離開網頁，還原後不會繼續引導', async (moment) => {
     const { app, server } = moment === '等待驗證時' ? await reachSwitch() : await openTokens()
     if (moment === '保存明文前') await replace(app, server)
@@ -448,7 +530,7 @@ describe('換發', () => {
     const { app, server } = await reachSwitch()
     await press(app, '撤銷  tk_…1234')
     expect(guide(app).exists()).toBe(false)
-    expect(app.get('main').text()).toContain('可能有兩枚有效的 Token')
+    expect(app.get('main').text()).toContain('請核對清單與到期時間')
     await submit(app)
     expect(deletions(server)).toEqual([{ call: `DELETE ${path}/bb22`, body: undefined }])
   })

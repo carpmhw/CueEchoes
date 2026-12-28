@@ -7,6 +7,9 @@ services:
     image: ${CUEECHOES_IMAGE:-cueechoes:local}
     build:
       context: ..
+      args:
+        # 建置時在命令列指定，見 README.md。不要寫在 .env，升級後會留下舊的版本。
+        CUEECHOES_VERSION: ${CUEECHOES_VERSION:-}
     # .env 的內容也會成為後台設定，例如 Writes__CreateUser。
     env_file:
       - path: ${CUEECHOES_ENV_FILE:-.env}

@@ -1,4 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- 保留組件版本資訊，另以中繼資料區分明確指定的 1.0.0 與 SDK 預設值。 -->
+  <PropertyGroup Condition="'$(CueEchoesVersion)' != ''">
+    <InformationalVersion>$(CueEchoesVersion)</InformationalVersion>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(CueEchoesVersion)' != ''">
+    <AssemblyMetadata Include="CueEchoesVersion" Value="$(CueEchoesVersion)" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.16" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" PrivateAssets="all" />

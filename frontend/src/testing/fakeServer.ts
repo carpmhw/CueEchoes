@@ -1,5 +1,5 @@
 import { vi } from 'vitest'
-import type { AccessList, Capability, NtfyToken, NtfyUser, Reading, Status, TopicNote } from '@/ntfy'
+import type { AccessList, Capability, Dashboard, NtfyToken, NtfyUser, Reading, Status, TopicNote } from '@/ntfy'
 import type { TokenInventory } from '@/tokenInventory'
 
 const at = '2026-12-25T06:03:00Z'
@@ -7,10 +7,22 @@ const at = '2026-12-25T06:03:00Z'
 /** 剛成功取得的資料。 */
 export const fresh = <T>(value: T): Reading<T> => ({ state: 'ok', reason: null, lastValue: value, lastSuccessAt: at })
 
+/** 主題登錄，未指定的欄位和後台一樣是空字串或空陣列。 */
+export const topicNote = (name: string, description: string, more: Partial<TopicNote> = {}): TopicNote =>
+  ({ name, description, serviceName: '', category: '', tags: [], environment: '', importance: '', publishers: [], subscribers: [], ...more })
+
 /** 正常連線時各端點的內容，測試再改壞其中一項。 */
 function healthy() {
   return {
     '/api/session/security': { lastSuccessfulLoginAt: at as string | null },
+    '/api/dashboard': {
+      observedAt: at, topicCount: 1, unresolvedCount: 51, failed24h: 2,
+      recent: [
+        { action: 'users.create', startedAt: '2026-12-25T06:02:00Z', outcome: 'unknown', trackingId: 'ABC123' },
+        { action: 'acl.set', startedAt: '2026-12-25T05:00:00Z', outcome: 'succeeded', trackingId: 'DEF456' },
+      ],
+      appVersion: '1.0.0+0123abc', certificateExpiresAt: '2027-06-01T00:00:00Z', certificateState: 'available',
+    } as Dashboard,
     '/api/status': {
       observedAt: at, upstream: 'http://ntfy', manageable: true,
       health: fresh(true), version: fresh('2.39.0'), users: fresh(3), rules: fresh(3),
@@ -56,7 +68,7 @@ function healthy() {
     '/api/test-notifications': { topics: ['lab-alerts', 'lab-home'], disabledReason: null as string | null },
     '/api/audit?unresolved=false': { entries: [] as unknown[], next: null as number | null, retentionDays: 90 },
     '/api/audit?unresolved=true': { entries: [] as unknown[], next: null as number | null, retentionDays: 90 },
-    '/api/topics': [{ name: 'todo', description: '待辦提醒' }] as TopicNote[],
+    '/api/topics': [topicNote('todo', '待辦提醒')],
   }
 }
 
@@ -78,12 +90,16 @@ export function useFakeServer({ authenticated = false } = {}) {
     /** 尚未完成的請求；指定 holdPath 時只影響該路徑，登入狀態不受影響。 */
     hold: undefined as Promise<void> | undefined,
     holdPath: '',
+    /** 只有這個路徑由前方的代理回報逾時，其他請求照常。 */
+    failPath: '',
     /** 變更與測試通知的回應；函式可以直接丟出例外來模擬斷線。 */
     reply: (): Response => Response.json({ outcome: 'succeeded', trackingId: 'ABC123', message: '變更已生效，並已重新讀取確認。', auditSaved: true, secret: null }),
     /** 收到的變更內容。 */
     changes: [] as { call: string; body: unknown }[],
     /** 儲存主題說明時失敗。 */
     rejectSave: false,
+    /** 主題內容不符規則時後台的說明。 */
+    rejectTopic: '',
     topicsUnavailable: false,
     /** 拒絕儲存 Token 備註的回應；函式可以直接丟出例外來模擬斷線。 */
     rejectNote: undefined as (() => Response) | undefined,
@@ -131,12 +147,24 @@ export function useFakeServer({ authenticated = false } = {}) {
         observedAt: server.content['/api/status'].observedAt, upstreamVersion: server.content['/api/status'].version }
       : server.content[path as keyof typeof server.content] ?? { ok: true }
     if (server.holdPath ? path === server.holdPath : true) await server.hold
+    if (path === server.failPath) return problem(504)
     if (path === '/api/topics' && server.topicsUnavailable) return problem(503)
     if (path.startsWith('/api/topics/')) {
-      if (init.method === 'PUT' && server.rejectSave) return problem(500)
+      const write = init.method === 'PUT' || init.method === 'POST'
+      if (write && server.rejectSave) return problem(500)
+      if (write && server.rejectTopic) return Response.json({ code: 'invalid-topic', title: server.rejectTopic }, { status: 400 })
       const name = decodeURIComponent(path.slice('/api/topics/'.length))
+      const old = server.content['/api/topics'].find((topic) => topic.name === name)
+      if (old && init.method === 'POST') return Response.json({ code: 'topic-exists', title: '主題已經登錄過，請重新整理清單後再編輯。' }, { status: 409 })
       server.content['/api/topics'] = server.content['/api/topics'].filter((topic) => topic.name !== name)
-      if (init.method === 'PUT') server.content['/api/topics'].push({ name, ...JSON.parse(init.body as string) })
+      if (write) {
+        const body = JSON.parse(init.body as string) as Partial<TopicNote>
+        server.changes.push({ call, body })
+        // 省略或 null 的欄位保留舊值，因此漏送欄位的復原會在測試中遺失資料。
+        const sent = Object.fromEntries(Object.entries(body).filter(([, value]) => value !== null))
+        server.content['/api/topics'].push({ ...old ?? topicNote(name, ''), ...sent, name })
+        if (init.method === 'POST') return new Response(null, { status: 201 })
+      }
       return new Response(null, { status: 204 })
     }
     const noted = /^\/api\/users\/([^/]+)\/tokens\/([^/]+)\/note$/.exec(path)

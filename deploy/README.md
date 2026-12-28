@@ -13,7 +13,7 @@
 
 ## 安裝
 
-需要以 root 執行的 Docker Engine 28 以上與 Compose 2.33.1 以上。
+需要以 root 執行的 Docker Engine 28 以上與 Compose 2.33.1 以上。發佈的映像只支援 `linux/amd64`，其他平台請[從原始碼建置](#從原始碼建置)。
 
 **1. 準備設定**
 
@@ -47,10 +47,16 @@ chmod 0644 secrets/cueechoes/*
 **3. 啟動**
 
 ```bash
-docker compose build
-docker compose up -d --wait
+docker compose pull
+docker compose up -d --no-build --wait
 docker compose logs cueechoes     # 看到「管理員已建立」後，保存密碼並刪除檔案
 rm secrets/cueechoes/admin-password
+```
+
+拉取時出現 `denied` 或 `unauthorized`，代表映像沒有公開。向映像的管理者取得權限，再以只有 `read:packages` 權限的 GitHub classic token 登入：
+
+```bash
+docker login ghcr.io -u <GitHub 帳號>     # 在提示中貼上 token，不要寫在指令裡
 ```
 
 **4. 登入**
@@ -103,6 +109,12 @@ CUEECHOES_ALLOWED_SOURCES=192.168.1.0/24,100.64.0.0/10
 > - Docker 發布的埠不受 `ufw` 的一般規則限制。需要以防火牆阻擋時，依 [Docker 的說明](https://docs.docker.com/engine/network/packet-filtering-firewalls/)設定 `DOCKER-USER`。
 > - 不要綁定 IPv6 位址，也不要使用 rootless Docker。兩者可能讓所有連線看起來都來自內網，來源限制與登入限流會失效。
 > - 從這台主機本身連線時，來源可能顯示為容器閘道。縮小來源範圍後仍要在本機使用時，加入 `172.31.88.1/32`。
+
+### Nginx 日誌與套用方式
+
+同機和遠端範例都在 HTTP、HTTPS 專用 `server` 將 `error_log` 導向 `/dev/null`。原生錯誤行可能含完整查詢與來源頁，無法用 `log_format` 遮罩。這會捨棄該站的連線與 TLS 錯誤細節，保留全域啟動診斷。存取日誌可依時間、方法、不含參數的路徑、回應狀態與 `upstream` 狀態查找 502；再核對後台是否啟動、位址及信任的憑證。
+
+更新時備份原設定，依部署方式套用對應範例的 `log_format` 及兩個 `server` 的日誌設定，保留自己的網域、憑證與來源限制。確認上層代理、其他日誌及收集器也不記錄原始網址、來源頁或回應內容。在 Nginx 所在主機或容器執行 `nginx -t`，通過後執行 `nginx -s reload`。用假條件查詢及下載操作紀錄，核對存取、錯誤與容器日誌均無假條件。
 
 ### 其他主機的 Nginx
 
@@ -172,6 +184,15 @@ docker compose exec ntfy ntfy token add --label=cueechoes-test cueechoes-receive
 | 管理員密碼 | 在「設定」輸入現用密碼、新密碼及確認。成功後所有裝置均須重新登入。忘記密碼時依下節復原 |
 | Data Protection 金鑰 | 自動輪替。懷疑外洩時停止後台、清空金鑰卷再啟動，自簽憑證也會重新產生 |
 
+總覽的「後台憑證檔」依連線方式顯示。只由 Nginx 提供 TLS、後台沒有套用 `compose.https.yaml` 時，顯示「由代理提供」。套用時只讀取 `CUEECHOES_TLS_CERTIFICATE` 指定的公開憑證，沒有指定時是金鑰卷的自簽憑證，不讀取私鑰，也不檢查連線。它不代表瀏覽器看到的憑證：
+
+- 剛更換檔案時，後台可能還在使用舊憑證。
+- 經由 Nginx 使用時，瀏覽器看到的是 Nginx 的憑證，要在 Nginx 主機查核：
+
+  ```bash
+  openssl x509 -noout -enddate -in <Nginx 的憑證檔>
+  ```
+
 ## 忘記管理員密碼
 
 只有能在部署主機操作本機 Docker 及資料卷的人能復原。限制這些權限與備份的存取。請使用已正常啟動並完成資料庫升級的版本，在 `deploy/` 的互動終端依序執行。腳本依停止容器的 `Database__Path` 選取 `/data` 卷內的資料庫。保留停止的容器，不要執行 `down`、刪庫或清除資料卷。初始化檔無法覆寫既有帳號。
@@ -197,13 +218,19 @@ docker compose up -d --wait cueechoes
 
 | 檔案 | 內容 |
 |---|---|
-| `data.tar` | 管理員帳號、操作紀錄、主題用途、Token 備註 |
+| `data.tar` | 管理員帳號、操作紀錄、主題目錄（含帳號註記）、Token 備註 |
 | `keys.tar` | Data Protection 金鑰、自簽憑證與私鑰 |
 | `env` | 當時的 `.env` |
 | `image`、`image-id` | 當時的映像標籤與 digest |
 | `SHA256SUMS` | 內容檢查碼 |
 
 - 憑證檔不在備份內，請另外保管。
+- 備份存在主機，後台讀不到，總覽因此不顯示備份時間。在主機進入備份目錄，核對日期與內容：
+
+  ```bash
+  ls -l && sha256sum -c SHA256SUMS
+  ```
+
 - 映像只留在這台主機的 `cueechoes:backup-*` 標籤。要在其他主機回復時，用 `docker save` 一併保存。
 - 刪除舊備份時，一併以 `docker image rm` 刪除對應的標籤。
 - ntfy 的資料要另外備份。
@@ -215,11 +242,35 @@ docker compose up -d --wait cueechoes
 ```bash
 ./data.sh backup ~/cueechoes-before-upgrade --keep-stopped
 git pull
-docker compose build
-docker compose up -d --wait
+docker compose pull
+docker compose up -d --no-build --wait
 ```
 
-確認可以登入、總覽正常，而且操作紀錄還在。
+不要省略 `--no-build`，否則找不到映像時可能改在主機建置。已[固定版本](#固定版本)時，備份後先把 `.env` 的標籤改成新版本。
+
+原本在主機建置的部署，備份後先把 `.env` 的 `CUEECHOES_IMAGE` 改成 `ghcr.io/carpmhw/cueechoes:latest`，再執行 `docker compose pull`。
+
+確認可以登入、總覽的「後台版本」是預期的提交代號，而且操作紀錄還在。合併到 `main` 後要等發佈工作完成，`latest` 才會更新。
+
+### 固定版本
+
+總覽的「後台版本」加上 `sha-` 就是映像的標籤，例如 `1a2b3c4` 對應 `sha-1a2b3c4`。備份後修改 `.env`，之後拉取與重新啟動都會維持這個版本：
+
+```text
+CUEECHOES_IMAGE=ghcr.io/carpmhw/cueechoes:sha-1a2b3c4
+```
+
+請使用標籤，不要使用 `@sha256:` 開頭的 digest，否則[回復](#升級失敗時回復)時無法恢復映像名稱。舊版可能無法讀取新版的資料，要退回舊版時請從備份回復，不要只改標籤。
+
+### 從原始碼建置
+
+把 `.env` 的 `CUEECHOES_IMAGE` 改成 `cueechoes:local`，安裝與升級時以下列指令取代 `docker compose pull`：
+
+```bash
+CUEECHOES_VERSION=$(git describe --tags --always --dirty) docker compose build
+```
+
+`CUEECHOES_VERSION` 會寫入映像，顯示在總覽的「後台版本」：有標籤時是標籤，否則是提交代號，結尾的 `-dirty` 代表含有未提交的修改。明確指定 `1.0.0` 或 `v1.0.0` 都會原樣顯示。省略或留空時仍可建置，總覽會顯示「無法辨識」，可用 `docker compose images` 對照建置紀錄查核映像。
 
 ## 升級失敗時回復
 
@@ -236,6 +287,8 @@ docker compose up -d --wait
 3. 執行腳本列出的 `docker tag` 與 `docker compose up`，恢復原本的映像名稱與修改設定。不要把 `CUEECHOES_IMAGE` 改成 `cueechoes:backup-*`，下次建置會覆寫這份備份的映像。
 
 執行第 3 步之前，其他 `docker compose up` 會換回升級失敗的映像，也會解除唯讀。
+
+使用 `latest` 時，第 3 步只把這台主機的 `latest` 改回舊版。修正版發佈前不要執行 `docker compose pull`，否則會再次取得升級失敗的版本；也可以改為[固定版本](#固定版本)，使用前一版的標籤。
 
 `replaced-*` 也是完整的備份。回復錯了可以再執行 `./data.sh restore <replaced-* 目錄>` 找回。回復中途失敗時，排除原因後重新執行相同的指令。
 

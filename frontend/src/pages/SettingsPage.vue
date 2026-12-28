@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label'
 import { useFetched } from '@/fetched'
 import { changePassword, request } from '@/session'
 import { theme } from '@/theme'
+import { useUnsaved } from '@/workspace'
 
 const systemDark = usePreferredDark()
 const { data, problem } = useFetched(() => request<{ lastSuccessfulLoginAt: string | null }>('GET', '/api/session/security'))
@@ -21,6 +22,8 @@ const confirmation = ref('')
 const pending = ref(false)
 const error = ref('')
 const trackingId = ref('')
+// 密碼管理員會自行帶入現用密碼，那不是使用者的修改，因此只看新密碼。
+useUnsaved(() => !pending.value && (password.value || confirmation.value) !== '', () => form.value)
 const invalid = ref('')
 
 /** 確認值只在本頁比對；連線中斷時可能已提交，不自動重試。 */

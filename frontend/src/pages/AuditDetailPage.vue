@@ -4,11 +4,14 @@ import { useRoute } from 'vue-router'
 import { ApiError, describeError } from '@/api'
 import { Button } from '@/components/ui/button'
 import { actions, decisions, outcomeLabel, type AuditEntry } from '@/audit'
+import CopyButton from '@/components/CopyButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { useFetched } from '@/fetched'
 import { describePermission } from '@/ntfy'
 import { request } from '@/session'
+import { useTime } from '@/workspace'
 
+const showTime = useTime()
 const route = useRoute()
 const clock = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', dateStyle: 'medium', timeStyle: 'medium' })
 /** 過期事件不再顯示舊資料，仍保留回到原查詢的路徑。 */
@@ -20,7 +23,7 @@ async function detail() {
     throw error
   }
 }
-const { data: entry, pending, reload, problem } = useFetched(detail)
+const { data: entry, pending, readAt, reload, problem } = useFetched(detail)
 const dialog = useTemplateRef('confirmation')
 const decision = ref<keyof typeof decisions>('applied')
 const saving = ref(false)
@@ -60,8 +63,7 @@ watch(() => route.params.id, () => {
 </script>
 
 <template>
-  <PageHeader title="操作詳情" :pending="pending" :problem="problem" @reload="reload" />
-  <RouterLink :to="{ path: '/audit', query: route.query }" class="text-primary underline">返回操作紀錄</RouterLink>
+  <PageHeader title="操作詳情" :pending="pending" :problem="problem" :time="entry ? `讀取時間 ${showTime(readAt)}` : undefined" @reload="reload" />
   <p v-if="entry === null" role="alert">找不到這筆紀錄，可能已過期。</p>
   <section v-if="entry" class="mt-5 space-y-2 wrap-anywhere">
     <h2 class="text-xl font-bold">{{ actions[entry.action] ?? entry.action }}</h2>
@@ -69,7 +71,7 @@ watch(() => route.params.id, () => {
     <p v-if="entry.topic">主題：{{ entry.topic }} <span v-if="entry.permission">{{ describePermission(entry.permission) }}</span></p>
     <p v-if="entry.token">Token 摘要：{{ entry.token }}</p>
     <p>操作者：{{ entry.actor }}</p>
-    <p>追蹤碼：<span class="font-mono">{{ entry.trackingId }}</span></p>
+    <p>追蹤碼：<span class="font-mono">{{ entry.trackingId }}</span> <CopyButton label="追蹤碼" :text="entry.trackingId" /></p>
     <p>開始（台北）：{{ clock.format(new Date(entry.startedAt)) }}</p>
     <p>結束（台北）：{{ entry.completedAt ? clock.format(new Date(entry.completedAt)) : '尚無紀錄' }}</p>
     <p>原始結果：{{ outcomeLabel(entry) }}</p>

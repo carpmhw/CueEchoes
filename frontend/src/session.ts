@@ -65,7 +65,11 @@ export async function request<T>(method: string, path: string, body?: unknown, a
   try {
     return attachment ? await send<T>(method, path, '', body, attachment) : await sendWithToken<T>(method, path, body)
   } catch (error) {
-    if (error instanceof ApiError && error.status === 401) Object.assign(session, { authenticated: false, expired: true })
+    if (error instanceof ApiError && error.status === 401) {
+      // 登入端點驗證匿名身分，不能沿用已撤銷工作階段的權杖。
+      antiforgeryToken = ''
+      Object.assign(session, { authenticated: false, expired: true })
+    }
     throw error
   }
 }

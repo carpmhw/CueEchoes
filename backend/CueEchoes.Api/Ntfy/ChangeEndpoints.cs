@@ -142,7 +142,7 @@ public static partial class ChangeEndpoints
 
     // 名為 . 或 .. 的帳號放進網址會被當成目錄而消失，建立後就無法再從後台管理。
     [GeneratedRegex(@"\A(?!\.{1,2}\z)[-_.+@A-Za-z0-9]{1,64}\z")]
-    private static partial Regex UsernamePattern();
+    internal static partial Regex UsernamePattern();
 
     [GeneratedRegex(@"\A[-_A-Za-z0-9]{1,64}\z")]
     internal static partial Regex TopicPattern();
