@@ -1,0 +1,86 @@
+# 以 Portainer 部署時，將整份內容貼到 Stack 的 Web editor，步驟見同目錄的 README.md。
+# 內容相當於 deploy/compose.yaml 加 compose.https.yaml，只有映像來源、環境變數檔與存放位置不同。
+# 修改時兩邊須一起調整，部署驗收會比對。
+services:
+  cueechoes:
+    image: ${CUEECHOES_IMAGE:?填入映像的完整名稱與版本，見指南}
+    # 由 Portainer 依畫面上的環境變數產生，內容也會成為後台設定，例如 Writes__CreateUser。
+    env_file: stack.env
+    environment:
+      Ntfy__Url: ${Ntfy__Url:?填入後台連到 ntfy 的位址，例如 http://ntfy}
+      Writes__ReadOnly: ${Writes__ReadOnly:-false}
+      # HTTP 只留給容器內的健康檢查，不發布到主機。
+      Kestrel__Endpoints__Http__Url: http://127.0.0.1:8080
+      Kestrel__Endpoints__Https__Url: https://0.0.0.0:8443
+      # 沒有指定自備憑證時，使用後台自動產生並保存在 keys 資料夾的自簽憑證。
+      Kestrel__Endpoints__Https__Certificate__Path: ${CUEECHOES_TLS_CERTIFICATE:-/keys/https/cueechoes.crt}
+      Kestrel__Endpoints__Https__Certificate__KeyPath: ${CUEECHOES_TLS_KEY:-/keys/https/cueechoes.key}
+      SelfSignedCertificate__Path: /keys/https/cueechoes.crt
+      SelfSignedCertificate__Names: ${CUEECHOES_ADDRESS:?填入瀏覽器連線用的主機 IP 或名稱，例如 192.168.1.10}
+      # 直接連線時不信任任何代理。
+      Proxy__TrustedSources__0: ${CUEECHOES_TRUSTED_PROXY:-}
+      Access__AllowedSources: ${CUEECHOES_ALLOWED_SOURCES:-private}
+      # 映像預設的埠由上面的端點取代，清空才不會出現覆寫的警告。
+      ASPNETCORE_HTTP_PORTS: ""
+    ports:
+      # 必須指定 IPv4 位址。省略時 Docker 也會監聽 IPv6，並把來源改成容器閘道，來源限制就會失效。
+      - "${CUEECHOES_BIND:?填入主機的 IPv4 位址，例如 192.168.1.10；0.0.0.0 代表所有網路介面}:${CUEECHOES_PORT:-8088}:8443"
+    volumes:
+      # 資料夾須先建立並由 UID 1654 擁有。路徑填錯時直接失敗，不讓 Docker 建立空資料夾，避免誤以為是全新安裝。
+      - type: bind
+        source: ${CUEECHOES_STORAGE:?填入存放資料的主機資料夾，例如 /srv/cueechoes}/data
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CUEECHOES_STORAGE}/keys
+        target: /keys
+        bind:
+          create_host_path: false
+      # 掛載整個資料夾，更換 Token 檔後不必重新啟動。
+      - type: bind
+        source: ${CUEECHOES_STORAGE}/secrets
+        target: /run/secrets
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      default:
+        # 同時接在多個網路時，主機埠固定經由這個網路進入，後台才能看到真實的來源位址。
+        gw_priority: 1
+      ntfy:
+    restart: unless-stopped
+    # 等待進行中的測試通知寫回結果。
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # 檢查後台與資料庫是否可用，不含 ntfy：ntfy 離線時仍要能登入診斷。
+      test: ["CMD", "wget", "-Y", "off", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      # 啟動期間密集探測，不必等滿一個週期才顯示正常。
+      start_period: 30s
+      start_interval: 2s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${CUEECHOES_SUBNET:-172.31.88.0/29}
+          gateway: ${CUEECHOES_GATEWAY:-172.31.88.1}
+  # ntfy 所在的既有網路。
+  ntfy:
+    external: true
+    name: ${NTFY_NETWORK:?填入 ntfy 所在的 Docker 網路名稱}

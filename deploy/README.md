@@ -2,6 +2,8 @@
 
 後台連到既有的 ntfy。新安裝按下方步驟即可直接使用 HTTPS，無須 Nginx、網域或自備 TLS 憑證。已有部署請直接看[升級](#升級)。除另有說明外，指令都在 CueEchoes 的 `deploy/` 執行。
 
+以 Portainer 管理容器、主機沒有儲存庫時，請改看 [Portainer 部署](portainer/README.md)。它有自己的 Compose 與維運指令，本手冊的 `data.sh` 與 `recover-admin.sh` 只適用於這裡的安裝方式。
+
 `.env` 只保留一行 `COMPOSE_FILE`。下表列出各模式的值，選用 Nginx 時請在啟動前替換範例設定。
 
 | 連線方式 | `COMPOSE_FILE` | 後台入口 |

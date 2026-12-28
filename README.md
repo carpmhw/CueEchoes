@@ -97,7 +97,7 @@ flowchart LR
 | `backend/` | ASP.NET Core API 與單元測試 |
 | `frontend/` | Vue 前端、單元測試與瀏覽器測試 |
 | `tests/contract/` | 對真實 ntfy 與部署檔的測試，全部使用臨時容器 |
-| `deploy/` | 後台與 ntfy 的 Compose、Nginx 與 Grafana Alloy 範例、備份腳本 |
+| `deploy/` | 後台與 ntfy 的 Compose、Portainer 設定、Nginx 與 Grafana Alloy 範例、備份腳本 |
 | `scripts/verify-lab.sh` | 完整驗收 |
 
 ## 部署
@@ -111,6 +111,8 @@ flowchart LR
 1. 依[安裝手冊](deploy/README.md#安裝)取得對應版本的部署檔，在 `deploy/` 將 `.env.example` 複製成 `.env`。
 2. 把 `CUEECHOES_BIND` 和 `CUEECHOES_ADDRESS` 都填成主機內網 IPv4，設定 ntfy 網路與位址，準備 ntfy 管理 Token。
 3. 拉取映像並啟動後，開啟 `https://<主機 IP>:8088`。先比對瀏覽器與主機日誌的 SHA-256 憑證指紋，確認一致再輸入日誌中的設定碼，建立管理員密碼。
+
+主機以 Portainer 管理容器時，改用 [Portainer 部署](deploy/portainer/README.md)：貼上一份 Compose 即可，不需要儲存庫。
 
 已有部署請[保留原 `.env` 升級](deploy/README.md#升級)。若要[切換連線方式](deploy/README.md#切換連線方式)，請另行操作。
 
