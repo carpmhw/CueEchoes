@@ -23,7 +23,7 @@ if [ -n "${CUEECHOES_LAB_IMAGE:-}" ]; then
         -v "$work:$work" "$CUEECHOES_LAB_IMAGE" --DataProtection:Path="$work/keys")
 else
     dotnet build --configuration Release --verbosity quiet
-    admin=(dotnet bin/Release/net10.0/CueEchoes.Api.dll --contentroot "$PWD")
+    admin=(dotnet bin/Release/net10.0/CueEchoes.Api.dll --contentroot "$PWD" --DataProtection:Path="$work/keys")
 fi
 
 writes=${E2E_WRITES:-true}

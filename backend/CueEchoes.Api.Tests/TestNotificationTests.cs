@@ -4,6 +4,13 @@ using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Microsoft.AspNetCore.Http;
+using CueEchoes.Api.Identity;
+using CueEchoes.Api.Ntfy;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace CueEchoes.Api.Tests;
 
@@ -301,6 +308,27 @@ public sealed class TestNotificationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task 更換收發檔案後不必等拒絕冷卻或重新啟動()
+    {
+        lab.WriteSecret("publisher", $"tk_{Guid.NewGuid():N}"[..32]);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(new { topic = Topics[0] })).StatusCode);
+        Assert.Empty(published);
+
+        lab.WriteSecret("publisher", PublisherToken);
+        lab.WriteSecret("subscriber", $"tk_{Guid.NewGuid():N}"[..32]);
+        var first = await SendAsync(Topics[0]);
+        Assert.Equal("accepted", (string?)first["published"]);
+        Assert.False((bool)first["received"]!);
+
+        lab.WriteSecret("subscriber", SubscriberToken);
+        var second = await SendAsync(Topics[0]);
+        Assert.True((bool)second["received"]!);
+        Assert.Equal(2, published.Count);
+        Assert.Equal("CueEchoes 測試通知", (string?)published[1]["title"]);
+        Assert.Equal($"測試碼 {second["trackingId"]}", (string?)published[1]["message"]);
+    }
+
+    [Fact]
     public async Task 被拒絕的測試憑證一分鐘內不再送出()
     {
         lab.WriteSecret("publisher", "tk_revoked0000000000000000000000");
@@ -383,6 +411,150 @@ public sealed class TestNotificationTests : IAsyncLifetime
 
         var response = await PostAsync(new { topic = "lab-alerts" });
         Assert.Equal(problem == "TestNotifications:Topics" ? HttpStatusCode.BadRequest : HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Empty(published);
+    }
+
+    [Fact]
+    public async Task 綁定資料表可升降級且不改動既有帳號或呼叫上游()
+    {
+        await using var db = await lab.Services.GetRequiredService<IDbContextFactory<AdminDbContext>>().CreateDbContextAsync();
+        var migrator = db.GetService<IMigrator>();
+        var admin = (await db.Users.SingleAsync()).Id;
+        await migrator.MigrateAsync("20261227110905_AddTopicCatalog");
+        Assert.Equal(0L, lab.Scalar("SELECT count(*) FROM sqlite_master WHERE name='NotificationSettings'"));
+        await migrator.MigrateAsync();
+        Assert.Equal(1L, lab.Scalar("SELECT count(*) FROM sqlite_master WHERE name='NotificationSettings'"));
+        Assert.Equal(admin, (await db.Users.AsNoTracking().SingleAsync()).Id);
+        Assert.Empty(ntfy.Requests);
+    }
+
+    [Fact]
+    public async Task 候選等待收件不鎖帳號且和基本試送共用配額()
+    {
+        lab.Settings["DataProtection:Path"] = Path.Combine(Path.GetDirectoryName(lab.DatabasePath)!, "keys");
+        lab.Settings["Writes:CreateUser"] = "true";
+        await SignInAsync();
+        var keys = lab.Services.GetRequiredService<IDataProtectionProvider>();
+        var origin = new Uri(ntfy.Url).GetLeftPart(UriPartial.Authority);
+        var job = new NotificationBinding
+        {
+            Id = Guid.NewGuid(), Origin = origin, Actor = "admin", RequestId = "pending", Fingerprint = "", State = "pending",
+            Topics = [new() { Topic = Topics[0] }],
+        };
+        foreach (var (role, user, value) in new[] { ("publisher", "probe-sender", PublisherToken), ("subscriber", "probe-receiver", SubscriberToken) })
+            job.Credentials.Add(new()
+            {
+                Role = role, Username = user, TokenId = NtfyToken.Identify(value),
+                ProtectedValue = keys.CreateProtector("CueEchoes.TestNotifications.v1", origin, role, user).Protect(value),
+            });
+        await using var db = await lab.Services.GetRequiredService<IDbContextFactory<AdminDbContext>>().CreateDbContextAsync();
+        db.NotificationBindings.Add(job);
+        db.NotificationSettings.Add(new() { Source = "files", Candidate = job.Id, Enabled = true });
+        await db.SaveChangesAsync();
+        overrides["/v1/users"] = context => context.Response.WriteAsync(context.Request.Method == "POST" ? """{"success":true}""" : """
+            [{"username":"probe-sender","role":"user","grants":[{"topic":"lab-alerts","permission":"write-only"}]},
+             {"username":"probe-receiver","role":"user","grants":[{"topic":"lab-alerts","permission":"read-only"}]},
+             {"username":"*","role":"anonymous","default_access":"deny-all"}]
+            """);
+        for (var i = 0; i < 4; i++) await SendAsync(Topics[0]);
+        var sent = new TaskCompletionSource<JsonNode>(TaskCreationOptions.RunContinuationsAsynchronously);
+        deliver = message => { sent.SetResult(message); return []; };
+        var path = $"/api/test-notifications/setup/{job.Id}";
+        var verify = browser.SendAsync("POST", path + "/verify", token, new { topic = Topics[0], revision = 0 });
+        await Task.WhenAny(verify, sent.Task).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(verify.IsCompleted);
+        var management = await browser.SendAsync("POST", "/api/users", token,
+            new { username = "separate", password = Guid.NewGuid().ToString("N") }).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(HttpStatusCode.OK, management.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await PostAsync(new { topic = Topics[0] })).StatusCode);
+        foreach (var (_, lines) in subscriptions) lines.Writer.TryWrite(Event(await sent.Task));
+        Assert.True((bool)(await ReadAsync(await verify))["received"]!);
+        Assert.Equal(5, published.Count);
+        Assert.Equal(HttpStatusCode.OK, (await browser.SendAsync("POST", path + "/cancel", token, new { revision = 1 })).StatusCode);
+        Assert.Equal("files", (string?)(await ReadAsync(await browser.SendAsync("GET", "/api/test-notifications/settings")))["source"]);
+    }
+
+    [Fact]
+    public async Task 本機綁定只用部署交集而且金鑰遺失或改站不回退()
+    {
+        lab.Settings["DataProtection:Path"] = Path.Combine(Path.GetDirectoryName(lab.DatabasePath)!, "keys");
+        await SignInAsync();
+        var keys = lab.Services.GetRequiredService<IDataProtectionProvider>();
+        var origin = new Uri(ntfy.Url).GetLeftPart(UriPartial.Authority);
+        var binding = new NotificationBinding
+        {
+            Id = Guid.NewGuid(), Origin = origin, Actor = "admin", RequestId = "seed", Fingerprint = "", State = "active",
+            Topics = [new() { Topic = Topics[0], VerifiedAt = lab.Time.GetUtcNow() }, new() { Topic = "outside", VerifiedAt = lab.Time.GetUtcNow() }],
+        };
+        foreach (var (role, user, value) in new[] { ("publisher", "probe-sender", PublisherToken), ("subscriber", "probe-receiver", SubscriberToken) })
+            binding.Credentials.Add(new BindingCredential
+            {
+                Role = role, Username = user, TokenId = NtfyToken.Identify(value),
+                ProtectedValue = keys.CreateProtector("CueEchoes.TestNotifications.v1", origin, role, user).Protect(value),
+            });
+        await using var db = await lab.Services.GetRequiredService<IDbContextFactory<AdminDbContext>>().CreateDbContextAsync();
+        db.NotificationBindings.Add(binding);
+        db.NotificationSettings.Add(new() { Source = "local", Active = binding.Id, Enabled = true });
+        await db.SaveChangesAsync();
+        Assert.Equal(Topics[0], (string?)Assert.Single((await GetViewAsync())["topics"]!.AsArray()));
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync(new { topic = "outside" })).StatusCode);
+        lab.WriteSecret("publisher", "");
+        Assert.True((bool)(await SendAsync(Topics[0]))["received"]!);
+        lab.WriteSecret("publisher", PublisherToken);
+        var sender = binding.Credentials.Single(c => c.Role == "publisher");
+        var saved = sender.ProtectedValue;
+        sender.ProtectedValue = binding.Credentials.Single(c => c.Role == "subscriber").ProtectedValue;
+        await db.SaveChangesAsync();
+        Assert.False((await PostAsync(new { topic = Topics[0] })).IsSuccessStatusCode);
+        sender.ProtectedValue = saved;
+        binding.Origin = "https://other.invalid";
+        await db.SaveChangesAsync();
+        Assert.False((await PostAsync(new { topic = Topics[0] })).IsSuccessStatusCode);
+        binding.Origin = origin;
+        await db.SaveChangesAsync();
+        lab.Settings["DataProtection:Path"] += "-new";
+        await SignInAsync();
+        Assert.False((await PostAsync(new { topic = Topics[0] })).IsSuccessStatusCode);
+        Assert.Single(published);
+        var settings = await ReadAsync(await browser.SendAsync("GET", "/api/test-notifications/settings"));
+        Assert.Equal("review", (string?)settings["state"]);
+        foreach (var content in new[] { lab.Log.Text, lab.ReadDatabase(), settings.ToJsonString() })
+            Assert.False(content.Contains(PublisherToken) || content.Contains(SubscriberToken), "發現未遮罩的測試憑證");
+    }
+
+    [Fact]
+    public async Task 升級保留檔案來源且主題依大小寫精確去重()
+    {
+        lab.Settings["TestNotifications:Topics:1"] = Topics[0];
+        lab.Settings["TestNotifications:Topics:2"] = "Lab-alerts";
+        await SignInAsync();
+        var settings = await ReadAsync(await browser.SendAsync("GET", "/api/test-notifications/settings"));
+        Assert.Equal("files", (string?)settings["source"]);
+        Assert.Equal(new[] { "lab-alerts", "Lab-alerts", "lab-ups" }, settings["topics"]!.AsArray().Select(t => (string)t!));
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync(new { topic = "LAB-ALERTS" })).StatusCode);
+        Assert.Empty(published);
+    }
+
+    [Theory]
+    [InlineData("none")]
+    [InlineData("readonly")]
+    [InlineData("closed")]
+    [InlineData("offline")]
+    [InlineData("version")]
+    public async Task 精靈未設定時不開放任意試送且列出限制(string mode)
+    {
+        for (var i = 0; i < Topics.Length; i++)
+            lab.Settings.Remove($"TestNotifications:Topics:{i}");
+        if (mode == "readonly") lab.Settings["Writes:ReadOnly"] = "true";
+        if (mode == "closed") lab.Settings["Writes:SendTest"] = "false";
+        if (mode == "offline") lab.Settings["Ntfy:Url"] = "";
+        if (mode == "version") overrides["/v1/version"] = c => c.Response.WriteAsync("""{"version":"2.40.0","commit":"052c966"}""");
+        await SignInAsync();
+        var settings = await ReadAsync(await browser.SendAsync("GET", "/api/test-notifications/settings"));
+        Assert.Equal("unset", (string?)settings["source"]);
+        Assert.Equal(mode == "none", (bool)settings["canVerify"]!);
+        Assert.NotNull(settings["restrictions"]!["tokens.others.create"]);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync(new { topic = Topics[0] })).StatusCode);
         Assert.Empty(published);
     }
 

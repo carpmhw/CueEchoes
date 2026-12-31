@@ -54,12 +54,12 @@ export async function startFakeNtfy() {
   }
 
   /** 建立時回傳明文，撤銷時依明文刪除。 */
-  function applyToken(call: string, { token, label, expires }: Token) {
+  function applyToken(call: string, { username, token, label, expires }: Token) {
     if (call.startsWith('DELETE')) {
       ntfy.tokens = ntfy.tokens.filter((item) => item.token !== token)
       return { success: true }
     }
-    const created = { username: 'ups', token: `tk_${randomBytes(15).toString('hex').slice(0, 29)}`, label, expires, last_access: Math.floor(Date.now() / 1000) }
+    const created = { username, token: `tk_${randomBytes(15).toString('hex').slice(0, 29)}`, label, expires, last_access: Math.floor(Date.now() / 1000) }
     ntfy.tokens = [...ntfy.tokens, created]
     return created
   }
@@ -94,7 +94,9 @@ export async function startFakeNtfy() {
     }
     const manager = request.headers.authorization === `Bearer ${process.env.E2E_TOKEN}`
     const content: Record<string, unknown> = {
-      '/v1/account': manager ? { username: 'boss', role: 'admin' } : { username: 'cueechoes-test', role: 'user' },
+      '/v1/account': manager ? { username: 'boss', role: 'admin' } : {
+        username: ntfy.tokens.find(t => `Bearer ${t.token}` === request.headers.authorization)?.username ?? 'cueechoes-test', role: 'user',
+      },
       '/v1/health': { healthy: ntfy.healthy },
       '/v1/version': { version: ntfy.version, commit: '052c966', date: '' },
       '/v1/users': ntfy.users,

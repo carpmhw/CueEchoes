@@ -222,7 +222,13 @@ docker compose exec -T cueechoes cat /keys/https/cueechoes.crt > cueechoes.crt
 
 在 `.env` 逐項開啟 `Writes__*`，例如 `Writes__CreateUser=true`。`Writes__ReadOnly=true` 會暫停 ntfy 寫入與測試通知，本機主題與 Token 備註仍可編輯。修改設定後執行 `docker compose up -d --no-build --wait`。
 
-啟用 `Writes__SendTest` 前，在 ntfy 的部署目錄建立兩個一般帳號。將 `example-test` 換成專用測試主題：
+測試通知預設關閉。可選下列兩種來源，管理 Token 只用來管理資源。
+
+**後台設定**：確認 `Ntfy__Url`、管理 Token、資料卷與持久化金鑰環（映像內 `/keys`）可用。設定 `Writes__ReadOnly=false`、`Writes__SendTest=true`、`Writes__CreateToken=true`。需要自動建立帳號才開 `Writes__CreateUser=true`，需要補精確規則才開 `Writes__SetAccess=true`。另行撤銷才需 `Writes__RevokeToken=true`。由部署者套用一次，精靈不會更改容器環境。
+
+在「測試通知」選兩個不同的一般帳號，核對發送唯寫、接收唯讀與匿名權限，預覽差異後確認。每次選一個主題發送驗證，全部通過再啟用。只用合成資料，手機顯示另行確認。部署清單非空時限制本機範圍；空時只允許精靈保存的主題。換發後確認舊憑證用途，再至帳號頁獨立撤銷。中斷先以追蹤碼核對，勿重複建立。取消、停用或切回檔案不清理上游資源。
+
+**檔案模式**：舊部署有指定主題且從未切換時沿用原檔，更新檔案無須重啟。啟用 `Writes__SendTest` 前，在 ntfy 的部署目錄建立兩個一般帳號。將 `example-test` 換成專用測試主題：
 
 ```bash
 docker compose exec ntfy ntfy user add cueechoes-sender
@@ -265,6 +271,8 @@ docker compose up -d --no-build --wait cueechoes
 命令失敗時先檢查服務是否停止、資料卷權限、磁碟空間及映像與資料庫版本。若中斷或結果不明，保留備份，依追蹤碼核對操作紀錄及登入結果，勿直接重送。必要時用 `./data.sh restore <備份目錄>` 回復相符映像和資料。**還原會帶回備份時的密碼與稽核紀錄**，請先限制入口，確認或重新更換密碼後再開放。
 
 ## 備份
+
+使用後台綁定時，資料庫含受保護的收發憑證。資料庫和金鑰環合在一起即可還原機密，請限制備份存取並分離保管。還原後先保持 `Writes__ReadOnly=true`，核對 ntfy 位址、帳號、主題與 Token 的遮罩及效期。已在上游撤銷的 Token 不會復活。遺失金鑰或變更主機時保留稽核，重新綁定；不會自動改用檔案。回復前先停用發送，核對舊檔有效後明確切回檔案模式。
 
 ```bash
 ./data.sh backup ~/cueechoes-backup-$(date +%F)

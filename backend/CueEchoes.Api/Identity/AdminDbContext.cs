@@ -14,6 +14,8 @@ public sealed class AdminDbContext(DbContextOptions<AdminDbContext> options) : I
     public DbSet<TopicNote> TopicNotes => Set<TopicNote>();
 
     public DbSet<TokenNote> TokenNotes => Set<TokenNote>();
+    public DbSet<NotificationSettings> NotificationSettings => Set<NotificationSettings>();
+    public DbSet<NotificationBinding> NotificationBindings => Set<NotificationBinding>();
 
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
     public DbSet<AuditReview> AuditReviews => Set<AuditReview>();
@@ -25,6 +27,17 @@ public sealed class AdminDbContext(DbContextOptions<AdminDbContext> options) : I
         var utc = new ValueConverter<DateTimeOffset, long>(v => v.ToUnixTimeMilliseconds(), v => DateTimeOffset.FromUnixTimeMilliseconds(v));
         builder.Entity<IdentityUser>().Property<DateTimeOffset?>("LastSuccessfulLoginAt").HasConversion(utc);
         builder.Entity<TokenNote>().HasKey(n => new { n.Username, n.TokenId });
+        builder.Entity<NotificationSettings>().Property(n => n.Revision).IsConcurrencyToken();
+        builder.Entity<NotificationBinding>(binding =>
+        {
+            binding.HasIndex(b => b.RequestId).IsUnique();
+            binding.HasMany(b => b.Topics).WithOne().HasForeignKey(t => t.BindingId);
+            binding.HasMany(b => b.Credentials).WithOne().HasForeignKey(c => c.BindingId);
+            binding.HasMany(b => b.Steps).WithOne().HasForeignKey(s => s.BindingId);
+        });
+        builder.Entity<BindingTopic>().HasKey(t => new { t.BindingId, t.Topic });
+        builder.Entity<BindingCredential>().HasKey(c => new { c.BindingId, c.Role });
+        builder.Entity<BindingStep>().HasKey(s => new { s.BindingId, s.Position });
         builder.Entity<AuditReview>(review =>
         {
             review.HasKey(r => r.AuditEntryId);

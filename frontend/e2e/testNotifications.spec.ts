@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { expectAccessible, tabTo, test, visit } from './fixtures'
+import { expectAccessible, password, tabTo, test, visit } from './fixtures'
 
 test.beforeEach(async ({ page, context, signedIn, ntfy }) => {
   ntfy.reset()
@@ -43,11 +43,66 @@ test('只用鍵盤發送測試，收到與沒收到分開顯示', async ({ page,
   await expect(entries.nth(1)).toContainText('測試接收端已收到')
 })
 
-test('放大文字後測試頁沒有橫向捲動', async ({ page }) => {
-  await page.goto('/test')
+test('放大文字後測試頁沒有橫向捲動', async ({ page, notificationAdmin }) => {
+  await page.goto(`${notificationAdmin}/test`)
+  await page.getByLabel('管理員密碼').fill(password)
+  await page.getByRole('button', { name: '登入' }).click()
+  await expect(page.getByRole('radio', { name: 'lab-nas' })).toBeVisible()
   await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
   await page.getByRole('radio', { name: 'lab-nas' }).check()
   await page.getByRole('button', { name: '發送測試' }).click()
   await expect(page.getByText('已收到相同的測試碼')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
+})
+
+test('鍵盤預覽新建與既有帳號，取消不寫入', async ({ page, ntfy, consoleErrors }) => {
+  ntfy.users = [...(ntfy.users as object[]), { username: 'other', role: 'user' }]
+  await page.goto('/test')
+  await expect(page.getByRole('button', { name: '管理設定' })).toBeVisible()
+  await tabTo(page, page.getByRole('button', { name: '管理設定' }))
+  await page.keyboard.press('Enter')
+  await page.getByLabel('允許主題').fill('lab-home')
+  await page.getByRole('button', { name: '預覽差異' }).press('Enter')
+  await expect(page.getByRole('heading', { name: '核對變更' })).toBeFocused()
+  await expect(page.getByText(/共 6 項變更/)).toBeVisible()
+  await expectAccessible(page)
+  await page.getByRole('button', { name: '返回編輯' }).press('Enter')
+  await page.getByLabel('使用現有帳號').check()
+  await page.getByLabel('發送帳號').selectOption('ups')
+  await page.getByLabel('接收帳號').selectOption('other')
+  await page.getByRole('button', { name: '預覽差異' }).press('Enter')
+  await expect(page.getByText(/共 4 項變更/)).toBeVisible()
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
+  expect(ntfy.writes).toEqual([])
+  const other = await page.context().newPage()
+  await other.goto('/test')
+  await other.getByRole('button', { name: '管理設定' }).click()
+  await other.getByRole('button', { name: '預覽差異' }).click()
+  await expect(other.getByRole('heading', { name: '核對變更' })).toBeVisible()
+  await other.close()
+  await page.getByRole('button', { name: '確認執行' }).click()
+  await expect(page.getByText(/計畫已失效/)).toBeVisible()
+  expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('409')])
+  expect(ntfy.writes).toEqual([])
+})
+
+test('確認後逐題驗證，離頁再回來只讀取作業', async ({ page, notificationAdmin, ntfy }) => {
+  await page.goto(`${notificationAdmin}/test`)
+  await page.getByLabel('管理員密碼').fill(password)
+  await page.getByRole('button', { name: '登入' }).click()
+  await page.getByRole('button', { name: '管理設定' }).click()
+  await page.getByLabel('允許主題').fill('lab-alerts')
+  await page.getByRole('button', { name: '預覽差異' }).click()
+  await page.getByRole('button', { name: '確認執行' }).press('Enter')
+  await expect(page.getByRole('heading', { name: '待驗證' })).toBeFocused()
+  await expectAccessible(page)
+  await page.reload()
+  await expect(page.getByRole('button', { name: '啟用綁定' })).toBeDisabled()
+  expect(ntfy.writes).toHaveLength(6)
+  await page.getByRole('button', { name: '發送驗證通知到 lab-alerts' }).press('Enter')
+  await expect(page.getByText(/後台已收到/)).toBeVisible()
+  await page.getByRole('button', { name: '啟用綁定' }).press('Enter')
+  await expect(page.getByRole('heading', { name: /收發設定 · 已啟用/ })).toBeVisible()
+  expect(ntfy.writes).toHaveLength(7)
 })

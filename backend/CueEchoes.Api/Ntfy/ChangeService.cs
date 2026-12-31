@@ -39,25 +39,34 @@ public sealed class ChangeService(NtfyObserver ntfy, WriteSwitches switches, Cap
     /// </summary>
     public async Task<IResult> ExecuteAsync(string actor, Change change)
     {
+        var (refusal, result) = await ExecuteStepAsync(actor, change);
+        return refusal is null ? Results.Ok(result) : Refuse(refusal);
+    }
+
+    // 精靈須在真正送出前記下追蹤碼；一般端點維持原來的 HTTP 映射。
+    internal async Task<(Refusal? Refusal, ChangeResult? Result)> ExecuteStepAsync(
+        string actor, Change change, Func<AuditEntry, Task>? starting = null)
+    {
         await gate.WaitAsync();
         try
         {
             var before = await change.Observe(ntfy);
             var capability = switches.Apply(before.Capabilities).Single(c => c.Id == change.Operation);
             if (!capability.Enabled)
-                return Refuse(new Refusal(StatusCodes.Status403Forbidden, "operation-disabled", capability.Reason!));
+                return (new Refusal(StatusCodes.Status403Forbidden, "operation-disabled", capability.Reason!), null);
             // 規則可讀但帳號不可讀時，手上只剩舊的帳號資料，不能用來判斷是否受保護。
             if (before.Users.State != ReadState.Ok)
-                return Refuse(new Refusal(StatusCodes.Status403Forbidden, "operation-disabled", $"無法確認帳號是否受保護。{before.Users.Reason}"));
+                return (new Refusal(StatusCodes.Status403Forbidden, "operation-disabled", $"無法確認帳號是否受保護。{before.Users.Reason}"), null);
             if (change.Check(before) is { } refusal)
-                return Refuse(refusal);
+                return (refusal, null);
             if (await audit.BeginAsync(actor, change.Operation, change.Target(before)) is not { } entry)
-                return Refuse(new Refusal(StatusCodes.Status503ServiceUnavailable, "audit-unavailable", "無法寫入稽核紀錄，因此沒有送出變更。請檢查後台的資料庫。"));
+                return (new Refusal(StatusCodes.Status503ServiceUnavailable, "audit-unavailable", "無法寫入稽核紀錄，因此沒有送出變更。"), null);
 
+            if (starting is not null) await starting(entry);
             var reply = await change.Send();
             var (outcome, message) = await ResolveAsync(change, reply);
             var saved = await audit.CompleteAsync(entry, outcome);
-            return Results.Ok(new ChangeResult(outcome, entry.TrackingId, message, saved, change.Secret()));
+            return (null, new ChangeResult(outcome, entry.TrackingId, message, saved, change.Secret()));
         }
         finally
         {

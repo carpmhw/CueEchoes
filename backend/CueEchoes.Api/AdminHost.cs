@@ -85,6 +85,8 @@ public static class AdminHost
         services.AddSingleton<AuditLog>();
         services.AddSingleton<ChangeService>();
         services.AddSingleton<TestNotificationService>();
+        services.AddSingleton<NotificationSources>();
+        services.AddSingleton<NotificationSetup>();
         services.AddSingleton<RequestMetrics>();
         services.AddSingleton<MetricsServer>();
         services.AddHostedService(provider => provider.GetRequiredService<MetricsServer>());

@@ -43,6 +43,140 @@ public sealed class TestNotificationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task 精靈只啟用已驗證版本並可明確切回檔案()
+    {
+        const string root = "/api/test-notifications";
+        var port = MonitoringLab.FindFreePort();
+        await using var managed = await AdminConsole.StartAsync(lab,
+            $"--Metrics:Listen=127.0.0.1:{port}", "--Metrics:AllowedSources:0=127.0.0.1/32",
+            "--Writes:SendTest=true", "--Writes:CreateUser=true", "--Writes:SetAccess=true", "--Writes:CreateToken=true",
+            $"--DataProtection:Path={Path.Combine(secrets, "keys")}", "--TestNotifications:Topics:0=lab-alerts",
+            "--TestNotifications:Topics:1=lab-home",
+            $"--TestNotifications:PublisherTokenFile={Path.Combine(secrets, "sender")}", $"--TestNotifications:SubscriberTokenFile={Path.Combine(secrets, "receiver")}");
+        var browser = managed.Browser;
+        // 避免任何錯誤報告印出上游或後台的回應本文。
+        async Task<JsonNode> Post(string route, object body)
+        {
+            var response = await browser.PostAsJsonAsync(root + route, body);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return (await response.Content.ReadFromJsonAsync<JsonNode>())!;
+        }
+        var input = new { mode = "create", sender = "wizard-send", receiver = "wizard-read", topics = new[] { "lab-alerts" }, days = 30, revision = 0 };
+        var plan = await Post("/setup/plan", input);
+        Assert.Equal(6, plan["steps"]!.AsArray().Count);
+        var id = (string)plan["id"]!;
+        var job = await Post("/setup/apply", new { planId = id, revision = 0, requestId = Guid.NewGuid() });
+        Assert.Equal("pending", (string?)job["state"]);
+        Assert.False(job.ToJsonString().Contains("protectedValue", StringComparison.OrdinalIgnoreCase));
+        var prefix = "/setup/" + id;
+        Assert.Equal(HttpStatusCode.Conflict, (await browser.PostAsJsonAsync(root + prefix + "/activate", new { revision = 1 })).StatusCode);
+        var verified = await Post(prefix + "/verify", new { revision = 1, topic = "lab-alerts" });
+        Assert.True((bool)verified["received"]!);
+        Assert.Single((await SendAsync(lab.Admin, "GET", "/lab-alerts/json?poll=1&since=all")).Body!.AsArray());
+        await Post(prefix + "/activate", new { revision = 2 });
+        Assert.True((bool)(await Post("", new { topic = "lab-alerts" }))["received"]!);
+        var rotate = await Post("/rotate", new { revision = 3, days = 10 });
+        Assert.Equal(2, rotate["steps"]!.AsArray().Count);
+        var next = (string)rotate["id"]!;
+        await Post("/setup/apply", new { planId = next, revision = 3, requestId = Guid.NewGuid() });
+        await Post($"/setup/{next}/verify", new { revision = 4, topic = "lab-alerts" });
+        await Post($"/setup/{next}/activate", new { revision = 5 });
+        var tokens = await browser.GetFromJsonAsync<JsonNode>("/api/users/wizard-send/tokens");
+        Assert.Equal(2, tokens!["tokens"]!["lastValue"]!.AsArray().Count);
+        using var direct = new HttpClient(new HttpClientHandler { UseProxy = false });
+        var surfaces = new Dictionary<string, string>
+        {
+            ["設定"] = await browser.GetStringAsync(root + "/settings"),
+            ["作業"] = await browser.GetStringAsync(root + "/setup/" + next) + job + plan + verified + rotate,
+            ["後台日誌"] = managed.Log,
+            ["稽核"] = await browser.GetStringAsync("/api/audit"),
+            ["JSON"] = await browser.GetStringAsync("/api/audit/export?format=json"),
+            ["CSV"] = await browser.GetStringAsync("/api/audit/export?format=csv"),
+            ["指標"] = await direct.GetStringAsync($"http://127.0.0.1:{port}/metrics"),
+        };
+        foreach (var user in new[] { "wizard-send", "wizard-read" })
+        {
+            var issued = await lab.Admin.GetFromJsonAsync<JsonArray>($"/v1/users/tokens?username={user}");
+            Assert.Equal(2, issued!.Count);
+            foreach (var item in issued)
+            foreach (var surface in surfaces)
+                Assert.False(surface.Value.Contains((string)item!["token"]!), $"{surface.Key}：未通過遮罩檢查");
+        }
+        Assert.Equal(HttpStatusCode.OK, (await browser.PutAsJsonAsync(root + "/settings", new { action = "disable", revision = 6 })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await browser.PostAsJsonAsync(root, new { topic = "lab-alerts" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await browser.PutAsJsonAsync(root + "/settings", new { action = "files", revision = 7 })).StatusCode);
+        Assert.True((bool)(await Post("", new { topic = "lab-home" }))["received"]!);
+    }
+
+    [Fact]
+    public async Task 還原後唯讀核對已撤銷憑證且不回退()
+    {
+        const string root = "/api/test-notifications";
+        var password = lab.NewPassword();
+        var db = Path.Combine(secrets, "test.db");
+        var keys = Path.Combine(secrets, "keys");
+        string[] options = [$"--Database:Path={db}", $"--DataProtection:Path={keys}", "--Writes:SendTest=true",
+            "--Writes:CreateToken=true", "--Writes:RevokeToken=true"];
+        await using (var first = await AdminConsole.StartWithPasswordAsync(lab, password, options))
+        {
+            var browser = first.Browser;
+            var plan = await browser.PostAsJsonAsync(root + "/setup/plan", new
+            {
+                mode = "existing", sender = Sender, receiver = Receiver, topics = Topics.Take(2), days = 3650, revision = 0,
+            });
+            var id = (string)(await plan.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonNode>())!["id"]!;
+            var prefix = root + "/setup/" + id;
+            (await browser.PostAsJsonAsync(root + "/setup/apply", new { planId = id, revision = 0, requestId = Guid.NewGuid() })).EnsureSuccessStatusCode();
+            (await browser.PostAsJsonAsync(prefix + "/verify", new { topic = Topics[0], revision = 1 })).EnsureSuccessStatusCode();
+            await lab.RunCliAsync("access", Receiver, Topics[1], "deny");
+            Assert.Equal(HttpStatusCode.Conflict, (await browser.PostAsJsonAsync(prefix + "/verify", new { topic = Topics[1], revision = 2 })).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await browser.PostAsJsonAsync(prefix + "/activate", new { revision = 2 })).StatusCode);
+            await lab.RunCliAsync("access", Receiver, Topics[1], "read-only");
+            (await browser.PostAsJsonAsync(prefix + "/verify", new { topic = Topics[1], revision = 2 })).EnsureSuccessStatusCode();
+            (await browser.PostAsJsonAsync(prefix + "/activate", new { revision = 3 })).EnsureSuccessStatusCode();
+        }
+        File.Copy(db, db + ".backup");
+        Directory.Move(keys, keys + "-saved");
+        Directory.CreateDirectory(keys);
+        foreach (var file in Directory.GetFiles(keys + "-saved")) File.Copy(file, Path.Combine(keys, Path.GetFileName(file)));
+        await using (var restarted = await AdminConsole.StartWithPasswordAsync(lab, password, options))
+        {
+            var browser = restarted.Browser;
+            var send = await browser.PostAsJsonAsync(root, new { topic = Topics[1] });
+            Assert.True((bool)(await send.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonNode>())!["received"]!);
+            (await browser.PutAsJsonAsync(root + "/settings", new { action = "remove", topic = Topics[1], revision = 4 })).EnsureSuccessStatusCode();
+            Assert.Equal(HttpStatusCode.BadRequest, (await browser.PostAsJsonAsync(root, new { topic = Topics[1] })).StatusCode);
+            var tokens = await browser.GetFromJsonAsync<JsonNode>($"/api/users/{Sender}/tokens");
+            var issued = tokens!["tokens"]!["lastValue"]!.AsArray().Single(t => ((string)t!["label"]!).StartsWith("CueEchoes-"));
+            (await browser.DeleteAsync($"/api/users/{Sender}/tokens/{(string)issued!["id"]!}")).EnsureSuccessStatusCode();
+        }
+        File.Copy(db + ".backup", db, true);
+        await using var restored = await AdminConsole.StartWithPasswordAsync(lab, password, [.. options, "--Writes:ReadOnly=true"]);
+        var view = await restored.Browser.GetFromJsonAsync<JsonNode>(root + "/settings");
+        Assert.Equal("review", (string?)view!["state"]);
+        Assert.Equal(HttpStatusCode.Forbidden, (await restored.Browser.PostAsJsonAsync(root, new { topic = Topics[0] })).StatusCode);
+        Assert.Single((await SendAsync(lab.Admin, "GET", $"/{Topics[0]}/json?poll=1&since=all")).Body!.AsArray());
+    }
+
+    [Fact]
+    public async Task 選用現有收發帳號不需要建立帳號或變更規則()
+    {
+        await using var managed = await AdminConsole.StartAsync(lab, "--Writes:SendTest=true", "--Writes:CreateToken=true",
+            $"--DataProtection:Path={Path.Combine(secrets, "keys")}");
+        var browser = managed.Browser;
+        const string root = "/api/test-notifications/setup";
+        var response = await browser.PostAsJsonAsync(root + "/plan", new
+        {
+            mode = "existing", sender = Sender, receiver = Receiver, topics = Topics, days = (int?)null, revision = 0,
+        });
+        var plan = await response.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonNode>();
+        Assert.Equal(2, plan!["steps"]!.AsArray().Count);
+        var applied = await browser.PostAsJsonAsync(root + "/apply", new { planId = (string?)plan["id"], revision = 0, requestId = Guid.NewGuid() });
+        Assert.Equal("pending", (string?)(await applied.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonNode>())!["state"]);
+        Assert.True((bool)(await SendTestAsync(Topics[0]))["received"]!);
+    }
+
+    [Fact]
     public async Task 四個主題都能確認接受與收件且帳號沒有其他權限()
     {
         foreach (var topic in Topics)

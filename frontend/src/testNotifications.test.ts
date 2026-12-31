@@ -5,6 +5,30 @@ import { open, resetApp, settle } from './testing/openApp'
 
 beforeEach(resetApp)
 
+test('頁首重新整理會讀取其他分頁更新的設定', async () => {
+  const { app, server } = await openTest(() => Response.json({}))
+  server.content['/api/test-notifications/settings'].state = 'disabled'
+  await app.findAll('button').find(b => b.text().includes('重新整理'))!.trigger('click')
+  await settle()
+  expect(text(app)).toContain('收發設定 · 已停用')
+})
+
+test('檔案模式明確開啟設定後，只預覽差異而不執行', async () => {
+  const { app, server } = await openTest(() => Response.json({
+    id: 'preview', steps: [{ operation: 'users.create', username: 'cueechoes-sender' }],
+    notifications: 1, defaultAccess: 'deny-all', anonymous: [], rules: [], counts: {},
+  }))
+  await app.get('[aria-controls="notification-settings"]').trigger('click')
+  await app.get('#notification-settings textarea').setValue('lab-home')
+  await app.get('#notification-settings form').trigger('submit')
+  await settle()
+  expect(server.changes).toEqual([{ call: 'POST /api/test-notifications/setup/plan', body: {
+    sender: 'cueechoes-sender', receiver: 'cueechoes-receiver', mode: 'create', topics: ['lab-home'], days: 365, revision: 0,
+  } }])
+  expect(text(app)).toContain('確認執行')
+  expect(document.activeElement?.textContent).toContain('核對變更')
+})
+
 const accepted = {
   topic: 'lab-home', published: 'accepted', publishReason: null as string | null, received: true, receiveReason: null as string | null, trackingId: 'ABC123', auditSaved: true,
 }

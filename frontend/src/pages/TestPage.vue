@@ -4,6 +4,7 @@ import { describeError } from '@/api'
 import { isUnanswered } from '@/changes'
 import CopyButton from '@/components/CopyButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import NotificationSettings from '@/components/NotificationSettings.vue'
 import StateMark from '@/components/StateMark.vue'
 import { Button } from '@/components/ui/button'
 import { useFetched } from '@/fetched'
@@ -26,6 +27,7 @@ const sending = ref(false)
 const sendProblem = ref('')
 const result = shallowRef<TestResult>()
 const resultHeading = useTemplateRef('resultHeading')
+const settings = useTemplateRef('settings')
 
 const outcomes = {
   accepted: { tone: 'good', label: '已接受' },
@@ -63,9 +65,9 @@ function describeLost(sent: string): TestResult {
 </script>
 
 <template>
-  <PageHeader title="測試通知" :pending="pending" :problem="problem" @reload="reload" />
+  <PageHeader title="測試通知" :pending="pending" :problem="problem" @reload="settings?.refresh(); reload()" />
   <template v-if="data">
-    <p class="mb-5">對測試主題發送一則固定內容的訊息，再由後台的測試接收端確認是否收到。訂閱這個主題的手機也會收到。</p>
+    <p class="mb-5">對測試主題發送一則固定內容的訊息，再由後台的測試接收端確認是否收到。手機是否顯示通知需人工確認。</p>
 
     <div v-if="data.disabledReason" class="flex gap-2.5 rounded-md border bg-card p-3">
       <StateMark tone="warning" class="mt-1.5" />
@@ -117,5 +119,6 @@ function describeLost(sent: string): TestResult {
       </dl>
       <p v-if="!result.auditSaved" class="mt-3">這次的結果沒有存入操作紀錄，請自行記下測試碼。</p>
     </section>
+    <NotificationSettings ref="settings" @changed="topic = ''; result = undefined; reload()" />
   </template>
 </template>
