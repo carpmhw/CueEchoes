@@ -19,8 +19,8 @@ export const examples = cases as NotificationExample[]
 export const sources: Record<string, { name: string; origin: string; sender: string; note?: string }> = {
   Proxmox: { name: 'Proxmox VE', origin: 'PVE 的備份與系統事件', sender: 'PVE 的 Webhook 通知目標', note: '兩種發送方式選一種即可。事件不一定有 hostname，要使用前先查該事件提供的欄位。通知目標、Matcher 與手機要分開確認。' },
   Grafana: { name: 'Grafana', origin: 'Grafana 的告警規則', sender: 'Grafana 的 Webhook contact point', note: '同一組告警合併成一則，有變化或到重送間隔時會再送。message 空白時，本文會變成 ntfy 的預設文字，請檢查 Grafana 的訊息模板。' },
-  Synology: { name: 'Synology DS723+', origin: 'NAS 溫度指標，由既有的監控系統收集', sender: 'Grafana', note: '文字是合成資料，沒有建議的溫度門檻。改由 Alertmanager 發送時，請用 Alertmanager 的範例。' },
-  UPS: { name: 'UPS', origin: 'CP650 來自 NUT Exporter，CP1500 來自 SNMP，都經過 Alloy 與監控後端', sender: 'Grafana', note: '不會連接或操作 UPS。' },
+  Synology: { name: 'Synology NAS', origin: 'NAS 溫度指標，由既有的監控系統收集', sender: 'Grafana', note: '文字是合成資料，沒有建議的溫度門檻。改由 Alertmanager 發送時，請用 Alertmanager 的範例。' },
+  UPS: { name: 'UPS', origin: 'UPS（NUT）來自 NUT Exporter，UPS（SNMP）來自 SNMP，都經過 Alloy 與監控後端', sender: 'Grafana', note: '不會連接或操作 UPS。' },
   GitHub: { name: 'GitHub', origin: 'GitHub 的 issue 事件', sender: 'GitHub Actions，或自己的轉送服務', note: 'GitHub 的 Webhook 設定不能加上 Authorization 標頭。不要因此開放匿名寫入，也不要把 Token 放進網址。' },
   Alertmanager: { name: 'Alertmanager', origin: 'Prometheus 等監控系統的告警', sender: 'Alertmanager 的 webhook_configs', note: '標題只取第一則告警的名稱，本文列出全部。' },
 }

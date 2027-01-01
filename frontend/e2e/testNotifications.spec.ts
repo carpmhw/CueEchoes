@@ -152,6 +152,107 @@ test('命名模板只在確認後送出並清除失效回應', async ({ page, no
   expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('401')])
 })
 
+test('模板送出後等待期間不能重新整理，離頁或登出後不顯示晚到的結果', async ({ page, notificationAdmin, ntfy }) => {
+  const path = '**/api/test-notifications/template'
+  /** 後台照常送出，但延後把結果交給頁面。arrived 代表後台已處理完；deliver 放行並等頁面收到。 */
+  const hold = async () => {
+    let arrive!: () => void, release!: () => void
+    const arrived = new Promise<void>((resolve) => { arrive = resolve })
+    const held = new Promise<void>((resolve) => { release = resolve })
+    await page.route(path, async (route) => {
+      const response = await route.fetch()
+      arrive()
+      await held
+      await route.fulfill({ response })
+    }, { times: 1 })
+    const deliver = async () => {
+      const received = page.waitForResponse(path)
+      release()
+      await (await received).finished()
+    }
+    return { arrived, deliver }
+  }
+  /** 載入範例、預覽並確認送出一次。 */
+  const send = async () => {
+    await page.getByRole('radio', { name: '模板測試' }).check()
+    await page.getByRole('radio', { name: 'lab-alerts' }).check()
+    await page.locator('#template-example').press('Enter')
+    await page.getByRole('button', { name: '預覽模板' }).press('Enter')
+    await expect(page.getByRole('heading', { name: '本機預估' })).toBeFocused()
+    await page.locator('#template-send').press('Enter')
+  }
+  const result = page.getByRole('heading', { name: 'lab-alerts 的測試結果' })
+  const reload = page.getByRole('button', { name: '重新整理' })
+  const first = await hold()
+  await page.goto(`${notificationAdmin}/test`)
+  await page.getByLabel('管理員密碼').fill(password)
+  await page.getByRole('button', { name: '登入' }).click()
+
+  await page.getByRole('button', { name: '管理設定' }).press('Enter')
+  const settings = page.getByRole('button', { name: '預覽差異' })
+  await expect(settings).toBeEnabled()
+  await send()
+  await first.arrived
+  await expect(settings).toBeDisabled()
+  await expect(page.getByText('暫時不能變更收發設定')).toBeVisible()
+  await expect(reload).toHaveAttribute('aria-disabled', 'true')
+  await expect(page.getByText('通常幾秒內完成')).toBeVisible()
+  await expectAccessible(page)
+  const reads: string[] = []
+  page.on('request', (request) => { if (request.method() === 'GET' && request.url().includes('/api/')) reads.push(request.url()) })
+  await reload.click({ force: true })
+  await reload.press('Enter')
+  await reload.press('Space')
+  await first.deliver()
+  await expect(result).toBeFocused()
+  await expect(page.getByText('已收到相同識別碼的通知')).toBeVisible()
+  await expect(page.getByText(/^追蹤碼 /).getByRole('link')).toHaveAttribute('href', /trackingId=/)
+  expect(reads).toEqual([])
+  await expect(settings).toBeEnabled()
+  expect(ntfy.writes).toEqual(['POST /lab-alerts'])
+  await expectAccessible(page)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
+
+  // 結束後恢復，基本與自訂模式也能重新整理。
+  for (const name of ['模板測試', '基本測試', '自訂通知']) {
+    await page.getByRole('radio', { name }).check()
+    await expect(reload).toHaveAttribute('aria-disabled', 'false')
+    const reading = page.waitForResponse('**/api/test-notifications/settings')
+    await reload.press('Enter')
+    await (await reading).finished()
+    await expect(page.getByText('後台已回應')).toBeAttached()
+  }
+
+  // 離頁後才收到的結果不顯示，也不重送。
+  const second = await hold()
+  await send()
+  await second.arrived
+  await visit(page, '操作紀錄')
+  await expect(page.getByRole('heading', { level: 1, name: '操作紀錄' })).toBeFocused()
+  await second.deliver()
+  await visit(page, '測試通知')
+  await expect(page.getByRole('radio', { name: '基本測試' })).toBeChecked()
+  await expect(result).toHaveCount(0)
+  expect(ntfy.writes).toHaveLength(2)
+
+  // 等待期間登出，重新登入後仍不顯示。
+  const third = await hold()
+  await send()
+  await third.arrived
+  const menu = page.getByRole('button', { name: '選單', exact: true })
+  if (await menu.isVisible()) await menu.click()
+  await page.getByRole('button', { name: '登出' }).click()
+  await expect(page.getByLabel('管理員密碼')).toBeVisible()
+  await third.deliver()
+  await expect(result).toHaveCount(0)
+  await page.goto(`${notificationAdmin}/test`)
+  await page.getByLabel('管理員密碼').fill(password)
+  await page.getByRole('button', { name: '登入' }).click()
+  await expect(page.getByRole('radio', { name: '基本測試' })).toBeChecked()
+  await expect(result).toHaveCount(0)
+  expect(ntfy.writes).toEqual(Array(3).fill('POST /lab-alerts'))
+})
+
 test.describe('自訂通知', () => {
   test('鍵盤預覽與確認、雙視窗及登出清除', async ({ page, notificationAdmin, ntfy, consoleErrors }) => {
     await page.goto(`${notificationAdmin}/test`)

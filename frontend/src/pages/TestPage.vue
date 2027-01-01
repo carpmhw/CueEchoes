@@ -12,6 +12,7 @@ import { findExample, missingExample, nameOf } from '@/examples'
 import { useFetched } from '@/fetched'
 import { request } from '@/session'
 import { useRoute } from 'vue-router'
+import { findIncompatibility } from '../../../examples/notifications/compatibility'
 
 /** 只有基本測試會在通知中附上追蹤碼。 */
 interface TestResult {
@@ -41,8 +42,10 @@ const { template: wanted, example: wantedExample } = useRoute().query
 const preferred = typeof wanted === 'string' ? wanted : undefined
 /** 從通知範例前來時要帶入的資料。沒有模板的範例改填自訂通知。 */
 const example = findExample(wantedExample)
-/** 自訂通知的欄位目前確實是範例的內容，清除草稿後就不再成立。 */
+/** 自訂通知的欄位由範例帶入，預覽前要套用範例的必填規則。編輯後仍成立，清除草稿或主動退出後才不成立。 */
 const filled = ref(false)
+/** 使用者已主動退出範例。與設定變更造成的清除分開，才不會誤報原因，也不再自動帶入。 */
+const exited = ref(false)
 const settled = ref(false)
 const templateMode = computed(() => mode.value === 'template')
 const mode = ref('basic')
@@ -74,7 +77,7 @@ onUnmounted(() => { left = true; clearDraft() })
 watch([revision, templateRevision], ([customNow, templateNow], [customBefore, templateBefore]) => {
   clearDraft()
   if ((preferred || example?.template) && templateNow !== undefined && templateBefore === undefined) mode.value = 'template'
-  if (!example || example.template || customNow === undefined || customBefore !== undefined) return
+  if (!example || example.template || exited.value || customNow === undefined || customBefore !== undefined) return
   const content = example.payload as unknown as NotificationContent
   title.value = content.title
   message.value = content.message
@@ -95,13 +98,37 @@ function bytes(text: string) {
   return new TextEncoder().encode(text).length
 }
 
-// 送出的內容以後台正規化後的預覽為準，編輯中的回應一律捨棄。
+/** 保留目前的輸入，改依一般自訂通知的規則。先前的預覽以範例為準，因此一併作廢。 */
+async function exitExample() {
+  generation++
+  preview.value = undefined
+  invalid.value = sendProblem.value = ''
+  filled.value = false
+  exited.value = true
+  // 按鈕隨提示消失，焦點移到規則改變的欄位。
+  await nextTick()
+  document.getElementById('custom-title')?.focus()
+}
+
+// 送出的內容以後台正規化後的預覽為準，編輯中的回應一律捨棄。範例的必填規則比後台嚴格，在送出前先檢查。
 async function showPreview() {
   if (previewing.value || sending.value || revision.value === undefined) return
   const current = ++generation
-  previewing.value = true
   preview.value = undefined
   sendProblem.value = invalid.value = ''
+  const missing = filled.value && findIncompatibility('root', { topic: topic.value, title: title.value, message: message.value })
+  if (missing) {
+    invalid.value = missing.slice('missing-'.length)
+    sendProblem.value = {
+      topic: '請選擇測試主題。',
+      title: '範例的標題必填，不能只有空白。一般自訂通知可以省略標題，需要時請按「改用一般自訂通知」。',
+      message: '範例的本文必填，不能只有空白。',
+    }[invalid.value]!
+    await nextTick()
+    document.getElementById(`custom-${invalid.value}`)?.focus()
+    return
+  }
+  previewing.value = true
   try {
     const response = await request<NotificationContent>('POST', '/api/test-notifications/custom/preview', {
       topic: topic.value, revision: revision.value, title: title.value, message: message.value,
@@ -168,7 +195,7 @@ function describeLost(sent: string): TestResult {
 </script>
 
 <template>
-  <PageHeader title="測試通知" :pending="pending" :problem="problem" @reload="if (templateMode) clearDraft(); settings?.refresh(); reload()" />
+  <PageHeader title="測試通知" :pending="pending" :problem="problem" :reload-disabled="templateMode && sending" @reload="if (templateMode) clearDraft(); settings?.refresh(); reload()" />
   <template v-if="data">
     <p class="mb-5">基本測試會發送固定內容與測試碼。後台會確認測試接收端是否收到，手機是否顯示通知需人工確認。</p>
 
@@ -182,8 +209,11 @@ function describeLost(sent: string): TestResult {
     <p v-if="wantedExample !== undefined && !example" role="alert" class="mb-4">{{ missingExample }}</p>
     <template v-else-if="example && !example.template && settled">
       <p v-if="revision === undefined" class="mb-4 wrap-anywhere">目前不能使用自訂通知，請依部署手冊開放 TestNotifications__AllowCustom 並確認收發設定。</p>
-      <p v-else-if="!filled" class="mb-4">設定已變更，範例內容已清除。請回<RouterLink to="/examples" class="text-primary underline underline-offset-4">通知範例</RouterLink>重新帶入。</p>
-      <p v-else-if="custom" class="mb-4">已帶入範例「{{ nameOf(example) }}」。請選擇測試主題，預覽後再確認發送。</p>
+      <p v-else-if="!filled && !exited" class="mb-4">設定已變更，範例內容已清除。請回<RouterLink to="/examples" class="text-primary underline underline-offset-4">通知範例</RouterLink>重新帶入。</p>
+      <div v-else-if="filled && custom" class="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <p>已帶入範例「{{ nameOf(example) }}」，標題與本文都要填寫。請選擇測試主題，預覽後再確認發送。</p>
+        <Button type="button" variant="outline" class="h-auto min-h-11 max-w-full whitespace-normal" :disabled="previewing || sending" @click="exitExample">改用一般自訂通知</Button>
+      </div>
     </template>
     <p v-if="(preferred || example?.template) && settled && templateRevision === undefined" class="mb-4 wrap-anywhere">目前不能使用模板測試，請依部署手冊開放 TestNotifications__AllowTemplates 並確認收發設定。</p>
     <form v-if="!data.disabledReason" class="grid grid-cols-1 gap-4 rounded-md border bg-card p-4" autocomplete="off" @submit.prevent="templateMode ? probe?.showPreview() : custom ? showPreview() : submit()">
@@ -200,12 +230,12 @@ function describeLost(sent: string): TestResult {
           <span class="min-w-0 font-mono wrap-anywhere" translate="no">{{ name }}</span>
         </label>
       </fieldset>
-      <TemplateProbe v-if="templateMode && templateRevision !== undefined" ref="probe" :topic :revision="templateRevision" :sending :preferred :example="example?.template ? example : undefined" @confirm="submit" @invalidate="result = undefined; sendProblem = ''" />
+      <TemplateProbe v-if="templateMode && templateRevision !== undefined" ref="probe" :topic :revision="templateRevision" :sending="sending || !!settings?.busy" :preferred :example="example?.template ? example : undefined" @confirm="submit" @invalidate="result = undefined; sendProblem = ''" />
       <fieldset v-if="custom" :disabled="sending" class="grid min-w-0 grid-cols-1 gap-3 border-t pt-4">
         <legend class="font-bold">通知內容</legend>
-        <label for="custom-title">標題（選填）</label>
+        <label for="custom-title">標題（{{ filled ? '範例必填' : '選填' }}）</label>
         <span id="title-size" class="text-sm tabular-nums">{{ bytes(title) }} / 256 位元組</span>
-        <input id="custom-title" name="title" v-model="title" class="min-h-11 min-w-0 rounded-md border bg-background px-3" :aria-invalid="invalid === 'title'" :aria-describedby="invalid === 'title' ? 'title-size send-error' : 'title-size'">
+        <input id="custom-title" name="title" v-model="title" :required="filled" class="min-h-11 min-w-0 rounded-md border bg-background px-3" :aria-invalid="invalid === 'title'" :aria-describedby="invalid === 'title' ? 'title-size send-error' : 'title-size'">
         <label for="custom-message">本文</label>
         <span id="message-size" class="text-sm tabular-nums">{{ bytes(message) }} / 4096 位元組。含標題、標籤與格式的完整通知也須在 4096 位元組內。</span>
         <textarea id="custom-message" name="message" v-model="message" required rows="4" class="min-w-0 rounded-md border bg-background p-3" :aria-invalid="invalid === 'message'" :aria-describedby="invalid === 'message' ? 'message-size send-error' : 'message-size'" />
@@ -268,6 +298,6 @@ function describeLost(sent: string): TestResult {
       </dl>
       <p v-if="!result.auditSaved" class="mt-3">這次的結果沒有存入操作紀錄，請自行記下{{ codeLabel }}。</p>
     </section>
-    <NotificationSettings ref="settings" @available="revision = $event" @templates="templateRevision = $event; settled = true" @changed="topic = ''; result = undefined; reload()" />
+    <NotificationSettings ref="settings" :locked="templateMode && sending" @available="revision = $event" @templates="templateRevision = $event; settled = true" @changed="topic = ''; result = undefined; reload()" />
   </template>
 </template>

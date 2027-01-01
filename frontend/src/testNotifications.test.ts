@@ -1,5 +1,6 @@
 import type { VueWrapper } from '@vue/test-utils'
 import { beforeEach, expect, test } from 'vitest'
+import { session } from './session'
 import { useFakeServer, writes } from './testing/fakeServer'
 import { open, resetApp, settle } from './testing/openApp'
 
@@ -71,6 +72,105 @@ test('發送後修訂更新仍保留本次核對資訊', async () => {
   await settle()
   expect(text(app).includes('請自行記下追蹤碼')).toBe(true)
   expect(text(app).includes('ABC123')).toBe(true)
+})
+
+test.each([
+  ['收到結果', () => Response.json({ ...accepted, topic: 'lab-alerts', auditSaved: false }), ['已接受', '已收到相同識別碼的通知', '追蹤碼 ABC123', '請自行記下追蹤碼'], '/audit?trackingId=ABC123'],
+  ['斷線', () => { throw new TypeError('Failed to fetch') }, ['結果未知', '依主題與時間找這次的追蹤碼'], '/audit'],
+] as [string, () => Response, string[], string][])('模板送出後按頁首重新整理，%s仍留在畫面上', async (_, reply, parts, link) => {
+  const { server, app, hold } = await previewTemplate()
+  const release = hold()
+  server.reply = reply
+  await app.get('#template-send').trigger('click')
+  const reads = () => server.calls.filter((call) => call === 'GET /api/test-notifications/settings').length
+  const before = reads()
+  const button = app.findAll('main button').find((b) => b.text() === '重新整理')!
+  await button.trigger('click')
+  await settle()
+  release()
+  await settle()
+
+  for (const part of ['lab-alerts 的測試結果', ...parts]) expect(text(app)).toContain(part)
+  expect(app.get('main section a').attributes('href')).toBe(link)
+  expect(document.activeElement?.id).toBe('result-heading')
+  expect(server.changes.map((c) => c.call)).toEqual(['POST /api/test-notifications/template/preview', 'POST /api/test-notifications/template'])
+  // 等待期間的點擊不會延後執行，結束後才恢復。
+  expect(reads()).toBe(before)
+  expect(button.attributes('aria-disabled')).toBe('false')
+  await button.trigger('click')
+  await settle()
+  expect(reads()).toBe(before + 1)
+})
+
+/** 開啟測試頁並完成模板預覽，停在確認發送之前。hold 延後試送的回應，傳回放行的函式。 */
+async function previewTemplate() {
+  const server = useFakeServer({ authenticated: true })
+  Object.assign(server.content['/api/test-notifications/settings'], { canTemplate: true, enabled: true, source: 'local', state: 'active' })
+  const { app, router } = await open('/test')
+  await app.get('input[value=template]').setValue()
+  await app.get('input[value=lab-alerts]').setValue()
+  await settle()
+  await app.get('#template-example').trigger('click')
+  server.reply = () => Response.json({ name: 'grafana', bytes: 42, reason: null, estimate: null })
+  await app.get('main form').trigger('submit')
+  await settle()
+  const hold = () => {
+    let release = () => {}
+    server.holdPath = '/api/test-notifications/template'
+    server.hold = new Promise((resolve) => { release = resolve })
+    return () => release()
+  }
+  return { server, app, router, hold }
+}
+
+test('等待模板結果時停用收發設定，結束後恢復', async () => {
+  const { server, app, hold } = await previewTemplate()
+  await app.get('[aria-controls="notification-settings"]').trigger('click')
+  const stop = () => app.findAll<HTMLButtonElement>('#notification-settings button').find((b) => b.text() === '停用測試通知')!.element
+  const release = hold()
+  server.reply = () => Response.json({ ...accepted, topic: 'lab-alerts', auditSaved: false })
+  await app.get('#template-send').trigger('click')
+  expect(text(app)).toContain('正在等待模板試送結果，暫時不能變更收發設定')
+  stop().click()
+  await settle()
+  release()
+  await settle()
+
+  for (const part of ['lab-alerts 的測試結果', '追蹤碼 ABC123', '請自行記下追蹤碼']) expect(text(app)).toContain(part)
+  expect(server.changes.map((c) => c.call)).toEqual(['POST /api/test-notifications/template/preview', 'POST /api/test-notifications/template'])
+  expect(text(app)).not.toContain('暫時不能變更收發設定')
+  stop().click()
+  await settle()
+  expect(server.changes.at(-1)!.call).toBe('PUT /api/test-notifications/settings')
+})
+
+test('收發設定執行期間不能確認模板，避免結果被清掉', async () => {
+  const { server, app } = await previewTemplate()
+  await app.get('[aria-controls="notification-settings"]').trigger('click')
+  let release = () => {}
+  server.holdPath = '/api/test-notifications/settings'
+  server.hold = new Promise((resolve) => { release = resolve })
+  app.findAll<HTMLButtonElement>('#notification-settings button').find((b) => b.text() === '停用測試通知')!.element.click()
+  await settle()
+  app.get<HTMLButtonElement>('#template-send').element.click()
+  await settle()
+  release()
+  await settle()
+  expect(server.changes.map((c) => c.call)).toEqual(['POST /api/test-notifications/template/preview', 'PUT /api/test-notifications/settings'])
+})
+
+test('等待模板結果時登入失效，晚到的結果不顯示也不重送', async () => {
+  const { server, app, router, hold } = await previewTemplate()
+  const release = hold()
+  server.reply = () => Response.json({ ...accepted, topic: 'lab-alerts' })
+  await app.get('#template-send').trigger('click')
+  Object.assign(session, { authenticated: false, expired: true })
+  await settle()
+  expect(router.currentRoute.value.path).toBe('/login')
+  release()
+  await settle()
+  expect(app.text()).not.toContain('ABC123')
+  expect(server.changes).toHaveLength(2)
 })
 
 test('晚到的預覽不能覆蓋修改後的本文', async () => {

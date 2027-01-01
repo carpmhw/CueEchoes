@@ -72,8 +72,8 @@ for (const [source, items] of sources) {
   const states = new Set(items.filter(({ expected }) => !expected.rejectBeforePublish).map(({ payload }) => payload.severity ?? payload.status ?? payload.action))
   assert.ok(states.size >= 2, `${source}：有效範例要有兩種以上的狀態`)
 }
-// 兩台 UPS 的資料來源不同，各自都要能從標題辨認告警與恢復。
+// 兩種 UPS 的資料來源不同，各自都要能從標題辨認告警與恢復。
 for (const meter of ['NUT', 'SNMP']) for (const status of ['firing', 'resolved'])
-  assert.ok(cases.some(({ source, payload }) => source === 'UPS' && payload.status === status && payload.title.endsWith(`/ ${meter}`)), `UPS：缺少 ${meter} 的 ${status}`)
+  assert.ok(cases.some(({ source, payload }) => source === 'UPS' && payload.status === status && payload.title.endsWith(`UPS（${meter}）`)), `UPS：缺少 ${meter} 的 ${status}`)
 const rejected = cases.filter(({ expected }) => expected.rejectBeforePublish).length
 console.log(`離線檢查通過：${cases.length} 筆（有效 ${cases.length - rejected}、反例 ${rejected}），${sources.size} 個來源。沒有連線或發送通知。`)

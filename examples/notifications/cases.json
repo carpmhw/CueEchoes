@@ -129,12 +129,12 @@
     "label": "溫度告警",
     "template": "grafana",
     "payload": {
-      "title": "[FIRING] DS723+",
+      "title": "[FIRING] Synology NAS",
       "message": "測試溫度告警",
       "status": "firing"
     },
     "expected": {
-      "titleIncludes": "[FIRING] DS723+",
+      "titleIncludes": "[FIRING] Synology NAS",
       "messageIncludes": "測試溫度告警"
     }
   },
@@ -144,12 +144,12 @@
     "label": "溫度恢復",
     "template": "grafana",
     "payload": {
-      "title": "[RESOLVED] DS723+",
+      "title": "[RESOLVED] Synology NAS",
       "message": "測試溫度恢復",
       "status": "resolved"
     },
     "expected": {
-      "titleIncludes": "[RESOLVED] DS723+",
+      "titleIncludes": "[RESOLVED] Synology NAS",
       "messageIncludes": "測試溫度恢復"
     }
   },
@@ -159,7 +159,7 @@
     "label": "反例：缺少 message",
     "template": "grafana",
     "payload": {
-      "title": "DS723+",
+      "title": "Synology NAS",
       "status": "firing"
     },
     "expected": {
@@ -169,30 +169,30 @@
   {
     "id": "ups-nut-firing",
     "source": "UPS",
-    "label": "CP650（NUT）改用電池",
+    "label": "UPS（NUT）改用電池",
     "template": "grafana",
     "payload": {
-      "title": "[FIRING] CP650 / NUT",
+      "title": "[FIRING] UPS（NUT）",
       "message": "測試切換電池供電",
       "status": "firing"
     },
     "expected": {
-      "titleIncludes": "[FIRING] CP650 / NUT",
+      "titleIncludes": "[FIRING] UPS（NUT）",
       "messageIncludes": "測試切換電池供電"
     }
   },
   {
     "id": "ups-nut-resolved",
     "source": "UPS",
-    "label": "CP650（NUT）市電恢復",
+    "label": "UPS（NUT）市電恢復",
     "template": "grafana",
     "payload": {
-      "title": "[RESOLVED] CP650 / NUT",
+      "title": "[RESOLVED] UPS（NUT）",
       "message": "測試市電恢復",
       "status": "resolved"
     },
     "expected": {
-      "titleIncludes": "[RESOLVED] CP650 / NUT",
+      "titleIncludes": "[RESOLVED] UPS（NUT）",
       "messageIncludes": "測試市電恢復"
     }
   },
@@ -202,7 +202,7 @@
     "label": "反例：缺少 message",
     "template": "grafana",
     "payload": {
-      "title": "CP650 / NUT",
+      "title": "UPS（NUT）",
       "status": "firing"
     },
     "expected": {
@@ -212,30 +212,30 @@
   {
     "id": "ups-snmp-firing",
     "source": "UPS",
-    "label": "CP1500（SNMP）改用電池",
+    "label": "UPS（SNMP）改用電池",
     "template": "grafana",
     "payload": {
-      "title": "[FIRING] CP1500 / SNMP",
+      "title": "[FIRING] UPS（SNMP）",
       "message": "測試切換電池供電",
       "status": "firing"
     },
     "expected": {
-      "titleIncludes": "[FIRING] CP1500 / SNMP",
+      "titleIncludes": "[FIRING] UPS（SNMP）",
       "messageIncludes": "測試切換電池供電"
     }
   },
   {
     "id": "ups-snmp-resolved",
     "source": "UPS",
-    "label": "CP1500（SNMP）市電恢復",
+    "label": "UPS（SNMP）市電恢復",
     "template": "grafana",
     "payload": {
-      "title": "[RESOLVED] CP1500 / SNMP",
+      "title": "[RESOLVED] UPS（SNMP）",
       "message": "測試市電恢復",
       "status": "resolved"
     },
     "expected": {
-      "titleIncludes": "[RESOLVED] CP1500 / SNMP",
+      "titleIncludes": "[RESOLVED] UPS（SNMP）",
       "messageIncludes": "測試市電恢復"
     }
   },

@@ -30,6 +30,8 @@ interface Proof {
   trackingId: string; published: 'accepted' | 'rejected' | 'unknown'; received: boolean
   publishReason: string | null; receiveReason: string | null; auditSaved: boolean; topic: string
 }
+/** locked 代表模板試送還在等結果。設定變更會讓那次結果失效，因此暫停操作。 */
+defineProps<{ locked?: boolean }>()
 const emit = defineEmits<{ changed: []; available: [revision: number | undefined]; templates: [revision: number | undefined] }>()
 const root = '/api/test-notifications'
 const states: Record<string, string> = {
@@ -79,7 +81,8 @@ async function refresh() {
     failure.value = ''
   }
 }
-defineExpose({ refresh })
+// busy 供頁面暫停模板操作，設定完成時才不會清掉剛送出的結果。
+defineExpose({ refresh, busy })
 
 /** 每次切換步驟將焦點移至其標題，鍵盤使用者可從新內容繼續。 */
 async function focusStep() {
@@ -140,7 +143,7 @@ async function run(action: string, topic?: string) {
 <template>
   <div class="mt-6 min-w-0 border-t pt-4 wrap-anywhere">
     <p v-if="problem" role="alert">{{ problem }}</p>
-    <Button v-if="problem" variant="outline" :disabled="pending || busy" @click="refresh">
+    <Button v-if="problem" variant="outline" :disabled="pending || busy || locked" @click="refresh">
       {{ confirmation ? `核對作業 ${confirmation.planId}` : '重新讀取設定' }}
     </Button>
     <template v-if="data">
@@ -166,7 +169,8 @@ async function run(action: string, topic?: string) {
           <summary>部署限制（只需開放本次動作）</summary>
           <p v-for="reason in Object.values(data.settings.restrictions).filter(Boolean)" :key="reason!">{{ reason }}</p>
         </details>
-        <fieldset v-if="expanded" :disabled="busy || pending || !!problem" class="grid min-w-0 grid-cols-1 gap-3">
+        <p v-if="locked">正在等待模板試送結果，暫時不能變更收發設定。</p>
+        <fieldset v-if="expanded" :disabled="busy || pending || !!problem || locked" class="grid min-w-0 grid-cols-1 gap-3">
           <template v-if="preview">
             <p>共 {{ preview.steps.length }} 項變更。確認後建立資源；接著需手動發送 {{ preview.notifications }} 則驗證通知。</p>
             <p>專用 Token：{{ preview.days ? `${preview.days} 天後到期` : '不到期' }}</p>

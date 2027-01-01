@@ -70,7 +70,41 @@ describe('相容性規則', () => {
   ])('%s（%s）', (_, format, data, reason) => expect(findIncompatibility(format, data())).toBe(reason))
 })
 
+test('NAS 與 UPS 以設備類別和資料來源命名，不含硬體型號', () => {
+  // 廠商型號多為兩個以上的大寫字母接三位以上的數字。
+  expect(JSON.stringify([cases, sources])).not.toMatch(/\b[A-Z]{2,}\d{3,}/)
+  expect(sources.Synology!.name).toBe('Synology NAS')
+  for (const part of ['NUT', 'SNMP']) expect(sources.UPS!.origin).toContain(`UPS（${part}）`)
+  const names = { nas: 'Synology NAS', 'ups-nut': 'UPS（NUT）', 'ups-snmp': 'UPS（SNMP）' }
+  for (const [id, name] of Object.entries(names)) for (const [state, prefix] of [['firing', '[FIRING]'], ['resolved', '[RESOLVED]']]) {
+    const item = examples.find((example) => example.id === `${id}-${state}`)!
+    expect(item.payload).toMatchObject({ title: `${prefix} ${name}`, status: state })
+    expect(item.expected.titleIncludes).toBe(`${prefix} ${name}`)
+  }
+  expect([payload('nas-invalid').title, payload('ups-nut-invalid').title]).toEqual(['Synology NAS', 'UPS（NUT）'])
+})
+
 describe('範例頁', () => {
+  test('UPS 範例的畫面、複製與下載內容都使用通用名稱', async () => {
+    openTests()
+    const { app } = await open('/examples')
+    await press(app, '載入 UPS：UPS（SNMP）改用電池')
+    expect(JSON.parse(app.get('#example-payload').text())).toEqual(payload('ups-snmp-firing'))
+    expect(links(app)).toContain('/test?example=ups-snmp-firing')
+    const write = vi.fn(async (_: string) => {})
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText: write } }))
+    for (const button of app.findAll('#example-card [data-copy] button')) await button.trigger('click')
+    let blob: Blob | undefined
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    Object.assign(URL, { createObjectURL: (value: Blob) => { blob = value; return 'blob:test' }, revokeObjectURL: () => {} })
+    await press(app, '下載 ups-snmp-firing.json')
+    const shared = [text(app), await blob!.text(), ...write.mock.calls.map(([value]) => value)]
+    expect(shared.length).toBeGreaterThan(3)
+    for (const value of shared) expect(value).not.toMatch(/\b[A-Z]{2,}\d{3,}/)
+    expect(JSON.parse(shared[1]!)).toMatchObject({ title: '[FIRING] UPS（SNMP）' })
+    vi.unstubAllGlobals()
+  })
+
   test('載入、複製、下載與取消都不送出任何變更', async () => {
     const server = openTests()
     const { app } = await open('/examples')
@@ -213,6 +247,108 @@ describe('載入至測試通知', () => {
     expect([field('title'), field('message'), field('priority'), field('tags')]).toEqual(['[PVE][warning] 備份提醒', '請檢查測試工作。', '4', 'warning'])
     expect(app.findAll<HTMLInputElement>('input[name=topic]').some((input) => input.element.checked)).toBe(false)
     expect(server.changes).toEqual([])
+  })
+
+  test.each([
+    ['title', '', '標題'],
+    ['title', ' \u3000', '標題'],
+    ['message', ' \n', '本文'],
+  ])('根路徑範例的 %s 是 %j 時在本機擋下，改正後重新預覽才送一次', async (name, blank, label) => {
+    const server = openTests()
+    const { app } = await open('/test?example=pve-root')
+    await app.get('input[value=lab-home]').setValue()
+    expect(app.get('label[for=custom-title]').text()).toBe('標題（範例必填）')
+    server.reply = () => Response.json({ ...payload('pve-root'), topic: 'lab-home' })
+    await app.get('main form').trigger('submit')
+    await settle()
+    expect(app.find('#custom-send').exists()).toBe(true)
+
+    const field = app.get<HTMLInputElement>(`#custom-${name}`)
+    const original = field.element.value
+    await field.setValue(blank)
+    expect(app.find('#custom-send').exists()).toBe(false)
+    await app.get('main form').trigger('submit')
+    await settle()
+    expect(app.get('#send-error').text()).toContain(`範例的${label}必填`)
+    expect(document.activeElement?.id).toBe(`custom-${name}`)
+    expect(field.attributes('aria-invalid')).toBe('true')
+    expect(field.attributes('aria-describedby')).toContain('send-error')
+    expect(app.find('#custom-send').exists()).toBe(false)
+    expect(server.changes).toHaveLength(1)
+
+    // 切換模式不會解除範例的檢查。
+    await app.get('input[value=basic]').setValue()
+    await app.get('input[value=custom]').setValue()
+    await app.get('main form').trigger('submit')
+    await settle()
+    expect(app.get('#send-error').text()).toContain(`範例的${label}必填`)
+    expect(server.changes).toHaveLength(1)
+
+    await app.get(`#custom-${name}`).setValue(original)
+    await app.get('main form').trigger('submit')
+    await settle()
+    expect(published(server.calls)).toEqual([])
+    server.reply = () => Response.json({ topic: 'lab-home', published: 'accepted', publishReason: null, received: true, receiveReason: null, trackingId: 'ABC123', auditSaved: true })
+    let release = () => {}
+    server.holdPath = '/api/test-notifications/custom'
+    server.hold = new Promise((resolve) => { release = resolve })
+    await app.get('#custom-send').trigger('click')
+    expect(app.findAll('main button').find((b) => b.text() === '改用一般自訂通知')!.attributes('disabled')).toBeDefined()
+    release()
+    await settle()
+    expect(published(server.calls)).toEqual(['POST /api/test-notifications/custom'])
+    expect(server.changes.at(-1)!.body).toMatchObject({ topic: 'lab-home', title: payload('pve-root').title, message: payload('pve-root').message })
+  })
+
+  test('改用一般自訂通知後保留輸入，標題恢復選填', async () => {
+    const server = openTests()
+    const settings = server.content['/api/test-notifications/settings']
+    const { app } = await open('/test?example=pve-root')
+    const exit = () => app.findAll('main button').find((b) => b.text() === '改用一般自訂通知')
+    await app.get('input[value=lab-home]').setValue()
+    await app.get('#custom-message').setValue('自己的內容')
+    await app.get('#custom-title').setValue('自己的標題')
+    let release = () => {}
+    server.hold = new Promise((resolve) => { release = resolve })
+    server.reply = () => Response.json({ topic: 'lab-home', title: '自己的標題', message: '自己的內容', priority: 4, tags: ['warning'] })
+    await app.get('main form').trigger('submit')
+    expect(exit()!.attributes('disabled')).toBeDefined()
+    release()
+    await settle()
+    expect(app.find('#custom-send').exists()).toBe(true)
+
+    await exit()!.trigger('click')
+    await settle()
+    expect(app.find('#custom-send').exists()).toBe(false)
+    expect(exit()).toBeUndefined()
+    expect(text(app)).not.toContain('已帶入範例')
+    expect(text(app)).not.toContain('設定已變更')
+    expect(document.activeElement?.id).toBe('custom-title')
+    const value = (name: string) => app.get<HTMLInputElement>(`[name=${name}]`).element.value
+    expect([value('title'), value('message'), value('priority'), value('tags')]).toEqual(['自己的標題', '自己的內容', '4', 'warning'])
+    expect(app.get('label[for=custom-title]').text()).toBe('標題（選填）')
+    expect(app.get<HTMLInputElement>('#custom-title').element.required).toBe(false)
+    expect(app.get<HTMLTextAreaElement>('#custom-message').element.required).toBe(true)
+
+    await app.get('#custom-title').setValue('')
+    server.reply = () => Response.json({ topic: 'lab-home', title: '', message: '自己的內容', priority: 4, tags: ['warning'] })
+    await app.get('main form').trigger('submit')
+    await settle()
+    expect(app.find('#custom-send').exists()).toBe(true)
+    expect(server.changes.at(-1)).toMatchObject({ call: 'POST /api/test-notifications/custom/preview', body: { title: '' } })
+
+    // 設定變更仍會清除草稿；已退出的範例不會再自動帶入。
+    settings.revision++
+    await press(app, '重新整理')
+    expect(app.get<HTMLInputElement>('input[value=basic]').element.checked).toBe(true)
+    settings.canCustom = false
+    await press(app, '重新整理')
+    settings.canCustom = true
+    await press(app, '重新整理')
+    await app.get('input[value=custom]').setValue()
+    expect(value('message')).toBe('')
+    expect(text(app)).not.toContain('已帶入範例')
+    expect(published(server.calls)).toEqual([])
   })
 
   test('設定完成後才開放自訂通知時仍會帶入，之後設定變更則說明內容已清除', async () => {

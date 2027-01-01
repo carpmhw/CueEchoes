@@ -6,8 +6,8 @@
 | --- | --- | --- |
 | Proxmox VE | [proxmox.md](proxmox.md) | 4／1 |
 | Grafana | [grafana.md](grafana.md) | 2／1 |
-| Synology DS723+ | [synology.md](synology.md) | 2／1 |
-| UPS（CP650、CP1500） | [ups.md](ups.md) | 4／1 |
+| Synology NAS | [synology.md](synology.md) | 2／1 |
+| UPS（NUT、SNMP） | [ups.md](ups.md) | 4／1 |
 | GitHub | [github.md](github.md) | 2／1 |
 | Alertmanager | [alertmanager.md](alertmanager.md) | 2／1 |
 

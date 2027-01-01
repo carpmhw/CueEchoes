@@ -1,8 +1,8 @@
-# Synology DS723+
+# Synology NAS
 
 NAS 不直接呼叫 ntfy。既有的監控系統收集溫度，由 Grafana 判斷後發送，因此格式與 [Grafana](grafana.md) 相同。改由 Alertmanager 發送時，使用 [Alertmanager](alertmanager.md) 的格式。
 
-- 資料來源：DS723+ 的溫度指標
+- 資料來源：NAS 的溫度指標
 - Webhook 發送者：Grafana
 - 網址：`https://ntfy.example.com/cueechoes-test?template=grafana`
 

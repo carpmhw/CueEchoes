@@ -165,8 +165,14 @@ public sealed class NotificationExampleTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
         Assert.NotNull(limited.Headers.RetryAfter);
         // 範例的內容不會留在稽核或日誌。
-        var audit = await console.Browser.GetStringAsync("/api/audit/export?format=json");
-        foreach (var text in new[] { "vm-101", "CP1500", "node.example.com", "demo/issues/42" })
+        // 匯出會把中文寫成 \uXXXX，還原後再比對，否則含中文的標題永遠找不到。
+        var audit = JsonNode.Parse(await console.Browser.GetStringAsync("/api/audit/export?format=json"))!
+            .ToJsonString(new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        Assert.Contains(Topic, audit);
+        var title = (string?)Example("ups-snmp-resolved")["payload"]!["title"];
+        Assert.Contains("UPS（SNMP）", title);
+        // 日誌可能保留編碼後的內容，因此另外比對不受編碼影響的 SNMP。
+        foreach (var text in new[] { "vm-101", title!, "SNMP", "node.example.com", "demo/issues/42" })
             Assert.False(audit.Contains(text) || console.Log.Contains(text), "稽核或日誌含有範例內容。");
     }
 
