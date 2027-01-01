@@ -46,7 +46,7 @@ public sealed class NtfyLab : LabBase
             var directory = Directory.CreateDirectory(lab.Variables["LAB_TEMPLATE_DIR"]);
             if (!OperatingSystem.IsWindows())
                 directory.UnixFileMode |= UnixFileMode.OtherExecute | UnixFileMode.OtherRead;
-            lab.InstallTemplate("ce-proxmox", File.ReadAllBytes(Path.Combine(Root, "tests/contract/templates/ce-proxmox.yml")));
+            lab.InstallTemplate("ce-proxmox", File.ReadAllBytes(Path.Combine(Root, "examples/notifications/ce-proxmox.yml")));
             var managedPassword = lab.NewPassword();
             var hash = await lab.RunAsync(["run", "--rm", "-i", "--network", "none", Image, "user", "hash"], $"{managedPassword}\n{managedPassword}\n");
             lab.ManagedToken = lab.Protect("tk_" + RandomNumberGenerator.GetString("abcdefghijklmnopqrstuvwxyz0123456789", 29));
@@ -80,6 +80,9 @@ public sealed class NtfyLab : LabBase
         if (!OperatingSystem.IsWindows())
             File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.OtherRead);
     }
+
+    /// <summary>移除當次安裝的模板，回到原版只有內建模板的狀態。</summary>
+    public void RemoveTemplate(string name) => File.Delete(Path.Combine(Variables["LAB_TEMPLATE_DIR"], name + ".yml"));
 
     /// <summary>以官方 CLI 建立帳號並傳回密碼。</summary>
     public async Task<string> AddUserByCliAsync(string username, string role)

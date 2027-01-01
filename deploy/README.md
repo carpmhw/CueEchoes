@@ -242,6 +242,28 @@ docker compose exec -T cueechoes cat /keys/https/cueechoes.crt > cueechoes.crt
 
 **停用編輯**：設定 `NotificationTemplates__Enabled=false` 並重建後台容器，會隱藏入口並拒絕修改。草稿、修訂與匯出都保留，可直接開啟 `/templates` 查看；測試通知不受影響。改回 `true` 即可繼續編輯。
 
+#### 接上正式服務
+
+各服務直接向 ntfy 發送，不使用後台的管理 Token 或測試帳號，後台停機也不影響。欄位與設定見[通知範例](../examples/notifications/README.md)。
+
+1. 在「帳號」為這個服務建立一般帳號，只對需要的主題設定唯寫規則。
+2. 在「權限檢查」分別查詢匿名與這個帳號，確認匿名和預設權限不能寫入該主題。
+3. 建立有期限的 Token，存入服務的秘密欄位，以 `Authorization: Bearer` 標頭和 `Content-Type: application/json` 送出。**不要放進網址**，網址會留在代理與服務的日誌。
+4. 從服務發送一次測試，確認 ntfy 已接受、手機也有顯示。
+
+| ntfy 的回應 | 處理方式 |
+|---|---|
+| 401 | Token 無效或已到期，重新建立並更新服務 |
+| 403 | 沒有寫入權限，核對帳號的規則與主題名稱 |
+| 400，錯誤碼 40024、40042 | 內容不是有效的 JSON。檢查雙引號與換行有沒有跳脫，PVE 的 Body 要使用 `escape` |
+| 400，錯誤碼 40041；413 | 通知或請求內容過大，縮短後再送 |
+| 400，錯誤碼 40047 | 找不到模板，確認 `template-dir` 有同名的 `.yml` |
+| 400，錯誤碼 40043、40044、40048 | 模板語法或函式不支援，檢查上游檔案 |
+| 400，錯誤碼 40045 | 模板執行失敗，核對必要欄位與資料型別 |
+| 429 | 請求太頻繁，稍後再試或減少通知 |
+
+結果和預期不同時，先確認 ntfy 有沒有同名檔案覆蓋內建模板。要停止某個服務，撤銷它的 Token 即可，其他服務與後台測試不受影響。
+
 **自訂通知**：檔案與本機模式都預設關閉自訂。需要時在 Compose 的環境檔或 Portainer Stack 同時設定 `Writes__ReadOnly=false`、`Writes__SendTest=true`、`TestNotifications__AllowCustom=true` 並重建後台容器。確認使用契約支援的 ntfy 版本及預設訊息大小限制（4096 位元組）；若上游限制更小，請保持關閉。預覽只讀本機；實送會通知訂閱者。標題最多 256 位元組、標籤最多 8 個各 32 位元組，完整 UTF-8 JSON 含本文與跳脫字元最多 4096 位元組。設回 `TestNotifications__AllowCustom=false` 並重新套用即可關閉，基本測試與歷史紀錄保留。
 
 **檔案模式**：舊部署有指定主題且從未切換時沿用原檔，更新檔案無須重啟。啟用 `Writes__SendTest` 前，在 ntfy 的部署目錄建立兩個一般帳號。將 `example-test` 換成專用測試主題：
@@ -263,6 +285,7 @@ docker compose exec ntfy ntfy token add --label=cueechoes-test cueechoes-receive
 |---|---|
 | ntfy 管理 Token | 建立新的 Token，覆寫 `ntfy-token`，在總覽確認正常後，以 `ntfy token remove <管理員帳號> <舊 Token>` 撤銷舊的。不必重新啟動 |
 | 測試 Token | 覆寫對應的檔案，發送一次測試後撤銷舊的。不必重新啟動 |
+| 正式服務的 Token | 先建立新的並更新服務，確認收到通知後再撤銷舊的。在「Token」頁可查 30 天內到期的項目 |
 | Nginx 的 TLS 憑證 | 更新 Nginx 的憑證並重新載入，與後台無關 |
 | 後台的自備憑證 | **先**取代 `tls.key`，**再**取代 `tls.crt`，約 10 秒後核對瀏覽器顯示的是新憑證。不必重新啟動，但切換時新連線可能短暫中斷；順序相反時可能繼續使用舊憑證，重新啟動即可 |
 | 後台的自簽憑證 | 自動更新。懷疑私鑰外洩時執行 `docker compose exec cueechoes rm -r /keys/https`，再執行 `docker compose restart` |

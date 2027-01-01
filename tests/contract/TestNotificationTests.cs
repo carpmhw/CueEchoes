@@ -91,7 +91,7 @@ public sealed class TestNotificationTests : IAsyncLifetime
     public async Task 本機預覽與實際輸出一致()
     {
         static string Message(string template) => $"message: '{template.Replace("'", "''")}'";
-        var proxmox = File.ReadAllText(Path.Combine(LabBase.Root, "tests/contract/templates/ce-proxmox.yml"));
+        var proxmox = File.ReadAllText(Path.Combine(LabBase.Root, "examples/notifications/ce-proxmox.yml"));
         (string Yaml, string Payload, string State)[] cases = [
             .. new[] { "error", "warning", "info" }.Select(severity => (proxmox, $$"""{"severity":"{{severity}}","title":"備份提醒","message":"請檢查測試工作。"}""", "complete")),
             (Message("{{ .none }}|{{ .null }}|{{ .none.deep }}|{{.a.b}}"), """{"null":null,"a":{"b":"巢狀"}}""", "complete"),

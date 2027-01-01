@@ -261,7 +261,15 @@ export function useFakeServer({ authenticated = false, setupRequired = false } =
     if (path.startsWith('/api/audit/export?')) return server.reply()
     if (init.method === 'GET' && /^\/api\/audit\/\d+$/.test(path) && !(path in server.content)) return problem(404)
     if (init.method !== 'GET' && /^\/api\/(users|acl|test-notifications|audit)/.test(path)) {
-      server.changes.push({ call, body: init.body ? JSON.parse(init.body as string) : undefined })
+      // 模板測試會原樣嵌入編輯區的文字，內容可能不是有效的 JSON，由測試指定後台的回應。
+      const raw = init.body as string | undefined
+      let body: unknown = raw
+      try {
+        if (raw) body = JSON.parse(raw)
+      } catch {
+        // 保留原文。
+      }
+      server.changes.push({ call, body })
       return server.reply()
     }
     return Response.json(content)

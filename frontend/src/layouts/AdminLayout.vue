@@ -19,7 +19,7 @@ const workspace = provideWorkspace()
 /** 導覽的分組。名稱取自各頁的標題，兩處才不會不一致。 */
 const sections = [
   { label: '', paths: ['/'] },
-  { label: '資源', paths: ['/accounts', '/topics', '/tokens', '/templates'] },
+  { label: '資源', paths: ['/accounts', '/topics', '/tokens', '/templates', '/examples'] },
   { label: '診斷', paths: ['/permissions', '/test'] },
   { label: '管理', paths: ['/audit', '/settings'] },
 ].map(({ paths, ...section }) => ({ ...section, pages: paths.map((path) => ({ path, label: router.resolve(path).meta.title! })) }))
@@ -151,8 +151,8 @@ async function leave() {
           <li class="min-w-0"><span aria-current="page" class="font-bold wrap-anywhere" :translate="route.params.username ? 'no' : undefined">{{ route.params.username ?? route.meta.title }}</span></li>
         </ol>
       </nav>
-      <!-- 換成另一個帳號時重新建立頁面，不沿用前一個帳號的資料。 -->
-      <RouterView :key="$route.path" />
+      <!-- 換成另一個帳號或通知範例時重新建立頁面，不沿用前一份資料。 -->
+      <RouterView :key="`${$route.path} ${$route.query.example ?? ''}`" />
     </main>
   </div>
 

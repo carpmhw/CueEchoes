@@ -463,6 +463,130 @@ public sealed class DeploymentTests(LabImage image) : IClassFixture<LabImage>, I
         Assert.Equal(502, (await admin.RemoteFetchAsync(10, new Uri(proxy, "/api/session"), trust: trust)).Status);
     }
 
+    [Fact]
+    public async Task 後台停機時服務以範例直送且重啟後綁定仍可用()
+    {
+        const string topic = "cueechoes-test";
+        admin = await DeploymentLab.StartAsync(ntfy, image.Name);
+        await ConfigureAsync("Writes__SendTest=true", "Writes__CreateToken=true");
+        foreach (var (name, permission) in new[] { ("bound-sender", "write-only"), ("bound-receiver", "read-only"), ("pve-service", "write-only"), ("phone-test", "read-only") })
+        {
+            await ntfy.AddUserByCliAsync(name, "user");
+            await ntfy.RunCliAsync("access", name, topic, permission);
+        }
+        var service = ntfy.WithToken(await ntfy.AddTokenByCliAsync("pve-service", "pve"));
+        var phone = ntfy.WithToken(await ntfy.AddTokenByCliAsync("phone-test", "phone"));
+        using var browser = new AdminBrowser(admin.Entrance);
+        await browser.SignInAsync(admin.Password);
+        await BindAsync(browser, topic);
+
+        await admin.ComposeAsync("stop");
+        await Assert.ThrowsAsync<HttpRequestException>(() => browser.GetAsync($"http://127.0.0.1:{admin.Port}/healthz"));
+        using (var stream = new StreamReader(await phone.GetStreamAsync($"/{topic}/json")))
+        {
+            Assert.Contains("\"open\"", await stream.ReadLineAsync());
+            var cases = JsonNode.Parse(File.ReadAllText(Path.Combine(LabBase.Root, "examples/notifications/cases.json")))!.AsArray();
+            foreach (var id in new[] { "pve-root", "pve-error", "grafana-firing" })
+            {
+                var item = cases.Single(c => (string?)c!["id"] == id)!;
+                var template = (string?)item["template"];
+                var sent = await SendAsync(service, "POST", template is null ? "/" : $"/{topic}?template={template}", item["payload"]);
+                Assert.Equal("200", sent.Result);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var received = JsonNode.Parse((await stream.ReadLineAsync(timeout.Token))!)!;
+                Assert.Equal((string?)sent.Body!["id"], (string?)received["id"]);
+                Assert.Contains((string)item["expected"]!["titleIncludes"]!, (string?)received["title"]);
+            }
+        }
+
+        await admin.ComposeAsync("start");
+        await admin.ComposeAsync("up", "-d", "--no-build", "--wait");
+        await browser.SignInAsync(admin.Password);
+        Assert.Equal("active", (string?)(await browser.GetFromJsonAsync<JsonNode>(TestPath + "/settings"))!["state"]);
+        await SendTestAsync(browser, topic);
+        await admin.AssertCleanLogsAsync();
+    }
+
+    /// <summary>從加入收發設定、自訂通知與模板之前的正式版升級，原本的檔案設定不必修改，之後才逐項開放並切回檔案。</summary>
+    [Fact]
+    public async Task 從v1_3升級後沿用檔案設定且可啟用綁定再切回檔案()
+    {
+        const string previous = "ghcr.io/carpmhw/cueechoes:v1.3.0@sha256:94eae5bd68747c7cfb7d74b7dfcd8bd04f8578976e98bdca8033c620e4401ce9";
+        const string topic = "cueechoes-test";
+        admin = await DeploymentLab.StartAsync(ntfy, previous);
+        foreach (var (name, permission, file) in new[] { ("file-sender", "write-only", "test-publisher-token"), ("file-receiver", "read-only", "test-subscriber-token"), ("bound-sender", "write-only", ""), ("bound-receiver", "read-only", "") })
+        {
+            await ntfy.AddUserByCliAsync(name, "user");
+            await ntfy.RunCliAsync("access", name, topic, permission);
+            if (file.Length > 0)
+                File.WriteAllText(Path.Combine(admin.SecretsDirectory, file), await ntfy.AddTokenByCliAsync(name, name));
+        }
+        await ConfigureAsync("Writes__SendTest=true", $"TestNotifications__Topics__0={topic}");
+        using var browser = new AdminBrowser(admin.Entrance);
+        await browser.SignInAsync(admin.Password);
+        (await browser.PutAsJsonAsync($"/api/topics/{topic}", new { description = "升級前登錄" })).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NotFound, (await browser.GetAsync(TestPath + "/settings")).StatusCode);
+
+        // 只更換映像，其他設定不變。
+        File.WriteAllText(admin.EnvironmentFile, File.ReadAllText(admin.EnvironmentFile).Replace(previous, image.Name));
+        await ConfigureAsync();
+        await browser.SignInAsync(admin.Password);
+        Assert.Contains("升級前登錄", (await browser.GetFromJsonAsync<JsonArray>("/api/topics"))!.Select(item => (string?)item!["description"]));
+        var settings = (await browser.GetFromJsonAsync<JsonNode>(TestPath + "/settings"))!;
+        Assert.Equal(("files", "files", false, false), ((string?)settings["source"], (string?)settings["state"], (bool)settings["canCustom"]!, (bool)settings["canTemplate"]!));
+        await SendTestAsync(browser, topic);
+
+        // 逐項開放後改用後台綁定，再明確切回檔案。
+        await ConfigureAsync("Writes__CreateToken=true", "TestNotifications__AllowCustom=true", "TestNotifications__AllowTemplates=true");
+        await browser.SignInAsync(admin.Password);
+        await BindAsync(browser, topic);
+        settings = (await browser.GetFromJsonAsync<JsonNode>(TestPath + "/settings"))!;
+        Assert.Equal(("active", true, true), ((string?)settings["state"], (bool)settings["canCustom"]!, (bool)settings["canTemplate"]!));
+        (await browser.PutAsJsonAsync(TestPath + "/settings", new { action = "files", revision = (long)settings["revision"]! })).EnsureSuccessStatusCode();
+        await SendTestAsync(browser, topic);
+
+        // 關閉新功能後，基本測試仍以原本的檔案運作。
+        await ConfigureAsync("Writes__CreateToken=false", "TestNotifications__AllowCustom=false", "TestNotifications__AllowTemplates=false");
+        await browser.SignInAsync(admin.Password);
+        Assert.Equal("files", (string?)(await browser.GetFromJsonAsync<JsonNode>(TestPath + "/settings"))!["state"]);
+        await SendTestAsync(browser, topic);
+        await admin.AssertCleanLogsAsync();
+    }
+
+    private const string TestPath = "/api/test-notifications";
+
+    /// <summary>加入或取代部署設定並重建容器。</summary>
+    private async Task ConfigureAsync(params string[] settings)
+    {
+        var names = settings.Select(line => line.Split('=')[0]).ToHashSet();
+        File.WriteAllLines(admin!.EnvironmentFile, [.. File.ReadAllLines(admin.EnvironmentFile).Where(line => !names.Contains(line.Split('=')[0])), .. settings]);
+        await admin.ComposeAsync("up", "-d", "--no-build", "--wait", "--wait-timeout", "90");
+    }
+
+    /// <summary>以既有的收發帳號建立綁定，逐題驗證後啟用。</summary>
+    private static async Task BindAsync(AdminBrowser browser, string topic)
+    {
+        // 只在失敗時附上路徑與狀態碼，回應內容可能含有帳號資料。
+        async Task<JsonNode> PostAsync(string path, object body)
+        {
+            var response = await browser.PostAsJsonAsync(TestPath + path, body);
+            Assert.True(response.IsSuccessStatusCode, $"{path} {(int)response.StatusCode}");
+            return (await response.Content.ReadFromJsonAsync<JsonNode>())!;
+        }
+        var id = (string)(await PostAsync("/setup/plan", new { mode = "existing", sender = "bound-sender", receiver = "bound-receiver", topics = new[] { topic }, days = 30, revision = 0 }))["id"]!;
+        await PostAsync("/setup/apply", new { planId = id, revision = 0, requestId = Guid.NewGuid() });
+        Assert.True((bool)(await PostAsync($"/setup/{id}/verify", new { revision = 1, topic }))["received"]!);
+        await PostAsync($"/setup/{id}/activate", new { revision = 2 });
+    }
+
+    /// <summary>送出一次基本測試並確認接收端已收到。</summary>
+    private static async Task SendTestAsync(AdminBrowser browser, string topic)
+    {
+        var response = await browser.PostAsJsonAsync(TestPath, new { topic });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True((bool)(await response.Content.ReadFromJsonAsync<JsonNode>())!["received"]!);
+    }
+
     /// <summary>從後台建立帳號並確認成功。</summary>
     private static async Task CreateUserAsync(AdminBrowser browser, string username)
     {

@@ -2,6 +2,7 @@
 import { computed, nextTick, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { ApiError, describeError, TemplateBody } from '@/api'
 import { Button } from '@/components/ui/button'
+import { describeIncompatibility, formatPayload, nameOf, type NotificationExample } from '@/examples'
 import { useFetched } from '@/fetched'
 import { request } from '@/session'
 
@@ -14,7 +15,7 @@ interface Preview {
   name: string; bytes: number; reason: string | null
   estimate: { title: string; message: string; priority: number } | null
 }
-const props = defineProps<{ topic: string; revision: number; sending: boolean; preferred?: string }>()
+const props = defineProps<{ topic: string; revision: number; sending: boolean; preferred?: string; example?: NotificationExample }>()
 const emit = defineEmits<{ confirm: [body: TemplateBody]; invalidate: [] }>()
 const path = '/api/test-notifications/template'
 const { data, problem, reload } = useFetched(() => request<Catalog>('GET', path + 's'))
@@ -27,6 +28,10 @@ const name = ref('')
 const error = ref('')
 const notice = ref('')
 const missing = ref(false)
+/** 等待登錄模板後帶入的範例。 */
+const waiting = shallowRef(props.example)
+/** 編輯區目前使用的範例，送出前依它的規則檢查。按「重設內容」或改選模板後才不再套用。 */
+const loaded = shallowRef<NotificationExample>()
 const preview = shallowRef<Preview>()
 const confirmed = shallowRef<TemplateBody>()
 const busy = ref(false)
@@ -43,6 +48,18 @@ watch(catalog, value => {
   if (value!.items.some(t => t.id === props.preferred)) id.value = props.preferred
   else missing.value = true
 }, { once: true })
+const available = computed(() => catalog.value?.items.find(t => t.name === waiting.value?.template))
+// 只在同名模板第一次出現時自動帶入。使用者已先填寫時保留輸入，改由按鈕決定。
+watch(available, (item, previous) => { if (item && !previous && !payload.value) applyExample() })
+
+// 先改選模板再填入，改選會清空編輯區。
+function applyExample() {
+  const example = waiting.value!
+  id.value = available.value!.id
+  payload.value = formatPayload(example)
+  loaded.value = example
+  waiting.value = undefined
+}
 
 // 編輯、切換來源或重設後，晚到的預覽不再具有確認效力。
 function invalidate() {
@@ -52,11 +69,12 @@ function invalidate() {
   emit('invalidate')
 }
 watch([payload, () => props.topic, () => props.revision, catalog], invalidate, { flush: 'sync' })
-watch(id, () => { payload.value = ''; invalidate() }, { flush: 'sync' })
+watch(id, () => { payload.value = ''; loaded.value = undefined; invalidate() }, { flush: 'sync' })
 
 // 範例只從目錄取用，重設和載入都不觸發上游讀取。
 function load(sample?: object) {
   invalidate()
+  loaded.value = undefined
   payload.value = sample ? JSON.stringify(sample, null, 2) : ''
   editor.value?.focus()
 }
@@ -65,6 +83,13 @@ function load(sample?: object) {
 async function showPreview() {
   if (busy.value || props.sending || !props.topic) return
   invalidate()
+  const incompatible = loaded.value && describeIncompatibility(loaded.value, payload.value)
+  if (incompatible) {
+    error.value = `與範例不相容：${incompatible}。沒有送出；這是範例的規則，不代表 ntfy 也會拒絕。要改測其他資料，請先按「重設內容」。`
+    await nextTick()
+    editor.value?.focus()
+    return
+  }
   const current = generation
   const body = new TemplateBody(props.topic, props.revision, id.value, payload.value)
   busy.value = true
@@ -126,6 +151,12 @@ async function change(remove?: string) {
   <fieldset v-if="catalog" class="grid min-w-0 grid-cols-1 gap-3 border-t pt-3" :disabled="sending">
     <legend class="font-bold">模板測試</legend>
     <p v-if="missing">指定的模板已解除登錄，請重新選擇。</p>
+    <div v-if="waiting && available" class="flex flex-wrap items-center gap-2">
+      <p>{{ waiting.template }} 已登錄，目前的內容仍保留。</p>
+      <Button type="button" variant="outline" @click="applyExample">改用範例</Button>
+    </div>
+    <p v-else-if="waiting">尚未登錄 {{ waiting.template }}。請先確認 ntfy 已安裝，再到「自訂模板設定」登錄同名模板，就會帶入範例「{{ nameOf(waiting) }}」。</p>
+    <p v-if="loaded">已帶入範例「{{ nameOf(loaded) }}」。預覽前會先檢查範例的必要欄位。</p>
     <label for="template-name">命名模板</label>
     <select id="template-name" name="templateId" v-model="id" class="min-h-11 min-w-0 rounded-md border bg-background px-2 text-foreground">
       <option v-for="t in catalog.items" :key="t.id" :value="t.id">{{ t.name }}（{{ t.id.startsWith('builtin-') ? '內建' : '已登錄' }}）</option>

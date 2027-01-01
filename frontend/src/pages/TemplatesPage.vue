@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, shallowRef, useTemplateRef } from 'vue'
+import { computed, nextTick, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { describeError } from '@/api'
 import PageHeader from '@/components/PageHeader.vue'
 import StateMark from '@/components/StateMark.vue'
 import TemplateEditor from '@/components/TemplateEditor.vue'
 import { Button } from '@/components/ui/button'
+import { findExample, formatPayload, missingExample } from '@/examples'
 import { useFetched } from '@/fetched'
 import { request } from '@/session'
 import { statuses, templateLimit, templatesPath, type TemplateContent, type TemplateList, type TemplateOpening, type TemplateView } from '@/templates'
@@ -37,6 +39,18 @@ function show(next: TemplateOpening) {
   opening.value = next
   opened.value++
 }
+
+// 從通知範例前來時以範例的模板開啟新草稿，不會儲存。只在第一次讀到清單時執行，重新整理不取代編輯中的內容。
+const wanted = useRoute().query.example
+watch(data, (list) => {
+  if (wanted === undefined) return
+  const example = findExample(wanted)
+  const reference = list!.references.find((item) => item.name === example?.template)
+  opener = 'new'
+  if (!example) openProblem.value = missingExample
+  else if (!reference) openProblem.value = '這個範例不使用模板，請到測試通知以自訂通知試送。'
+  else show(list!.editable ? { content: { yaml: reference.yaml, payload: formatPayload(example) } } : { reference })
+}, { once: true })
 
 /** 可以離開目前的編輯區時傳回 true。同時使先前尚未完成的開啟失效。 */
 async function leave(from: string) {

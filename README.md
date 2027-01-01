@@ -38,6 +38,7 @@ ntfy 寫入與測試通知預設關閉，需[逐項開放](deploy/README.md#開�
 | 總覽 | 查看待核對事件、近 24 小時失敗數、主題數、最近操作、版本、憑證與功能限制。按「檢查到期」才查詢 30 天內到期的 Token |
 | 帳號 | 建立或刪除一般帳號、重設密碼、設定或移除單一主題規則、管理服務 Token。新增規則時可選入已登錄的主題 |
 | 通知模板 | 離線編輯 ntfy 訊息模板的草稿，檢查 YAML、預覽、比對與回復修訂，匯入匯出 `.yml`。由管理員安裝到 ntfy 後再試送 |
+| 通知範例 | 查看 Proxmox VE、Grafana、Synology、UPS、GitHub 與 Alertmanager 的合成事件、必要欄位、預期結果與服務設定，可帶到模板編輯或測試通知 |
 | 權限檢查 | 依帳號（含匿名）查主題，或用 `/permissions?topic=nas` 反查帳號。可模擬一條精確規則的變更，不會儲存或試發 |
 | 主題與規則 | 登錄用途、服務、環境、標籤與預期收發帳號，核對登錄與同名精確規則的差異 |
 | Token | 查詢一般帳號的 Token，篩選 7、14、30 天內到期的項目，例如 `/tokens?days=30`。部分查詢失敗時只統計成功的帳號 |
@@ -76,6 +77,14 @@ ntfy 寫入與測試通知預設關閉，需[逐項開放](deploy/README.md#開�
 匯出後由管理員[安裝到 ntfy](deploy/README.md#安裝通知模板)，再記錄已安裝的修訂並試送。「最近一次實測成功」只屬於當時記錄的修訂；改過草稿、重新記錄安裝或解除對應後會回到「尚未驗證」，舊結果留在版本紀錄。權限、限流或連線問題不會改變實測結果。後台讀不到 ntfy 的檔案，不能保證內容相同。封存不會刪除 ntfy 的檔案，也不會停用使用中的服務。
 
 `github`、`grafana`、`alertmanager` 參考模板取自 [ntfy v2.41.0](https://github.com/binwiederhier/ntfy/tree/v2.41.0/server/templates)（Apache-2.0），`ce-proxmox` 是專案範例，需由發送端提供 `title`、`message` 與 `severity`。
+
+### 通知範例
+
+載入、下載與複製都不會發送通知，也不會呼叫後台。「到通知模板編輯」會開啟尚未儲存的草稿；「到測試通知試送」只帶入資料，仍要選主題、預覽並確認。
+
+每個來源都附一筆反例。資料缺少必要欄位、`alerts` 是空的或事件不支援時，會在送出前標示「與範例不相容」。JSON 寫錯時則指出行列。這些是範例的規則，不代表 ntfy 也會拒絕。
+
+有效範例都在隔離的 ntfy v2.41.0 以專用唯寫 Token 直送並確認收件，**沒有接過真實的 PVE、NAS、UPS 或其他服務**。各來源的設定與驗證層級見[範例說明](examples/notifications/README.md)，接上正式服務見[部署手冊](deploy/README.md#接上正式服務)。
 
 ### Token 換發
 
@@ -134,6 +143,7 @@ Ntfy__Url=http://127.0.0.1:5183 dotnet run --project backend/CueEchoes.Api --url
 ## 測試
 
 ```bash
+node examples/notifications/check.ts  # 離線檢查通知範例
 dotnet test backend/CueEchoes.Api.Tests
 npm --prefix frontend test
 npm --prefix frontend run build

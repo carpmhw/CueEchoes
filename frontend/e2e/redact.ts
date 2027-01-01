@@ -9,7 +9,7 @@ const lines = ['<i>測試🙂</i>', '字'.repeat(80), '中文🙂', 'a'.repeat(1
 export default class RedactSecrets implements Reporter {
   // 清單報告會引用失敗的程式行；發送通知的案例只輸出測試位置，避免洩漏欄位內容。
   onTestEnd(test: TestCase, result: TestResult) {
-    if (!/(testNotifications|templates)\.spec\.ts$/.test(test.location.file)) return
+    if (!/(testNotifications|templates|examples)\.spec\.ts$/.test(test.location.file)) return
     for (const error of result.errors) {
       for (const key of ['message', 'stack', 'snippet', 'value'] as const) {
         const original = error[key]

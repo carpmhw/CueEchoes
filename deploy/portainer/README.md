@@ -127,6 +127,8 @@ ntfy token add --label=cueechoes cueadmin
 
 測試通知預設關閉。用精靈時在 Stack 設定 `Writes__ReadOnly=false`、`Writes__SendTest=true`、`Writes__CreateToken=true`；新建帳號才開 `Writes__CreateUser=true`，補權限才開 `Writes__SetAccess=true`。按 **Update the stack** 後到「測試通知」確認差異，逐主題驗證後啟用。既有檔案模式可繼續使用，參閱[開放修改功能](../README.md#開放修改功能)。
 
+模板測試另需 `TestNotifications__AllowTemplates=true`，自訂通知另需 `TestNotifications__AllowCustom=true`。「通知範例」不需要任何開關。正式服務使用自己的唯寫 Token 直接向 ntfy 發送，見[接上正式服務](../README.md#接上正式服務)。
+
 其他應用程式設定見 [`.env.example`](../.env.example)。略過 `COMPOSE_FILE` 和 `PROXY_NETWORK`。一般部署的 `secrets/cueechoes/` 對應 `/srv/cueechoes/secrets/`；`docker compose exec -T cueechoes` 改用 `docker exec cueechoes-cueechoes-1`。
 
 ## 維運

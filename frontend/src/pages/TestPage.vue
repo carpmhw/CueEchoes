@@ -8,6 +8,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import NotificationSettings from '@/components/NotificationSettings.vue'
 import StateMark from '@/components/StateMark.vue'
 import { Button } from '@/components/ui/button'
+import { findExample, missingExample, nameOf } from '@/examples'
 import { useFetched } from '@/fetched'
 import { request } from '@/session'
 import { useRoute } from 'vue-router'
@@ -36,8 +37,12 @@ const revision = ref<number>()
 const templateRevision = ref<number>()
 const probe = useTemplateRef('probe')
 /** 從通知模板前來時要預選的登錄識別碼。只代為選擇，仍須填寫資料、預覽並確認才會發送。 */
-const wanted = useRoute().query.template
+const { template: wanted, example: wantedExample } = useRoute().query
 const preferred = typeof wanted === 'string' ? wanted : undefined
+/** 從通知範例前來時要帶入的資料。沒有模板的範例改填自訂通知。 */
+const example = findExample(wantedExample)
+/** 自訂通知的欄位目前確實是範例的內容，清除草稿後就不再成立。 */
+const filled = ref(false)
 const settled = ref(false)
 const templateMode = computed(() => mode.value === 'template')
 const mode = ref('basic')
@@ -62,12 +67,21 @@ function clearDraft() {
   title.value = message.value = tags.value = ''
   priority.value = 3
   mode.value = 'basic'
+  filled.value = false
 }
 onUnmounted(() => { left = true; clearDraft() })
-watch(revision, clearDraft)
-watch(templateRevision, (value, previous) => {
+// 設定變更時先清除草稿。對應的模式從未開放變成開放時，才帶入網址指定的模板或範例；範例的 topic 只是示意，主題仍由使用者選擇。
+watch([revision, templateRevision], ([customNow, templateNow], [customBefore, templateBefore]) => {
   clearDraft()
-  if (preferred && value !== undefined && previous === undefined) mode.value = 'template'
+  if ((preferred || example?.template) && templateNow !== undefined && templateBefore === undefined) mode.value = 'template'
+  if (!example || example.template || customNow === undefined || customBefore !== undefined) return
+  const content = example.payload as unknown as NotificationContent
+  title.value = content.title
+  message.value = content.message
+  priority.value = content.priority
+  tags.value = content.tags.join(', ')
+  mode.value = 'custom'
+  filled.value = true
 })
 watch(mode, (_, prior) => { if (prior === 'template') result.value = undefined })
 watch([topic, title, message, priority, tags, mode], () => {
@@ -165,7 +179,13 @@ function describeLost(sent: string): TestResult {
         <p class="wrap-anywhere">{{ data.disabledReason }}</p>
       </div>
     </div>
-    <p v-if="preferred && settled && templateRevision === undefined" class="mb-4">目前不能使用模板測試，請依部署手冊開放 TestNotifications__AllowTemplates 並確認收發設定。</p>
+    <p v-if="wantedExample !== undefined && !example" role="alert" class="mb-4">{{ missingExample }}</p>
+    <template v-else-if="example && !example.template && settled">
+      <p v-if="revision === undefined" class="mb-4 wrap-anywhere">目前不能使用自訂通知，請依部署手冊開放 TestNotifications__AllowCustom 並確認收發設定。</p>
+      <p v-else-if="!filled" class="mb-4">設定已變更，範例內容已清除。請回<RouterLink to="/examples" class="text-primary underline underline-offset-4">通知範例</RouterLink>重新帶入。</p>
+      <p v-else-if="custom" class="mb-4">已帶入範例「{{ nameOf(example) }}」。請選擇測試主題，預覽後再確認發送。</p>
+    </template>
+    <p v-if="(preferred || example?.template) && settled && templateRevision === undefined" class="mb-4 wrap-anywhere">目前不能使用模板測試，請依部署手冊開放 TestNotifications__AllowTemplates 並確認收發設定。</p>
     <form v-if="!data.disabledReason" class="grid grid-cols-1 gap-4 rounded-md border bg-card p-4" autocomplete="off" @submit.prevent="templateMode ? probe?.showPreview() : custom ? showPreview() : submit()">
       <fieldset v-if="revision !== undefined || templateRevision !== undefined" class="flex flex-wrap gap-x-5" :disabled="sending">
         <legend class="font-medium">通知模式</legend>
@@ -180,7 +200,7 @@ function describeLost(sent: string): TestResult {
           <span class="min-w-0 font-mono wrap-anywhere" translate="no">{{ name }}</span>
         </label>
       </fieldset>
-      <TemplateProbe v-if="templateMode && templateRevision !== undefined" ref="probe" :topic :revision="templateRevision" :sending :preferred @confirm="submit" @invalidate="result = undefined; sendProblem = ''" />
+      <TemplateProbe v-if="templateMode && templateRevision !== undefined" ref="probe" :topic :revision="templateRevision" :sending :preferred :example="example?.template ? example : undefined" @confirm="submit" @invalidate="result = undefined; sendProblem = ''" />
       <fieldset v-if="custom" :disabled="sending" class="grid min-w-0 grid-cols-1 gap-3 border-t pt-4">
         <legend class="font-bold">通知內容</legend>
         <label for="custom-title">標題（選填）</label>

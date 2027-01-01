@@ -1,0 +1,7 @@
+{
+  "topic": "cueechoes-test",
+  "title": "[PVE][{{ severity }}] {{ escape title }}",
+  "message": "{{ escape message }}",
+  "priority": 4,
+  "tags": ["warning"]
+}

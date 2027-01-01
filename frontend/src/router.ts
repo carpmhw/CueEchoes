@@ -5,6 +5,7 @@ import AdminLayout from './layouts/AdminLayout.vue'
 import AccountsPage from './pages/AccountsPage.vue'
 import AuditPage from './pages/AuditPage.vue'
 import AuditDetailPage from './pages/AuditDetailPage.vue'
+import ExamplesPage from './pages/ExamplesPage.vue'
 import HomePage from './pages/HomePage.vue'
 import LoginPage from './pages/LoginPage.vue'
 import PermissionsPage from './pages/PermissionsPage.vue'
@@ -43,6 +44,7 @@ export function createAppRouter(history: RouterHistory) {
           { path: 'accounts/:username/tokens', name: 'tokens', component: TokensPage, props: true, meta: { title: '帳號的 Token', parent: '/accounts' } },
           { path: 'tokens', component: TokenInventoryPage, meta: { title: 'Token', wide: true } },
           { path: 'templates', component: TemplatesPage, meta: { title: '通知模板', wide: true } },
+          { path: 'examples', component: ExamplesPage, meta: { title: '通知範例', wide: true } },
           { path: 'topics', component: TopicsPage, meta: { title: '主題與規則', wide: true } },
           { path: 'permissions', component: PermissionsPage, meta: { title: '權限檢查' } },
           { path: 'test', component: TestPage, meta: { title: '測試通知' } },

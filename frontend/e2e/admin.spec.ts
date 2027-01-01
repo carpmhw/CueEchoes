@@ -228,7 +228,7 @@ test('只用鍵盤收合側欄並切換頁面，跳到主要內容仍可用', as
   await page.keyboard.press('Enter')
   await expect(page.getByRole('button', { name: '展開導覽' })).toBeFocused()
   const nav = page.getByRole('navigation', { name: '主要功能' })
-  await expect(nav.getByRole('link')).toHaveCount(9)
+  await expect(nav.getByRole('link')).toHaveCount(10)
   await expect(nav.getByRole('link', { name: '主題與規則' })).toHaveAttribute('aria-current', 'page')
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme })
