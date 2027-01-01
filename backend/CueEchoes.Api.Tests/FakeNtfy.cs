@@ -35,7 +35,7 @@ public sealed class FakeNtfy : IAsyncDisposable
     /// <summary>收到的變更，格式為「方法 路徑 內容」。</summary>
     public ConcurrentQueue<string> Writes { get; } = [];
 
-    /// <summary>回應方式，預設為正常的 v2.39.0。</summary>
+    /// <summary>回應方式，預設為正常的 v2.41.0。</summary>
     public Func<HttpContext, Task> Respond { get; set; } = RespondNormally;
 
     public string Url => app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
@@ -70,7 +70,7 @@ public sealed class FakeNtfy : IAsyncDisposable
     {
         _ when context.Request.Method != "GET" => """{"success":true}""",
         "/v1/health" => """{"healthy":true,"role":"active"}""",
-        "/v1/version" => """{"version":"2.39.0","commit":"052c966","date":""}""",
+        "/v1/version" => """{"version":"2.41.0","commit":"87a5e53","date":""}""",
         "/v1/users" => Users,
         "/v1/users/tokens" => "[]",
         _ => throw new InvalidOperationException("後台呼叫了預期外的路徑。"),
@@ -93,7 +93,7 @@ public sealed class StubNtfyClient : INtfyAdminClient
 {
     public ProbeResult Health { get; set; } = Reply(200, """{"healthy":true}""");
 
-    public ProbeResult Version { get; set; } = Reply(200, """{"version":"2.39.0","commit":"052c966","date":""}""");
+    public ProbeResult Version { get; set; } = Reply(200, """{"version":"2.41.0","commit":"87a5e53","date":""}""");
 
     public ProbeResult Users { get; set; } = Reply(200, FakeNtfy.Users);
 

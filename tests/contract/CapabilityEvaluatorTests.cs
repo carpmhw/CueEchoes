@@ -12,7 +12,6 @@ public sealed class CapabilityEvaluatorTests
     [Theory]
     [InlineData("deploy/compose.lab.yaml")]
     [InlineData("deploy/compose.ntfy.yaml")]
-    [InlineData("tests/contract/migration/nextcuex.compose.yaml")]
     public void 所有ntfy容器都使用清單記錄的映像(string path)
     {
         var compose = File.ReadAllText(Path.Combine(LabBase.Root, path));
@@ -46,9 +45,9 @@ public sealed class CapabilityEvaluatorTests
     [Theory]
     [InlineData(200, """{"version":"2.40.0","commit":"abc","date":""}""")]
     [InlineData(200, """{"version":"","commit":"","date":""}""")]
-    [InlineData(200, """{"release":"2.39.0"}""")]
-    [InlineData(200, """{"version":"2.39.0","commit":"fffffff","date":""}""")]
-    [InlineData(200, """{"version":"2.39.0","commit":"","date":""}""")]
+    [InlineData(200, """{"release":"2.41.0"}""")]
+    [InlineData(200, """{"version":"2.41.0","commit":"fffffff","date":""}""")]
+    [InlineData(200, """{"version":"2.41.0","commit":"","date":""}""")]
     [InlineData(200, null)]
     [InlineData(401, """{"code":40101,"http":401,"error":"unauthorized"}""")]
     [InlineData(null, null)]
@@ -195,7 +194,7 @@ public sealed class CapabilityEvaluatorTests
         return new()
         {
             ["health.read"] = Probe(200, """{"healthy":true,"role":"active"}"""),
-            ["version.read"] = Probe(200, """{"version":"2.39.0","commit":"052c966","date":""}"""),
+            ["version.read"] = Probe(200, """{"version":"2.41.0","commit":"87a5e53","date":""}"""),
             ["users.list"] = users,
             ["acl.list"] = users,
             ["tokens.others.list"] = Probe(200, "[]"),

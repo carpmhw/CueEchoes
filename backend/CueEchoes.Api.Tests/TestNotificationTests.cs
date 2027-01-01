@@ -945,7 +945,7 @@ public sealed class TestNotificationTests : IAsyncLifetime
     public async Task 沒有開放或無法驗證上游時停用並說明原因(string problem, string reason)
     {
         if (problem == "version")
-            overrides["/v1/version"] = context => context.Response.WriteAsync("""{"version":"2.40.0","commit":"052c966","date":""}""");
+            overrides["/v1/version"] = context => context.Response.WriteAsync("""{"version":"2.40.0","commit":"87a5e53","date":""}""");
         foreach (var key in lab.Settings.Keys.Where(k => k.StartsWith(problem)).ToArray())
             lab.Settings.Remove(key);
         await SignInAsync();
@@ -1103,7 +1103,7 @@ public sealed class TestNotificationTests : IAsyncLifetime
         if (mode == "readonly") lab.Settings["Writes:ReadOnly"] = "true";
         if (mode == "closed") lab.Settings["Writes:SendTest"] = "false";
         if (mode == "offline") lab.Settings["Ntfy:Url"] = "";
-        if (mode == "version") overrides["/v1/version"] = c => c.Response.WriteAsync("""{"version":"2.40.0","commit":"052c966"}""");
+        if (mode == "version") overrides["/v1/version"] = c => c.Response.WriteAsync("""{"version":"2.40.0","commit":"87a5e53"}""");
         await SignInAsync();
         var settings = await ReadAsync(await browser.SendAsync("GET", "/api/test-notifications/settings"));
         Assert.Equal("unset", (string?)settings["source"]);

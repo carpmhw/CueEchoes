@@ -1,10 +1,10 @@
 {
   "baseline": {
-    "image": "binwiederhier/ntfy:v2.39.0",
-    "digest": "sha256:0d9454429e6ae94723076da75068319e9ad6a9a0d1a4cf73004ba9f21a48e16d",
-    "version": "2.39.0",
-    "commit": "052c966959cb0706943aed8359a0e627c2535d3e",
-    "source": "https://github.com/binwiederhier/ntfy/tree/v2.39.0"
+    "image": "binwiederhier/ntfy:v2.41.0",
+    "digest": "sha256:08ef0c00ff7d0d6b2bbd706944fdd3e0da30f317905426ffbc76c3d73d33cb90",
+    "version": "2.41.0",
+    "commit": "87a5e53ab4170a0eff7d7df20e4c39c9f3fd3988",
+    "source": "https://github.com/binwiederhier/ntfy/tree/v2.41.0"
   },
   "templates": {
     "method": "POST", "path": "/{topic}", "header": "X-Template", "mediaType": "application/json",

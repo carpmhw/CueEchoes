@@ -51,7 +51,7 @@ public static class TemplateEndpoints
     /// <summary>兩份 32 KiB 內容經 JSON 跳脫後仍放得下。</summary>
     private const int MaximumRequestBytes = 256 * 1024;
 
-    /// <summary>ntfy v2.39.0 的內建模板與專案範例，原文隨版本打包，不在執行時取得。</summary>
+    /// <summary>ntfy v2.41.0 的內建模板與專案範例，原文隨版本打包，不在執行時取得。</summary>
     private static readonly TemplateReference[] References = [.. ((string[])["alertmanager", "ce-proxmox", "github", "grafana"])
         .Select(name =>
         {

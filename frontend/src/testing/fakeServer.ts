@@ -29,7 +29,7 @@ function healthy() {
     } as Dashboard,
     '/api/status': {
       observedAt: at, upstream: 'http://ntfy', manageable: true,
-      health: fresh(true), version: fresh('2.39.0'), users: fresh(3), rules: fresh(3),
+      health: fresh(true), version: fresh('2.41.0'), users: fresh(3), rules: fresh(3),
     } as Status,
     '/api/capabilities': [
       { id: 'users.list', title: '帳號清單', kind: 'read', enabled: true, reason: null, manual: null },
@@ -77,7 +77,7 @@ function healthy() {
     '/api/test-notifications/settings': {
       source: 'files', state: 'files', revision: 0, enabled: true, hasKeys: true, canVerify: true, canCustom: false, canTemplate: false, restrictions: {},
       topics: ['lab-alerts', 'lab-home'], deployed: ['lab-alerts', 'lab-home'], accounts: [], credentials: [],
-      version: fresh('2.39.0'), health: fresh(true), candidate: null,
+      version: fresh('2.41.0'), health: fresh(true), candidate: null,
     },
     '/api/audit?unresolved=false': { entries: [] as unknown[], next: null as number | null, retentionDays: 90 },
     '/api/audit?unresolved=true': { entries: [] as unknown[], next: null as number | null, retentionDays: 90 },

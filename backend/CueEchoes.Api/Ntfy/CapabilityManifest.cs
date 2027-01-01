@@ -15,7 +15,7 @@ public sealed record CapabilityManifest(Baseline Baseline, IReadOnlyList<Operati
     /// </summary>
     public static CapabilityManifest Load()
     {
-        using var stream = typeof(CapabilityManifest).Assembly.GetManifestResourceStream("ntfy-v2.39.0.json")!;
+        using var stream = typeof(CapabilityManifest).Assembly.GetManifestResourceStream("ntfy-v2.41.0.json")!;
         return JsonSerializer.Deserialize<CapabilityManifest>(stream, new JsonSerializerOptions(JsonSerializerDefaults.Web)
         {
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,

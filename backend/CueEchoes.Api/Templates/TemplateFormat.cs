@@ -27,7 +27,7 @@ internal sealed partial record TemplateFormat(string Yaml, string? Title, string
     {
         var yaml = text.StartsWith('\uFEFF') ? text[1..] : text;
         problem = Encoding.UTF8.GetByteCount(yaml) > MaximumBytes ? new(TooLarge) : null;
-        // 先擋下解析器接受但 ntfy v2.39.0 會拒絕或判讀不同的寫法，例如 NUL、行首的指令與 Tab。
+        // 先擋下解析器接受但 ntfy v2.41.0 會拒絕或判讀不同的寫法，例如 NUL、行首的指令與 Tab。
         for (var (i, line, column) = (0, 1, 1); problem is null && i < yaml.Length; i++, column++)
         {
             if (char.IsControl(yaml[i]) && yaml[i] is not ('\t' or '\r' or '\n') || yaml[i] is '\uFFFE' or '\uFFFF')

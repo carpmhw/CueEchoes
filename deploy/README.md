@@ -228,14 +228,14 @@ docker compose exec -T cueechoes cat /keys/https/cueechoes.crt > cueechoes.crt
 
 在「測試通知」選兩個不同的一般帳號，核對發送唯寫、接收唯讀與匿名權限，預覽差異後確認。每次選一個主題發送驗證，全部通過再啟用。只用合成資料，手機顯示另行確認。部署清單非空時限制本機範圍；空時只允許精靈保存的主題。換發後確認舊憑證用途，再至帳號頁獨立撤銷。中斷先以追蹤碼核對，勿重複建立。取消、停用或切回檔案不清理上游資源。
 
-**模板測試**：在 Compose 的 `.env` 或 Portainer Stack 的後台環境變數設定 `Writes__ReadOnly=false`、`Writes__SendTest=true`、`TestNotifications__AllowTemplates=true`，重建後台容器。此開關預設關閉，獨立於自訂通知。只在 ntfy 安裝自訂 `.yml`（預設 `/etc/ntfy/templates`），不要掛入後台。v2.39.0 支援 `github`、`grafana`、`alertmanager`；同名檔案會覆蓋內建輸出。後台登錄名稱無法確認檔案存在。請用合成資料在核准主題試送，確認後會真的通知訂閱者。回復時設 `TestNotifications__AllowTemplates=false` 並重建，保留目錄與稽核，重新檢查基本及自訂通知。
+**模板測試**：在 Compose 的 `.env` 或 Portainer Stack 的後台環境變數設定 `Writes__ReadOnly=false`、`Writes__SendTest=true`、`TestNotifications__AllowTemplates=true`，重建後台容器。此開關預設關閉，獨立於自訂通知。只在 ntfy 安裝自訂 `.yml`（預設 `/etc/ntfy/templates`），不要掛入後台。v2.41.0 支援 `github`、`grafana`、`alertmanager`；同名檔案會覆蓋內建輸出。後台登錄名稱無法確認檔案存在。請用合成資料在核准主題試送，確認後會真的通知訂閱者。回復時設 `TestNotifications__AllowTemplates=false` 並重建，保留目錄與稽核，重新檢查基本及自訂通知。
 
 #### 安裝通知模板
 
 在「通知模板」編輯的草稿不會自動送到 ntfy。後台不需要也不應掛載 ntfy 的設定目錄或 Docker socket，請由管理員安裝：
 
 1. 在「通知模板」匯出檔案。檔名就是模板名稱，例如 `ce-proxmox.yml`。
-2. 在 ntfy 的部署目錄把檔案放進 `template-dir`（預設 `/etc/ntfy/templates`）對應的主機目錄。已有同名檔案時先備份，例如 `cp -p templates/ce-proxmox.yml templates/ce-proxmox.yml.bak`。檔案須讓 ntfy 的執行身分可讀。v2.39.0 每次發送都會重新讀取檔案，不必重啟。
+2. 在 ntfy 的部署目錄把檔案放進 `template-dir`（預設 `/etc/ntfy/templates`）對應的主機目錄。已有同名檔案時先備份，例如 `cp -p templates/ce-proxmox.yml templates/ce-proxmox.yml.bak`。檔案須讓 ntfy 的執行身分可讀。v2.41.0 每次發送都會重新讀取檔案，不必重啟。
 3. 在「測試通知」的「自訂模板設定」登錄相同名稱，回到「通知模板」按「記錄已安裝修訂 N」，再以合成資料試送。
 
 **還原**：在後台回復草稿不會還原 ntfy 的檔案。先由管理員把備份的 `.yml` 放回 `template-dir`，再到「測試通知」試送確認。在「通知模板」把草稿回復到相同內容後，再記錄一次已安裝的修訂。
@@ -353,6 +353,23 @@ CUEECHOES_VERSION=$(git describe --tags --always --dirty) docker compose build
 ```
 
 總覽顯示建置時的 `CUEECHOES_VERSION`，留空時顯示「無法辨識」。上例使用 Git 標籤、距標籤的提交數與短代號，無可用標籤時只顯示短代號；`-dirty` 表示已追蹤檔案有未提交的修改。
+
+### 升級 ntfy
+
+後台只在 ntfy 與[測試過的版本](../README.md#版本)相同時開放修改與測試通知。兩邊可依任意順序升級，版本不同的期間仍可正常收發通知，兩邊都更新後自動恢復。
+
+ntfy 自行管理時，依原本的方式備份並改用相同版本的映像。使用 `compose.ntfy.yaml` 時，先取得新版部署檔，再於 `deploy/` 執行。重啟期間會短暫無法收發：
+
+```bash
+umask 077
+docker compose -f compose.ntfy.yaml pull
+docker compose -f compose.ntfy.yaml stop
+docker compose -f compose.ntfy.yaml run --rm -T --no-deps --entrypoint tar ntfy -C /var/lib/ntfy -cf - . > ~/ntfy-before-upgrade.tar
+tar -tf ~/ntfy-before-upgrade.tar   # 必須列出 user.db 才繼續
+docker compose -f compose.ntfy.yaml up -d --wait
+```
+
+備份含明文 Token，請限制存取。完成後在總覽確認版本與「可以使用的操作」。v2.39.0 的資料升級到 v2.41.0 後，帳號、規則、Token 與訊息都會保留；改回 v2.39.0 的映像也能繼續使用同一份資料。
 
 ## 升級失敗時回復
 

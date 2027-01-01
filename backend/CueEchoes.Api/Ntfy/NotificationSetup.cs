@@ -35,7 +35,7 @@ public sealed partial class NotificationSetup(NotificationSources sources, NtfyO
     private static string Fingerprint(Observation now) =>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { now.Users.LastValue, Access = now.Access.LastValue })));
 
-    // 依 v2.39.0 的權限優先順序核對；平手時不推測上游會選哪一條。
+    // 依 v2.41.0 的權限優先順序核對；平手時不推測上游會選哪一條。
     internal static string? Effective(IEnumerable<AccessRule> rules, string user, string topic, string fallback)
     {
         var matches = rules.Where(r => (r.Username == user || r.Username == "*") &&

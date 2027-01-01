@@ -14,7 +14,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Ntfy/capabilities/*.json" LogicalName="%(Filename)%(Extension)" />
-    <!-- github、grafana、alertmanager 取自 ntfy v2.39.0 的 server/templates（Apache-2.0），升級相容版本時一併核對。 -->
+    <!-- github、grafana、alertmanager 取自 ntfy v2.41.0 的 server/templates（Apache-2.0），升級相容版本時一併核對。 -->
     <EmbeddedResource Include="Templates/references/*.yml" LogicalName="template-%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

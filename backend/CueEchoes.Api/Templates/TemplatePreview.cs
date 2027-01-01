@@ -12,7 +12,7 @@ namespace CueEchoes.Api.Templates;
 public sealed record TemplatePreviewResult(string State, string? Reason = null, string? Title = null, string? Message = null, string? Priority = null);
 
 /// <summary>
-/// 只解讀文字、欄位路徑與 if／else if／else 的 eq 字串比較，規則對照 ntfy v2.39.0。
+/// 只解讀文字、欄位路徑與 if／else if／else 的 eq 字串比較，規則對照 ntfy v2.41.0。
 /// 逐段讀取白名單語法，不編譯也不呼叫任何函式；其他 Go 或 Sprig 語法一律回報無法預覽。
 /// </summary>
 internal sealed partial class TemplatePreview

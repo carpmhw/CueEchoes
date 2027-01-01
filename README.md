@@ -5,7 +5,7 @@
 # CueEchoes
 
 [![CI](https://github.com/carpmhw/CueEchoes/actions/workflows/ci.yml/badge.svg?event=pull_request)](https://github.com/carpmhw/CueEchoes/actions/workflows/ci.yml)
-[![ntfy v2.39.0](https://img.shields.io/badge/ntfy-v2.39.0-317f6f?style=flat&logo=ntfy&logoColor=white)](#版本)
+[![ntfy v2.41.0](https://img.shields.io/badge/ntfy-v2.41.0-317f6f?style=flat&logo=ntfy&logoColor=white)](#版本)
 [![.NET 10](https://img.shields.io/badge/.NET-10-512bd4?style=flat&logo=dotnet&logoColor=white)](#版本)
 [![Vue 3](https://img.shields.io/badge/Vue-3-4fc08d?style=flat&logo=vuedotjs&logoColor=white)](#架構)
 [![License Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue?style=flat)](LICENSE)
@@ -45,7 +45,7 @@ ntfy 寫入與測試通知預設關閉，需[逐項開放](deploy/README.md#開�
 | 操作紀錄 | 依台北日期、帳號、主題、動作、結果或追蹤碼查詢、核對及匯出 |
 | 設定 | 查看最近成功登入時間、更換管理員密碼。改密後所有裝置須重新登入 |
 
-模板測試開放後，在「測試通知」選擇內建模板，或從「自訂模板設定」登錄已安裝的名稱。請只使用合成 JSON。載入、編輯、重設與預覽不連線到 ntfy。已核對的 v2.39.0 固定範例會顯示本機預估，其他輸入只顯示摘要。確認發送會通知訂閱者；同名檔案可能改寫輸出，請以 ntfy 實際結果為準。收件以主題和訊息 ID 核對，手機仍需人工確認。
+模板測試開放後，在「測試通知」選擇內建模板，或從「自訂模板設定」登錄已安裝的名稱。請只使用合成 JSON。載入、編輯、重設與預覽不連線到 ntfy。已核對的 v2.41.0 固定範例會顯示本機預估，其他輸入只顯示摘要。確認發送會通知訂閱者；同名檔案可能改寫輸出，請以 ntfy 實際結果為準。收件以主題和訊息 ID 核對，手機仍需人工確認。
 
 按 `Ctrl+K`（macOS：`⌘K`）搜尋頁面、帳號與登錄主題。清單條件保留至登出、工作階段失效或重新載入。
 
@@ -75,7 +75,7 @@ ntfy 寫入與測試通知預設關閉，需[逐項開放](deploy/README.md#開�
 
 匯出後由管理員[安裝到 ntfy](deploy/README.md#安裝通知模板)，再記錄已安裝的修訂並試送。「最近一次實測成功」只屬於當時記錄的修訂；改過草稿、重新記錄安裝或解除對應後會回到「尚未驗證」，舊結果留在版本紀錄。權限、限流或連線問題不會改變實測結果。後台讀不到 ntfy 的檔案，不能保證內容相同。封存不會刪除 ntfy 的檔案，也不會停用使用中的服務。
 
-`github`、`grafana`、`alertmanager` 參考模板取自 [ntfy v2.39.0](https://github.com/binwiederhier/ntfy/tree/v2.39.0/server/templates)（Apache-2.0），`ce-proxmox` 是專案範例，需由發送端提供 `title`、`message` 與 `severity`。
+`github`、`grafana`、`alertmanager` 參考模板取自 [ntfy v2.41.0](https://github.com/binwiederhier/ntfy/tree/v2.41.0/server/templates)（Apache-2.0），`ce-proxmox` 是專案範例，需由發送端提供 `title`、`message` 與 `severity`。
 
 ### Token 換發
 
@@ -157,7 +157,7 @@ bash scripts/verify-lab.sh  # 需 Docker，另跑契約、部署與瀏覽器測�
 
 | 元件 | 測試過的版本 |
 |---|---|
-| ntfy | v2.39.0 |
+| ntfy | v2.41.0 |
 | .NET / ASP.NET Core | 10.0 |
 | Node.js | 24（開發、建置與測試） |
 | Nginx | 1.30.9 |
@@ -167,7 +167,7 @@ bash scripts/verify-lab.sh  # 需 Docker，另跑契約、部署與瀏覽器測�
 
 ## 已知限制
 
-- ntfy 版本未通過驗證時，停用上游修改。升級前請先用 `tests/contract` 驗證。
+- ntfy 版本未通過驗證時，停用上游修改。請依[升級 ntfy](deploy/README.md#升級-ntfy) 使用測試過的版本；其他版本須先用 `tests/contract` 驗證。
 - 後台無法變更角色、修改 ntfy 管理員或延長既有 Token 效期。設定檔管理的項目、所有人的規則與萬用規則只能查看。
 - 工作階段與登入限流只存在記憶體，重啟後須重新登入。忘記密碼須停機備份並離線復原（[Compose](deploy/README.md#忘記管理員密碼)／[Portainer](deploy/portainer/README.md#忘記管理員密碼)）。
 - 直接 HTTPS 僅支援 IPv4 與非 rootless Docker。測試環境為 x86-64 Linux 與 Chromium。
