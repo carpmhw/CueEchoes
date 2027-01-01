@@ -57,6 +57,10 @@ internal static class TemplateCatalog
         Results.Ok(new { state.Revision, items = Builtins.Concat(await db.TemplateNames.OrderBy(t => t.Name).ToArrayAsync()),
             examples = Examples.Select(e => new { e.TemplateId, e.Label, e.Payload }) });
 
+    // 登錄與草稿共用的檔名規則：不含路徑或副檔名，不覆蓋內建模板，也不會啟動行內模式。
+    internal static bool IsAllowed(string name) => Regex.IsMatch(name, @"\A[A-Za-z0-9_-]+\z")
+        && !Reserved.Contains(name, StringComparer.OrdinalIgnoreCase) && !Builtins.Any(t => t.Name == name);
+
     // 只有目錄決定上游名稱，不接受外部字串直接作為標頭。
     internal static async Task<TemplateName?> ResolveAsync(AdminDbContext db, string id) =>
         Builtins.FirstOrDefault(t => t.Id == id) ?? await db.TemplateNames.FindAsync(id);
@@ -78,9 +82,7 @@ internal static class TemplateCatalog
             string name;
             try { name = value.GetString()!; }
             catch (InvalidOperationException) { return invalid; }
-            if (!Regex.IsMatch(name, @"\A[A-Za-z0-9_-]+\z")) return invalid;
-            if (Reserved.Contains(name, StringComparer.OrdinalIgnoreCase) || Builtins.Any(t => t.Name == name)
-                || await db.TemplateNames.AnyAsync(t => t.Name == name)) return invalid;
+            if (!IsAllowed(name) || await db.TemplateNames.AnyAsync(t => t.Name == name)) return invalid;
             item = new(Guid.NewGuid().ToString("N"), name);
             db.TemplateNames.Add(item);
         }

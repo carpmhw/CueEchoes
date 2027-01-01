@@ -1,6 +1,7 @@
 import { vi } from 'vitest'
 import type { AccessList, Capability, Dashboard, NtfyToken, NtfyUser, Reading, Status, TopicNote } from '@/ntfy'
 import type { TokenInventory } from '@/tokenInventory'
+import type { TemplateList, TemplateRevision, TemplateView } from '@/templates'
 
 const at = '2026-12-25T06:03:00Z'
 
@@ -81,6 +82,14 @@ function healthy() {
     '/api/audit?unresolved=false': { entries: [] as unknown[], next: null as number | null, retentionDays: 90 },
     '/api/audit?unresolved=true': { entries: [] as unknown[], next: null as number | null, retentionDays: 90 },
     '/api/topics': [topicNote('todo', '待辦提醒')],
+    '/api/notification-templates': {
+      editable: true,
+      references: [
+        { name: 'ce-proxmox', source: 'cueechoes', yaml: "title: '[PVE] {{ .title }}'\n" },
+        { name: 'github', source: 'ntfy', yaml: 'title: |\n  {{ .action | title }}\n' },
+      ],
+      items: [], registered: [],
+    } as TemplateList,
   }
 }
 
@@ -119,9 +128,51 @@ export function useFakeServer({ authenticated = false, setupRequired = false } =
     topicsUnavailable: false,
     /** 拒絕儲存 Token 備註的回應；函式可以直接丟出例外來模擬斷線。 */
     rejectNote: undefined as (() => Response) | undefined,
+    /** 各草稿的修訂，最後一筆是目前內容；清單中的項目由此產生。 */
+    drafts: {} as Record<string, TemplateRevision[]>,
+    /** 取代模板寫入與驗證的回應；函式可以直接丟出例外來模擬斷線。 */
+    rejectTemplate: undefined as (() => Response) | undefined,
     generation: 1,
     calls: [] as string[],
     content: healthy(),
+  }
+  /** 依 TemplateDrafts 的規則維護草稿：修改核對修訂、回復追加新修訂、封存後唯讀。格式檢查與預覽由測試指定結果。 */
+  function templates(call: string, path: string, json?: string) {
+    const list = server.content['/api/notification-templates']
+    const body = json ? JSON.parse(json) as { revision: number; from?: number; name: string; displayName: string; description: string; yaml: string } : undefined
+    if (body) server.changes.push({ call, body })
+    if (body && server.rejectTemplate) return server.rejectTemplate()
+    if (path === '/validate') return Response.json({ preview: { state: 'complete', reason: null, title: '[PVE] 備份提醒', message: '<b>純文字</b>', priority: '4' } })
+    const [, id = '', action = '', number, file] = path.split('/')
+    const reply = (view: TemplateView) => Response.json({ ...view, yaml: server.drafts[view.id]!.at(-1)!.yaml })
+    const save = (view: TemplateView, content: NonNullable<typeof body>, restoredFrom: number | null = null) => {
+      const { name, displayName, description, yaml } = content
+      const draft = { ...view, name, displayName, description, revision: view.revision + 1, updatedAt: at, status: 'untested' as const }
+      server.drafts[view.id] = [...server.drafts[view.id] ?? [], {
+        templateId: view.id, number: draft.revision, name, displayName, description, yaml, createdAt: at, restoredFrom, testedAt: null, testedName: null, testOutcome: null, testReceived: null }]
+      list.items = [...list.items.filter((item) => item.id !== view.id), draft]
+      return reply(draft)
+    }
+    if (!id) {
+      if (list.items.some((item) => item.name === body!.name && !item.archivedAt)) return Response.json({ code: 'name-exists', field: 'name', title: '已有同名的草稿，沒有覆寫。請改用其他名稱。' }, { status: 409 })
+      return save({ id: `t${list.items.length + 1}`, name: '', displayName: '', description: '', revision: 0, updatedAt: at, archivedAt: null, link: null, test: null, status: 'untested' }, body!)
+    }
+    const view = list.items.find((item) => item.id === id)
+    if (!view) return problem(404, 'not-found')
+    const revisions = server.drafts[id]!
+    if (!body) {
+      if (!action) return reply(view)
+      const revision = revisions.find((item) => item.number === Number(number))
+      if (file) return new Response(revision!.yaml, { headers: { 'Content-Type': 'application/yaml' } })
+      return Response.json(number ? revision : revisions.map((item) => ({ ...item, yaml: undefined })).reverse())
+    }
+    if (body.revision !== view.revision) return Response.json({ code: 'conflict', title: '這份草稿已在其他視窗更新，沒有儲存。' }, { status: 409 })
+    if (!action) return save(view, body)
+    if (action === 'restore') return save(view, { ...body, ...revisions.find((item) => item.number === body.from)! }, body.from)
+    const draft = { ...view, status: 'untested' as const, link: call.startsWith('POST') && action === 'link' ? { name: view.name, revision: view.revision, linkedAt: at } : null,
+      archivedAt: action === 'archive' ? at : null }
+    list.items = list.items.map((item) => item.id === id ? draft : item)
+    return reply(draft)
   }
   const problem = (status: number, code?: string, headers = {}) => new Response(code ? JSON.stringify({ code }) : null, { status, headers })
 
@@ -131,7 +182,7 @@ export function useFakeServer({ authenticated = false, setupRequired = false } =
     const call = `${init.method} ${path}`
     server.calls.push(call)
     if (call === 'GET /api/session') {
-      const response = Response.json({ authenticated: server.authenticated, antiforgeryToken: `token-${server.generation}`, setupRequired: server.setupRequired })
+      const response = Response.json({ authenticated: server.authenticated, antiforgeryToken: `token-${server.generation}`, setupRequired: server.setupRequired, templatesEnabled: server.content['/api/notification-templates'].editable })
       if (server.holdPath === path) await server.hold
       return response
     }
@@ -206,6 +257,7 @@ export function useFakeServer({ authenticated = false, setupRequired = false } =
         item.username === decodeURIComponent(noted[1]!) && item.token.id === noted[2] ? { ...item, note: body.note.trim() || null } : item) }
       return new Response(null, { status: 204 })
     }
+    if (path.startsWith('/api/notification-templates/') || call === 'POST /api/notification-templates') return templates(call, path.slice('/api/notification-templates'.length), init.body as string | undefined)
     if (path.startsWith('/api/audit/export?')) return server.reply()
     if (init.method === 'GET' && /^\/api\/audit\/\d+$/.test(path) && !(path in server.content)) return problem(404)
     if (init.method !== 'GET' && /^\/api\/(users|acl|test-notifications|audit)/.test(path)) {

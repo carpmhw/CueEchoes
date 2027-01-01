@@ -157,7 +157,7 @@ test('導覽依用途分組，子頁也標示所屬的入口', async () => {
     list.attributes('aria-labelledby') ? document.getElementById(list.attributes('aria-labelledby')!)?.textContent?.trim() : '',
     list.findAll('a').map((link) => link.text()),
   ])).toEqual([
-    ['', ['總覽']], ['資源', ['帳號', '主題與規則', 'Token']], ['診斷', ['權限檢查', '測試通知']], ['管理', ['操作紀錄', '設定']],
+    ['', ['總覽']], ['資源', ['帳號', '主題與規則', 'Token', '通知模板']], ['診斷', ['權限檢查', '測試通知']], ['管理', ['操作紀錄', '設定']],
   ])
   const current = () => nav.findAll('[aria-current]').map((link) => [link.text(), link.attributes('aria-current')])
   expect(current()).toEqual([['主題與規則', 'page']])
@@ -171,7 +171,7 @@ test('收合後每個入口仍有名稱，重新開啟網頁時記得選擇', as
   const first = await open('/topics')
   await press('收合導覽')
   expect(localStorage.getItem('sidebar')).toBe('collapsed')
-  expect(sidebar(first.app).findAll('nav a').map((link) => link.text())).toEqual(['總覽', '帳號', '主題與規則', 'Token', '權限檢查', '測試通知', '操作紀錄', '設定'])
+  expect(sidebar(first.app).findAll('nav a').map((link) => link.text())).toEqual(['總覽', '帳號', '主題與規則', 'Token', '通知模板', '權限檢查', '測試通知', '操作紀錄', '設定'])
   expect(sidebar(first.app).get('[aria-current=page]').text()).toBe('主題與規則')
   first.app.unmount()
 
@@ -232,7 +232,7 @@ test('子頁以麵包屑回到上一層，操作詳情保留原本的條件', as
   expect(trail().exists()).toBe(false)
 })
 
-test.each(['/accounts', '/accounts/ups/tokens', '/tokens?days=30', '/topics', '/permissions?topic=todo', '/test', '/audit?unresolved=true', '/audit/42', '/settings'])('既有網址 %s 照常開啟', async (path) => {
+test.each(['/accounts', '/accounts/ups/tokens', '/tokens?days=30', '/topics', '/templates', '/permissions?topic=todo', '/test', '/audit?unresolved=true', '/audit/42', '/settings'])('既有網址 %s 照常開啟', async (path) => {
   useFakeServer({ authenticated: true })
   const { app, router } = await open(path)
   expect(router.currentRoute.value.fullPath).toBe(path)

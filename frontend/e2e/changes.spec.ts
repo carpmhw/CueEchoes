@@ -285,6 +285,13 @@ test('修改主題時按上一頁，取消後回到編輯區，送出中離開�
   page.on('request', (request) => request.method() !== 'GET' && written.push(`${request.method()} ${new URL(request.url()).pathname}`))
   /** 對話框擋住導覽，只能用瀏覽器的上一頁離開。 */
   const back = () => page.evaluate(() => { history.back() })
+  let release = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  // 開頁前就攔截，只扣住修改。送出前一刻才開啟攔截時，Playwright 偶爾會漏掉緊接著的請求。
+  await page.route('**/api/topics/lab-leave', async (route) => {
+    if (route.request().method() === 'PUT') await held
+    await route.continue()
+  })
   await page.goto('/permissions')
   await page.getByRole('heading', { level: 1, name: '權限檢查' }).waitFor()
   await visit(page, '主題與規則')
@@ -305,12 +312,6 @@ test('修改主題時按上一頁，取消後回到編輯區，送出中離開�
   await expect(page.getByLabel('用途說明')).toHaveValue('改過')
   expect(written).toEqual(['POST /api/topics/lab-leave'])
 
-  let release = () => {}
-  const held = new Promise<void>((resolve) => { release = resolve })
-  await page.route('**/api/topics/lab-leave', async (route) => {
-    await held
-    await route.continue()
-  })
   await page.keyboard.press('Enter')
   await expect.poll(() => written.length).toBe(2)
   await back()
@@ -318,7 +319,6 @@ test('修改主題時按上一頁，取消後回到編輯區，送出中離開�
   const answered = page.waitForResponse('**/api/topics/lab-leave')
   release()
   await answered
-  await page.unroute('**/api/topics/lab-leave')
 
   await page.goto('/topics')
   await expect(page.locator('[data-name="lab-leave"]')).toContainText('改過')

@@ -51,15 +51,124 @@ public sealed class TestNotificationTests : IAsyncLifetime
         register.EnsureSuccessStatusCode();
         var items = (await register.Content.ReadFromJsonAsync<JsonNode>())!["items"]!.AsArray();
         var custom = (string)items.Single(t => (string?)t!["name"] == "ce-proxmox")!["id"]!;
-        (string Id, object Payload, string Title, string Message, int Priority)[] cases = [
-            ("builtin-grafana", new { status = "firing", title = "節點", message = "離線" }, "🚨 節點", "離線", 3),
-            ("builtin-grafana", new { status = "resolved", title = "節點", message = "恢復" }, "✅ 節點", "恢復", 3),
-            ("builtin-github", new { action = "opened", issue = new { number = 7, title = "task", user = new { html_url = "author" }, html_url = "link" }, repository = new { html_url = "repo" } },
-                "🐛 Issue opened: #7 task", "Opened by: author\nRepository: repo\nIssue link: link", 3),
-            ("builtin-alertmanager", new { status = "firing", receiver = "ops", alerts = new[] { new { labels = new { alertname = "disk", instance = "nas", severity = "high" }, startsAt = "now", generatorURL = "source", annotations = new { summary = "full" } } } },
-                "🚨 Alert: disk", "Status: Firing\nReceiver: ops\nAlert: disk\nInstance: nas\nSeverity: high\nStarts at: now\n\nSummary: full\nSource: source", 3),
-            (custom, new { title = "備份", message = "失敗", severity = "error" }, "[PVE] 備份", "失敗", 5)
+        (string Id, object Payload, string Title, string Message, int Priority)[] cases = [.. BuiltinCases, (custom, new { title = "備份", message = "失敗", severity = "error" }, "[PVE] 備份", "失敗", 5)];
+        await VerifyTemplatesAsync(cases);
+        Assert.True((await console.Browser.GetFromJsonAsync<JsonNode>("/api/test-notifications/settings"))!["canTemplate"]?.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task 匯出重匯的草稿安裝後通過四款命名模板流程()
+    {
+        const string drafts = "/api/notification-templates";
+        const string yaml = "# 說明\ntitle: \"[NAS] {{ .title }} \\\"引號\\\"\"\nmessage: |\n  第一行 {{ .message }}\n\n  '第三行'\npriority: '{{ if eq .severity \"error\" }}5{{ else }}3{{ end }}'\n";
+        async Task<JsonNode> PostAsync(string path, object body)
+        {
+            var response = await console.Browser.PostAsJsonAsync(path, body);
+            Assert.True(response.IsSuccessStatusCode, $"{path} {(int)response.StatusCode}");
+            return (await response.Content.ReadFromJsonAsync<JsonNode>())!;
+        }
+        var first = await PostAsync(drafts, new { name = "first", displayName = "", description = "", yaml, imported = true });
+        var exported = await console.Browser.GetByteArrayAsync($"{drafts}/{first["id"]}/revisions/1/export");
+        var draft = $"{drafts}/{(await PostAsync(drafts, new { name = "ce-export", displayName = "", description = "", yaml = System.Text.Encoding.UTF8.GetString(exported), imported = true }))["id"]}";
+        var file = await console.Browser.GetByteArrayAsync($"{draft}/revisions/1/export");
+        Assert.Equal(System.Text.Encoding.UTF8.GetBytes(yaml), file);
+
+        lab.InstallTemplate("ce-export", file);
+        var catalog = await PostAsync("/api/test-notifications/templates", new { name = "ce-export", revision = 0 });
+        await PostAsync(draft + "/link", new { revision = 1 });
+        var payload = new { title = "備份", message = "失敗", severity = "error" };
+        await VerifyTemplatesAsync([.. BuiltinCases[1..], ((string)catalog["items"]!.AsArray().Single(t => (string?)t!["name"] == "ce-export")!["id"]!, payload, "[NAS] 備份 \"引號\"", "第一行 失敗\n\n'第三行'", 5)]);
+
+        Assert.Equal("verified", (string?)(await console.Browser.GetFromJsonAsync<JsonNode>(draft))!["status"]);
+        Assert.DoesNotContain("引號", await console.Browser.GetStringAsync("/api/audit/export?format=json"));
+        // 修改草稿後，上游檔案沒有改變，也不再顯示為已驗證。
+        var changed = await console.Browser.PutAsJsonAsync(draft, new { name = "ce-export", displayName = "", description = "", yaml = "title: 尚未安裝", revision = 1 });
+        Assert.Equal("untested", (string?)(await changed.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonNode>())!["status"]);
+        Assert.Equal(1, (int)(await console.Browser.GetFromJsonAsync<JsonNode>(draft))!["test"]!["revision"]!);
+    }
+
+    [Fact]
+    public async Task 本機預覽與實際輸出一致()
+    {
+        static string Message(string template) => $"message: '{template.Replace("'", "''")}'";
+        var proxmox = File.ReadAllText(Path.Combine(LabBase.Root, "tests/contract/templates/ce-proxmox.yml"));
+        (string Yaml, string Payload, string State)[] cases = [
+            .. new[] { "error", "warning", "info" }.Select(severity => (proxmox, $$"""{"severity":"{{severity}}","title":"備份提醒","message":"請檢查測試工作。"}""", "complete")),
+            (Message("{{ .none }}|{{ .null }}|{{ .none.deep }}|{{.a.b}}"), """{"null":null,"a":{"b":"巢狀"}}""", "complete"),
+            (Message("{{ .a }}|{{ .b }}|{{ .c }}|{{ .d }}|{{ .e }}|{{ .f }}|{{ .t }}"), """{"a":42,"b":36.50,"c":0.0001,"d":999999.5,"e":-3,"f":0,"t":true}""", "complete"),
+            (Message("{{ if eq .none \"x\" }}a{{ else if eq .null \"x\" }}b{{ else }}c{{ end }}"), """{"null":null}""", "complete"),
+            (Message("{{ if eq .x \"a\\\"}}\\\\\\t\" }}{{ if eq .y \"1\" }}內{{ end }}外{{ end }}"), """{"x":"a\"}}\\\t","y":"1"}""", "complete"),
+            (Message("  前\\n<b>{{ .x }}</b> } 🙂 "), """{"x":"<script>\\n尾"}""", "complete"),
+            ("title: 只有標題\r\n", "{}", "complete"),
+            ("message: |\n  第一行\n  \t縮排\n  100%\n", "{}", "complete"),
+            ("message: |2\n  \t縮排\n", "{}", "complete"),
+            ("title: >-\r\n  折行\r\n  {{ .x }}\r\nmessage: \"第一行\\n第二行\"\r\n", """{"x":"值"}""", "complete"),
+            .. new[] { "min", "low", "default", "HIGH", "max", "urgent", "''", "1", "{{ .p }}" }.Select(p => ($"title: a\npriority: {(p == "''" ? p : $"'{p}'")}", """{"p":"2"}""", "complete")),
+            ("title: a\npriority: 5", "{}", "complete"),
+            ("title: a\npriority: '9'", "{}", "failed"),
+            ("title: a\npriority: '{{ .p }}'", """{"p":"很高"}""", "failed"),
+            (Message("{{ .a.b }}"), """{"a":null}""", "failed"),
+            (Message("{{ .a.b }}"), """{"a":"文字"}""", "failed"),
+            (Message("{{ if eq .n \"1\" }}{{ end }}"), """{"n":1}""", "failed"),
         ];
+        foreach (var (yaml, payload, state) in cases)
+        {
+            var checkedDraft = await console.Browser.PostAsJsonAsync("/api/notification-templates", new { name = "case-" + Guid.NewGuid().ToString("N"), displayName = "", description = "", yaml });
+            var draft = (await checkedDraft.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonNode>())!;
+            var response = await console.Browser.PostAsJsonAsync("/api/notification-templates/validate", new { yaml = (string?)draft["yaml"], payload });
+            var preview = (await response.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonNode>())!["preview"]!;
+            Assert.True(state == (string?)preview["state"], $"{yaml} {payload}：{preview}");
+
+            lab.InstallTemplate("ce-preview", await console.Browser.GetByteArrayAsync($"/api/notification-templates/{draft["id"]}/revisions/1/export"));
+            // 範例提供的網址格式也在這裡一併確認。
+            using var actual = await lab.Admin.PostAsync("/lab-preview?template=ce-preview", new StringContent(payload));
+            var body = (await actual.Content.ReadFromJsonAsync<JsonNode>())!;
+            Assert.True(actual.IsSuccessStatusCode == (state == "complete"), $"{yaml} {payload}：{body}");
+            if (state != "complete") continue;
+            // ntfy 以固定文字代替空白本文。
+            var expected = ((string?)preview["title"] ?? "", (string?)preview["message"] is { Length: > 0 } text ? text : "triggered", int.Parse((string)preview["priority"]!));
+            var result = ((string?)body["title"] ?? "", (string?)body["message"], (int?)body["priority"] ?? 3);
+            Assert.True(expected == result, $"{yaml} {payload}\n預覽 {expected}\n實際 {result}");
+        }
+
+        // ntfy 無法解析的寫法，本機也要先擋下，不能標示為格式正確。
+        string[] rejected = ["%YAML 1.2\n---\ntitle: a", "%FOO bar\n---\ntitle: a", "title: \"\\uD83D\\uDE00\"", "message: |\n  \t縮排", "\ttitle: a", "title: a\uFFFE", "title: a\uFFFF",
+            "message: |\n  a\n\t\n  b", "title: a\nmessage: *x"];
+        foreach (var yaml in rejected)
+        {
+            lab.InstallTemplate("ce-preview", System.Text.Encoding.UTF8.GetBytes(yaml));
+            using var actual = await lab.Admin.PostAsync("/lab-preview?template=ce-preview", new StringContent("{}"));
+            var response = await console.Browser.PostAsJsonAsync("/api/notification-templates/validate", new { yaml });
+            Assert.True((actual.IsSuccessStatusCode, response.StatusCode) == (false, HttpStatusCode.BadRequest), $"{yaml}：ntfy {(int)actual.StatusCode}，本機 {(int)response.StatusCode}");
+        }
+
+        // 超過預設訊息大小時 ntfy 會拒絕，預覽另外提醒。
+        foreach (var (field, size) in new[] { ("title", 4096), ("title", 4097), ("message", 4096), ("message", 4097) })
+        {
+            var yaml = field + ": '{{ .x }}'";
+            lab.InstallTemplate("ce-preview", System.Text.Encoding.UTF8.GetBytes(yaml));
+            var payload = $$"""{"x":"{{new string('a', size)}}"}""";
+            using var actual = await lab.Admin.PostAsync("/lab-preview?template=ce-preview", new StringContent(payload));
+            var response = await console.Browser.PostAsJsonAsync("/api/notification-templates/validate", new { yaml, payload });
+            var preview = (await response.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonNode>())!["preview"]!;
+            Assert.Equal((size == 4096, size == 4096), (actual.IsSuccessStatusCode, preview["reason"] == null));
+        }
+    }
+
+    /// <summary>內建模板的固定事件與預期輸出。</summary>
+    private static readonly (string Id, object Payload, string Title, string Message, int Priority)[] BuiltinCases = [
+        ("builtin-grafana", new { status = "firing", title = "節點", message = "離線" }, "🚨 節點", "離線", 3),
+        ("builtin-grafana", new { status = "resolved", title = "節點", message = "恢復" }, "✅ 節點", "恢復", 3),
+        ("builtin-github", new { action = "opened", issue = new { number = 7, title = "task", user = new { html_url = "author" }, html_url = "link" }, repository = new { html_url = "repo" } },
+            "🐛 Issue opened: #7 task", "Opened by: author\nRepository: repo\nIssue link: link", 3),
+        ("builtin-alertmanager", new { status = "firing", receiver = "ops", alerts = new[] { new { labels = new { alertname = "disk", instance = "nas", severity = "high" }, startsAt = "now", generatorURL = "source", annotations = new { summary = "full" } } } },
+            "🚨 Alert: disk", "Status: Firing\nReceiver: ops\nAlert: disk\nInstance: nas\nSeverity: high\nStarts at: now\n\nSummary: full\nSource: source", 3),
+    ];
+
+    /// <summary>逐一試送並確認收件、輸出與優先度。每個後台每分鐘最多五次，一次最多傳入五筆。</summary>
+    private async Task VerifyTemplatesAsync((string Id, object Payload, string Title, string Message, int Priority)[] cases)
+    {
+        const string path = "/api/test-notifications/template";
         var ids = new HashSet<string>();
         foreach (var (id, payload, title, message, priority) in cases)
         {
@@ -74,7 +183,6 @@ public sealed class TestNotificationTests : IAsyncLifetime
             Assert.True((string?)last["message"] == message, id + " 本文");
             Assert.Equal(priority, (int?)last["priority"] ?? 3);
         }
-        Assert.True((await console.Browser.GetFromJsonAsync<JsonNode>("/api/test-notifications/settings"))!["canTemplate"]?.GetValue<bool>());
     }
 
     [Fact]

@@ -67,7 +67,7 @@ describe('搜尋', () => {
     await open('/settings')
     await openSearch()
     expect(document.activeElement).toBe(field())
-    expect(options()).toEqual(['總覽', '帳號', '主題與規則', 'Token', '權限檢查', '測試通知', '操作紀錄', '設定', 'boss', 'nas', 'ups', 'todo'])
+    expect(options()).toEqual(['總覽', '帳號', '主題與規則', 'Token', '通知模板', '權限檢查', '測試通知', '操作紀錄', '設定', 'boss', 'nas', 'ups', 'todo'])
     await type(' NA ')
     expect(options()).toEqual(['nas'])
     await type('token')
@@ -160,7 +160,7 @@ describe('搜尋', () => {
     server.failPath = path
     await open('/')
     await openSearch()
-    expect(options().slice(8)).toEqual(rest)
+    expect(options().slice(9)).toEqual(rest)
     expect(dialog()!.textContent).toMatch(new RegExp(`${label}無法取得.*504`))
     await type('設定')
     expect(options()).toEqual(['設定'])
@@ -171,7 +171,7 @@ describe('搜尋', () => {
     server.content['/api/users'] = { ...server.content['/api/users'], state: 'unreachable', reason: '無法連線到 ntfy。' }
     await open('/')
     await openSearch()
-    expect(options().slice(8)).toEqual(['todo'])
+    expect(options().slice(9)).toEqual(['todo'])
     expect(dialog()!.textContent).toContain('帳號無法取得：無法連線到 ntfy。')
   })
 

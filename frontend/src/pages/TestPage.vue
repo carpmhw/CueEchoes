@@ -10,6 +10,7 @@ import StateMark from '@/components/StateMark.vue'
 import { Button } from '@/components/ui/button'
 import { useFetched } from '@/fetched'
 import { request } from '@/session'
+import { useRoute } from 'vue-router'
 
 /** 只有基本測試會在通知中附上追蹤碼。 */
 interface TestResult {
@@ -34,6 +35,10 @@ interface NotificationContent { topic: string; title: string; message: string; p
 const revision = ref<number>()
 const templateRevision = ref<number>()
 const probe = useTemplateRef('probe')
+/** 從通知模板前來時要預選的登錄識別碼。只代為選擇，仍須填寫資料、預覽並確認才會發送。 */
+const wanted = useRoute().query.template
+const preferred = typeof wanted === 'string' ? wanted : undefined
+const settled = ref(false)
 const templateMode = computed(() => mode.value === 'template')
 const mode = ref('basic')
 const custom = computed(() => mode.value === 'custom')
@@ -60,7 +65,10 @@ function clearDraft() {
 }
 onUnmounted(() => { left = true; clearDraft() })
 watch(revision, clearDraft)
-watch(templateRevision, clearDraft)
+watch(templateRevision, (value, previous) => {
+  clearDraft()
+  if (preferred && value !== undefined && previous === undefined) mode.value = 'template'
+})
 watch(mode, (_, prior) => { if (prior === 'template') result.value = undefined })
 watch([topic, title, message, priority, tags, mode], () => {
   generation++
@@ -157,7 +165,8 @@ function describeLost(sent: string): TestResult {
         <p class="wrap-anywhere">{{ data.disabledReason }}</p>
       </div>
     </div>
-    <form v-else class="grid grid-cols-1 gap-4 rounded-md border bg-card p-4" autocomplete="off" @submit.prevent="templateMode ? probe?.showPreview() : custom ? showPreview() : submit()">
+    <p v-if="preferred && settled && templateRevision === undefined" class="mb-4">目前不能使用模板測試，請依部署手冊開放 TestNotifications__AllowTemplates 並確認收發設定。</p>
+    <form v-if="!data.disabledReason" class="grid grid-cols-1 gap-4 rounded-md border bg-card p-4" autocomplete="off" @submit.prevent="templateMode ? probe?.showPreview() : custom ? showPreview() : submit()">
       <fieldset v-if="revision !== undefined || templateRevision !== undefined" class="flex flex-wrap gap-x-5" :disabled="sending">
         <legend class="font-medium">通知模式</legend>
         <label class="flex min-h-11 items-center gap-2"><input v-model="mode" name="mode" type="radio" value="basic">基本測試</label>
@@ -171,7 +180,7 @@ function describeLost(sent: string): TestResult {
           <span class="min-w-0 font-mono wrap-anywhere" translate="no">{{ name }}</span>
         </label>
       </fieldset>
-      <TemplateProbe v-if="templateMode && templateRevision !== undefined" ref="probe" :topic :revision="templateRevision" :sending @confirm="submit" @invalidate="result = undefined; sendProblem = ''" />
+      <TemplateProbe v-if="templateMode && templateRevision !== undefined" ref="probe" :topic :revision="templateRevision" :sending :preferred @confirm="submit" @invalidate="result = undefined; sendProblem = ''" />
       <fieldset v-if="custom" :disabled="sending" class="grid min-w-0 grid-cols-1 gap-3 border-t pt-4">
         <legend class="font-bold">通知內容</legend>
         <label for="custom-title">標題（選填）</label>
@@ -239,6 +248,6 @@ function describeLost(sent: string): TestResult {
       </dl>
       <p v-if="!result.auditSaved" class="mt-3">這次的結果沒有存入操作紀錄，請自行記下{{ codeLabel }}。</p>
     </section>
-    <NotificationSettings ref="settings" @available="revision = $event" @templates="templateRevision = $event" @changed="topic = ''; result = undefined; reload()" />
+    <NotificationSettings ref="settings" @available="revision = $event" @templates="templateRevision = $event; settled = true" @changed="topic = ''; result = undefined; reload()" />
   </template>
 </template>

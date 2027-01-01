@@ -221,12 +221,14 @@ public sealed partial class TestNotificationService
             if (received && published == PublishState.Unknown)
                 (published, publishReason) = (PublishState.Accepted, "沒有收到 ntfy 的正常回應，但測試接收端已經收到，因此可以確定 ntfy 已接受。");
 
+            // 憑證、權限、限流或連線問題與模板無關，只記稽核，不取代模板先前的實測結果。
+            var evidence = published == PublishState.Rejected && reply.Status is not (400 or 413) ? null : template?.Item.Id;
             var saved = await audit.CompleteAsync(entry, published switch
             {
                 PublishState.Accepted => AuditOutcome.Succeeded,
                 PublishState.Rejected => AuditOutcome.Failed,
                 _ => AuditOutcome.Unknown,
-            }, received);
+            }, received, evidence);
             return Results.Ok(new TestNotificationResult(topic, published, publishReason, received, receiveReason, entry.TrackingId, saved, actual));
         }
     }

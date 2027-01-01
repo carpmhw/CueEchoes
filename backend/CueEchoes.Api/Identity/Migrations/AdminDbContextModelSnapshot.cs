@@ -289,6 +289,100 @@ namespace CueEchoes.Api.Identity.Migrations
                     b.ToTable("TokenNotes");
                 });
 
+            modelBuilder.Entity("CueEchoes.Api.Templates.NotificationTemplate", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("ArchivedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CatalogId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("LinkedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("LinkedRevision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CatalogId")
+                        .IsUnique();
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasFilter("ArchivedAt IS NULL");
+
+                    b.ToTable("NotificationTemplates");
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Templates.NotificationTemplateRevision", b =>
+                {
+                    b.Property<string>("TemplateId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("RestoredFrom")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("TestOutcome")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool?>("TestReceived")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("TestedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("TestedName")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Yaml")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("TemplateId", "Number");
+
+                    b.ToTable("NotificationTemplateRevisions");
+                });
+
             modelBuilder.Entity("CueEchoes.Api.Topics.TopicNote", b =>
                 {
                     b.Property<string>("Name")
@@ -494,6 +588,23 @@ namespace CueEchoes.Api.Identity.Migrations
                     b.HasOne("CueEchoes.Api.Ntfy.NotificationBinding", null)
                         .WithMany("Topics")
                         .HasForeignKey("BindingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Templates.NotificationTemplate", b =>
+                {
+                    b.HasOne("CueEchoes.Api.Ntfy.TemplateName", null)
+                        .WithOne()
+                        .HasForeignKey("CueEchoes.Api.Templates.NotificationTemplate", "CatalogId")
+                        .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Templates.NotificationTemplateRevision", b =>
+                {
+                    b.HasOne("CueEchoes.Api.Templates.NotificationTemplate", null)
+                        .WithMany()
+                        .HasForeignKey("TemplateId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

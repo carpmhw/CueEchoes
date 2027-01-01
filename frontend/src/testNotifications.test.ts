@@ -30,6 +30,24 @@ test('模板範例只預覽，編輯或重設使確認失效', async () => {
   expect(server.changes.map(c => c.call)).toEqual(Array(2).fill('POST /api/test-notifications/template/preview'))
 })
 
+test('從通知模板前來時預選名稱，仍須預覽與確認', async () => {
+  const server = useFakeServer({ authenticated: true })
+  Object.assign(server.content['/api/test-notifications/settings'], { canTemplate: true })
+  server.content['/api/test-notifications/templates'].items.push({ id: 'own', name: 'ce-proxmox' })
+  const { app } = await open('/test?template=own')
+  expect((app.get('input[value=template]').element as HTMLInputElement).checked).toBe(true)
+  expect((app.get('#template-name').element as HTMLSelectElement).value).toBe('own')
+  expect(app.find('#template-send').exists()).toBe(false)
+  expect(server.changes).toEqual([])
+})
+
+test.each([[false, 'own', '目前不能使用模板測試'], [true, 'gone', '已解除登錄']])('無法預選時說明原因（開放：%s，%s）', async (canTemplate, id, reason) => {
+  const server = useFakeServer({ authenticated: true })
+  Object.assign(server.content['/api/test-notifications/settings'], { canTemplate })
+  const { app } = await open(`/test?template=${id}`)
+  expect(text(app)).toContain(reason)
+})
+
 test('發送後修訂更新仍保留本次核對資訊', async () => {
   const server = useFakeServer({ authenticated: true })
   const settings = server.content['/api/test-notifications/settings']

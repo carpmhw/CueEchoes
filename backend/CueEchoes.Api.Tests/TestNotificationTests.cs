@@ -233,6 +233,111 @@ public sealed class TestNotificationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task 實測綁定宣告已安裝的修訂且改過後不沿用()
+    {
+        const string drafts = "/api/notification-templates";
+        lab.Settings["TestNotifications:AllowTemplates"] = "true";
+        await SignInAsync();
+        object Content(int revision, string message) => new { revision, name = "ce-proxmox", displayName = "", description = "", yaml = $"message: {message}" };
+        var catalog = await ReadAsync(await browser.SendAsync("POST", Templates, token, new { name = "ce-proxmox", revision = 0 }));
+        var templateId = (string)catalog["items"]!.AsArray().Single(i => (string?)i!["name"] == "ce-proxmox")!["id"]!;
+        var path = $"{drafts}/{(await ReadAsync(await browser.SendAsync("POST", drafts, token, Content(0, "first"))))["id"]}";
+        var (code, deliver) = (200, true);
+        overrides["/lab-alerts"] = async c =>
+        {
+            Assert.Equal("ce-proxmox", Assert.Single(c.Request.Headers["X-Template"]));
+            c.Response.StatusCode = code;
+            const string reply = """{"id":"abc","time":1,"event":"message","topic":"lab-alerts","message":"ok"}""";
+            if (deliver) foreach (var (_, lines) in subscriptions) lines.Writer.TryWrite(reply);
+            await c.Response.WriteAsync(code == 200 ? reply : """{"code":40045,"http":400,"error":"template"}""");
+        };
+        async Task<(string, int?, string?)> ProbeAsync(string id)
+        {
+            lab.Time.Advance(TimeSpan.FromSeconds(61));
+            await ReadAsync(await FinishAsync(browser.SendAsync("POST", Template, token, new { topic = Topics[0], revision = 0, templateId = id, payload = new { } })));
+            return await StateAsync();
+        }
+        async Task<(string, int?, string?)> StateAsync()
+        {
+            var view = await ReadAsync(await browser.Http.GetAsync(path));
+            return ((string)view["status"]!, (int?)view["test"]?["revision"], (string?)view["test"]?["outcome"]);
+        }
+
+        // 沒有宣告安裝時，無從得知測到的是哪個修訂。
+        Assert.Equal(("untested", null, null), await ProbeAsync(templateId));
+        await ReadAsync(await browser.SendAsync("POST", path + "/link", token, new { revision = 1 }));
+        Assert.Equal(("verified", 1, "succeeded"), await ProbeAsync(templateId));
+
+        // 改過草稿但還沒安裝：不論是否再測一次，結果都屬於舊修訂。
+        await ReadAsync(await browser.SendAsync("PUT", path, token, Content(1, "second")));
+        Assert.Equal(("untested", 1, "succeeded"), await StateAsync());
+        Assert.Equal(("untested", 1, "succeeded"), await ProbeAsync(templateId));
+
+        lab.Time.Advance(TimeSpan.FromSeconds(1));
+        await ReadAsync(await browser.SendAsync("POST", path + "/link", token, new { revision = 2 }));
+        Assert.Equal("untested", (await StateAsync()).Item1);
+        code = 400;
+        Assert.Equal(("failed", 2, "failed"), await ProbeAsync(templateId));
+        // 權限與流量問題和模板無關，不取代既有的結果。
+        foreach (var unrelated in new[] { 403, 429 })
+        {
+            code = unrelated;
+            Assert.Equal(("failed", 2, "failed"), await ProbeAsync(templateId));
+        }
+        (code, deliver) = (200, false);
+        Assert.Equal(("accepted", 2, "succeeded"), await ProbeAsync(templateId));
+        var history = await ReadAsync(await browser.Http.GetAsync(path + "/revisions"));
+        Assert.Equal([(2, false), (1, true)], history.AsArray().Select(r => ((int)r!["number"]!, (bool)r["testReceived"]!)));
+
+        // 解除對應後證據仍在，但不再代表目前的草稿。
+        await ReadAsync(await browser.SendAsync("DELETE", path + "/link", token, new { revision = 2 }));
+        Assert.Equal(("untested", 2, "succeeded"), await StateAsync());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task 重疊的實測以較晚開始的為準且不算進之後的安裝(bool reinstall)
+    {
+        const string drafts = "/api/notification-templates";
+        lab.Settings["TestNotifications:AllowTemplates"] = "true";
+        await SignInAsync();
+        var catalog = await ReadAsync(await browser.SendAsync("POST", Templates, token, new { name = "ce-proxmox", revision = 0 }));
+        var templateId = (string)catalog["items"]!.AsArray().Single(i => (string?)i!["name"] == "ce-proxmox")!["id"]!;
+        var path = $"{drafts}/{(await ReadAsync(await browser.SendAsync("POST", drafts, token, new { name = "ce-proxmox", displayName = "", description = "", yaml = "title: a" })))["id"]}";
+        await ReadAsync(await browser.SendAsync("POST", path + "/link", token, new { revision = 1 }));
+        var (started, release) = (new TaskCompletionSource(), new TaskCompletionSource());
+        var calls = 0;
+        overrides["/lab-alerts"] = async c =>
+        {
+            var first = ++calls == 1;
+            if (first)
+            {
+                started.SetResult();
+                await release.Task;
+                c.Response.StatusCode = 400;
+                await c.Response.WriteAsync("""{"code":40045,"http":400}""");
+                return;
+            }
+            const string reply = """{"id":"abc","time":1,"event":"message","topic":"lab-alerts","message":"ok"}""";
+            foreach (var (_, lines) in subscriptions) lines.Writer.TryWrite(reply);
+            await c.Response.WriteAsync(reply);
+        };
+        var input = new { topic = Topics[0], revision = 0, templateId, payload = new { } };
+        var slow = browser.SendAsync("POST", Template, token, input);
+        await started.Task;
+        lab.Time.Advance(TimeSpan.FromSeconds(1));
+        if (reinstall) await ReadAsync(await browser.SendAsync("POST", path + "/link", token, new { revision = 1 }));
+        else Assert.True((bool)(await ReadAsync(await browser.SendAsync("POST", Template, token, input)))["received"]!);
+        release.SetResult();
+        Assert.Equal("rejected", (string?)(await ReadAsync(await slow))["published"]);
+
+        var view = await ReadAsync(await browser.Http.GetAsync(path));
+        Assert.Equal(reinstall ? "untested" : "verified", (string?)view["status"]);
+        Assert.Equal(reinstall, view["test"] == null);
+    }
+
+    [Fact]
     public async Task 模板目錄登入防偽與名稱限制不會授予主題()
     {
         var item = new { name = "ce-proxmox", revision = 0 };

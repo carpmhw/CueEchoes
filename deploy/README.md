@@ -220,7 +220,7 @@ docker compose exec -T cueechoes cat /keys/https/cueechoes.crt > cueechoes.crt
 
 ## 開放修改功能
 
-在 `.env` 逐項開啟 `Writes__*`，例如 `Writes__CreateUser=true`。`Writes__ReadOnly=true` 會暫停 ntfy 寫入與測試通知，本機主題與 Token 備註仍可編輯。修改設定後執行 `docker compose up -d --no-build --wait`。
+在 `.env` 逐項開啟 `Writes__*`，例如 `Writes__CreateUser=true`。`Writes__ReadOnly=true` 會暫停 ntfy 寫入與測試通知，本機主題、Token 備註與模板草稿仍可編輯。修改設定後執行 `docker compose up -d --no-build --wait`。
 
 測試通知預設關閉。可選下列兩種來源，管理 Token 只用來管理資源。
 
@@ -229,6 +229,18 @@ docker compose exec -T cueechoes cat /keys/https/cueechoes.crt > cueechoes.crt
 在「測試通知」選兩個不同的一般帳號，核對發送唯寫、接收唯讀與匿名權限，預覽差異後確認。每次選一個主題發送驗證，全部通過再啟用。只用合成資料，手機顯示另行確認。部署清單非空時限制本機範圍；空時只允許精靈保存的主題。換發後確認舊憑證用途，再至帳號頁獨立撤銷。中斷先以追蹤碼核對，勿重複建立。取消、停用或切回檔案不清理上游資源。
 
 **模板測試**：在 Compose 的 `.env` 或 Portainer Stack 的後台環境變數設定 `Writes__ReadOnly=false`、`Writes__SendTest=true`、`TestNotifications__AllowTemplates=true`，重建後台容器。此開關預設關閉，獨立於自訂通知。只在 ntfy 安裝自訂 `.yml`（預設 `/etc/ntfy/templates`），不要掛入後台。v2.39.0 支援 `github`、`grafana`、`alertmanager`；同名檔案會覆蓋內建輸出。後台登錄名稱無法確認檔案存在。請用合成資料在核准主題試送，確認後會真的通知訂閱者。回復時設 `TestNotifications__AllowTemplates=false` 並重建，保留目錄與稽核，重新檢查基本及自訂通知。
+
+#### 安裝通知模板
+
+在「通知模板」編輯的草稿不會自動送到 ntfy。後台不需要也不應掛載 ntfy 的設定目錄或 Docker socket，請由管理員安裝：
+
+1. 在「通知模板」匯出檔案。檔名就是模板名稱，例如 `ce-proxmox.yml`。
+2. 在 ntfy 的部署目錄把檔案放進 `template-dir`（預設 `/etc/ntfy/templates`）對應的主機目錄。已有同名檔案時先備份，例如 `cp -p templates/ce-proxmox.yml templates/ce-proxmox.yml.bak`。檔案須讓 ntfy 的執行身分可讀。v2.39.0 每次發送都會重新讀取檔案，不必重啟。
+3. 在「測試通知」的「自訂模板設定」登錄相同名稱，回到「通知模板」按「記錄已安裝修訂 N」，再以合成資料試送。
+
+**還原**：在後台回復草稿不會還原 ntfy 的檔案。先由管理員把備份的 `.yml` 放回 `template-dir`，再到「測試通知」試送確認。在「通知模板」把草稿回復到相同內容後，再記錄一次已安裝的修訂。
+
+**停用編輯**：設定 `NotificationTemplates__Enabled=false` 並重建後台容器，會隱藏入口並拒絕修改。草稿、修訂與匯出都保留，可直接開啟 `/templates` 查看；測試通知不受影響。改回 `true` 即可繼續編輯。
 
 **自訂通知**：檔案與本機模式都預設關閉自訂。需要時在 Compose 的環境檔或 Portainer Stack 同時設定 `Writes__ReadOnly=false`、`Writes__SendTest=true`、`TestNotifications__AllowCustom=true` 並重建後台容器。確認使用契約支援的 ntfy 版本及預設訊息大小限制（4096 位元組）；若上游限制更小，請保持關閉。預覽只讀本機；實送會通知訂閱者。標題最多 256 位元組、標籤最多 8 個各 32 位元組，完整 UTF-8 JSON 含本文與跳脫字元最多 4096 位元組。設回 `TestNotifications__AllowCustom=false` 並重新套用即可關閉，基本測試與歷史紀錄保留。
 

@@ -1,5 +1,6 @@
 using CueEchoes.Api.Audit;
 using CueEchoes.Api.Ntfy;
+using CueEchoes.Api.Templates;
 using CueEchoes.Api.Topics;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
@@ -18,6 +19,8 @@ public sealed class AdminDbContext(DbContextOptions<AdminDbContext> options) : I
     public DbSet<NotificationBinding> NotificationBindings => Set<NotificationBinding>();
     public DbSet<TemplateName> TemplateNames => Set<TemplateName>();
     public DbSet<TemplateCatalogState> TemplateCatalog => Set<TemplateCatalogState>();
+    public DbSet<NotificationTemplate> NotificationTemplates => Set<NotificationTemplate>();
+    public DbSet<NotificationTemplateRevision> NotificationTemplateRevisions => Set<NotificationTemplateRevision>();
 
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
     public DbSet<AuditReview> AuditReviews => Set<AuditReview>();
@@ -32,6 +35,23 @@ public sealed class AdminDbContext(DbContextOptions<AdminDbContext> options) : I
         builder.Entity<NotificationSettings>().Property(n => n.Revision).IsConcurrencyToken();
         builder.Entity<TemplateName>().HasIndex(t => t.Name).IsUnique();
         builder.Entity<TemplateCatalogState>().HasData(new TemplateCatalogState { Id = 1 });
+        builder.Entity<NotificationTemplate>(template =>
+        {
+            // 封存後名稱可以重新使用，歷史仍留在原本的草稿。
+            template.HasIndex(t => t.Name).IsUnique().HasFilter("ArchivedAt IS NULL");
+            template.HasOne<TemplateName>().WithOne().HasForeignKey<NotificationTemplate>(t => t.CatalogId).OnDelete(DeleteBehavior.SetNull);
+            template.Property(t => t.UpdatedAt).HasConversion(utc);
+            template.Property(t => t.ArchivedAt).HasConversion(utc);
+            template.Property(t => t.LinkedAt).HasConversion(utc);
+        });
+        builder.Entity<NotificationTemplateRevision>(revision =>
+        {
+            revision.HasKey(r => new { r.TemplateId, r.Number });
+            revision.HasOne<NotificationTemplate>().WithMany().HasForeignKey(r => r.TemplateId);
+            revision.Property(r => r.CreatedAt).HasConversion(utc);
+            revision.Property(r => r.TestedAt).HasConversion(utc);
+            revision.Property(r => r.TestOutcome).HasConversion<string>();
+        });
         builder.Entity<NotificationBinding>(binding =>
         {
             binding.HasIndex(b => b.RequestId).IsUnique();

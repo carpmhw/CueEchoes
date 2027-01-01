@@ -44,13 +44,9 @@ public sealed class NtfyLab : LabBase
         {
             // 容器移除了所有能力，無法穿越宿主的私人目錄；僅掛入可讀的合成資料子目錄。
             var directory = Directory.CreateDirectory(lab.Variables["LAB_TEMPLATE_DIR"]);
-            var fixture = Path.Combine(directory.FullName, "ce-proxmox.yml");
-            File.Copy(Path.Combine(Root, "tests/contract/templates/ce-proxmox.yml"), fixture);
             if (!OperatingSystem.IsWindows())
-            {
                 directory.UnixFileMode |= UnixFileMode.OtherExecute | UnixFileMode.OtherRead;
-                File.SetUnixFileMode(fixture, File.GetUnixFileMode(fixture) | UnixFileMode.OtherRead);
-            }
+            lab.InstallTemplate("ce-proxmox", File.ReadAllBytes(Path.Combine(Root, "tests/contract/templates/ce-proxmox.yml")));
             var managedPassword = lab.NewPassword();
             var hash = await lab.RunAsync(["run", "--rm", "-i", "--network", "none", Image, "user", "hash"], $"{managedPassword}\n{managedPassword}\n");
             lab.ManagedToken = lab.Protect("tk_" + RandomNumberGenerator.GetString("abcdefghijklmnopqrstuvwxyz0123456789", 29));
@@ -74,6 +70,15 @@ public sealed class NtfyLab : LabBase
             await lab.DisposeAsync();
             throw;
         }
+    }
+
+    /// <summary>代替管理員把模板放進當次的臨時目錄。容器只能讀取，每次發送都會重新載入。</summary>
+    public void InstallTemplate(string name, byte[] content)
+    {
+        var path = Path.Combine(Variables["LAB_TEMPLATE_DIR"], name + ".yml");
+        File.WriteAllBytes(path, content);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.OtherRead);
     }
 
     /// <summary>以官方 CLI 建立帳號並傳回密碼。</summary>

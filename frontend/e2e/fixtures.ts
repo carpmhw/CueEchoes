@@ -74,7 +74,7 @@ export const test = base.extend<TestFixtures, { signedIn: Awaited<ReturnType<Bro
 
 /** 只用鍵盤移到目標，途中每個焦點都必須看得見且沒有被遮住。 */
 export async function tabTo(page: Page, target: Locator) {
-  for (let i = 0; i < 25; i++) {
+  for (let i = 0; i < 30; i++) {
     await page.keyboard.press('Tab')
     await expectFocusVisible(page)
     if (await target.evaluate((element) => element === document.activeElement)) return

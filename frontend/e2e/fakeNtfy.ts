@@ -81,7 +81,7 @@ export async function startFakeNtfy() {
       ntfy.writes.push(call)
       if (ntfy.silent) return
       const body = JSON.parse(Buffer.concat(await request.toArray()).toString())
-      const reply = request.headers['x-template'] === 'grafana'
+      const reply = ['grafana', 'ce-proxmox'].includes(request.headers['x-template'] as string)
         ? publish({ topic: request.url!.slice(1), message: 'CE_TEMPLATE_OUTPUT' })
         : request.url === '/' ? publish(body) : request.url === '/v1/users/tokens' ? applyToken(call, body) : apply(call, body)
       response.writeHead(200, { 'Content-Type': 'application/json' })

@@ -14,7 +14,7 @@ interface Preview {
   name: string; bytes: number; reason: string | null
   estimate: { title: string; message: string; priority: number } | null
 }
-const props = defineProps<{ topic: string; revision: number; sending: boolean }>()
+const props = defineProps<{ topic: string; revision: number; sending: boolean; preferred?: string }>()
 const emit = defineEmits<{ confirm: [body: TemplateBody]; invalidate: [] }>()
 const path = '/api/test-notifications/template'
 const { data, problem, reload } = useFetched(() => request<Catalog>('GET', path + 's'))
@@ -26,6 +26,7 @@ const payload = ref('')
 const name = ref('')
 const error = ref('')
 const notice = ref('')
+const missing = ref(false)
 const preview = shallowRef<Preview>()
 const confirmed = shallowRef<TemplateBody>()
 const busy = ref(false)
@@ -36,6 +37,12 @@ let generation = 0
 let left = false
 onUnmounted(() => { left = true })
 watch(data, value => { if (value) catalog.value = value }, { immediate: true })
+// 從通知模板前來時預選名稱，只在第一次讀到目錄時套用，之後以使用者的選擇為準。
+watch(catalog, value => {
+  if (!props.preferred) return
+  if (value!.items.some(t => t.id === props.preferred)) id.value = props.preferred
+  else missing.value = true
+}, { once: true })
 
 // 編輯、切換來源或重設後，晚到的預覽不再具有確認效力。
 function invalidate() {
@@ -118,6 +125,7 @@ async function change(remove?: string) {
   <p v-if="problem" role="alert">{{ problem }}</p>
   <fieldset v-if="catalog" class="grid min-w-0 grid-cols-1 gap-3 border-t pt-3" :disabled="sending">
     <legend class="font-bold">模板測試</legend>
+    <p v-if="missing">指定的模板已解除登錄，請重新選擇。</p>
     <label for="template-name">命名模板</label>
     <select id="template-name" name="templateId" v-model="id" class="min-h-11 min-w-0 rounded-md border bg-background px-2 text-foreground">
       <option v-for="t in catalog.items" :key="t.id" :value="t.id">{{ t.name }}（{{ t.id.startsWith('builtin-') ? '內建' : '已登錄' }}）</option>
