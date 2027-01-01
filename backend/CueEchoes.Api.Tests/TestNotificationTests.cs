@@ -47,6 +47,224 @@ public sealed class TestNotificationTests : IAsyncLifetime
     public static TheoryData<string> AllTopics => [.. Topics];
 
     private const string Custom = "/api/test-notifications/custom";
+    private const string Templates = "/api/test-notifications/templates";
+    private const string Template = "/api/test-notifications/template";
+
+    [Fact]
+    public async Task 模板名稱先解碼再比對保留值()
+    {
+        foreach (var (name, expected) in new[] { ("\\u0079es", HttpStatusCode.BadRequest), ("\\u0063e-proxmox", HttpStatusCode.OK) })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, Templates)
+            {
+                Content = new StringContent($$"""{"revision":0,"name":"{{name}}"}""", System.Text.Encoding.UTF8, "application/json"),
+                Headers = { { "X-CSRF-TOKEN", token } }
+            };
+            Assert.Equal(expected, (await browser.Http.SendAsync(request)).StatusCode);
+        }
+    }
+
+    [Theory]
+    [InlineData(400, 40047, "找不到")]
+    [InlineData(400, 40043, "語法")]
+    [InlineData(400, 40045, "必要欄位")]
+    [InlineData(400, 40055, "執行逾時")]
+    [InlineData(400, 40041, "過大")]
+    [InlineData(401, 0, "憑證")]
+    [InlineData(403, 0, "權限")]
+    [InlineData(429, 0, "稍後")]
+    [InlineData(500, 0, "追蹤碼")]
+    [InlineData(0, 0, "逾時")]
+    public async Task 模板錯誤有安全指引且不重送(int status, int code, string hint)
+    {
+        lab.Settings["TestNotifications:AllowTemplates"] = "true";
+        await SignInAsync();
+        const string marker = "CE_TEMPLATE_PRIVATE_INPUT";
+        var calls = 0;
+        overrides["/lab-alerts"] = async c =>
+        {
+            calls++;
+            if (status == 0) { await Task.Delay(Timeout.Infinite, c.RequestAborted).ContinueWith(_ => { }); return; }
+            c.Response.StatusCode = status;
+            await c.Response.WriteAsJsonAsync(new { code, error = marker });
+        };
+        var response = await ReadAsync(await browser.SendAsync("POST", Template, token,
+            new { topic = Topics[0], revision = 0, templateId = "builtin-grafana", payload = new { message = marker } }));
+        Assert.Equal(status is 500 or 0 ? "unknown" : "rejected", (string?)response["published"]);
+        Assert.False((bool)response["received"]!);
+        Assert.False(response.ToJsonString().Contains(marker) || lab.ReadDatabase().Contains(marker) || lab.Log.Text.Contains(marker));
+        Assert.True(((string?)response["publishReason"])?.Contains(hint));
+        Assert.Equal(1, calls);
+        Assert.Empty(published);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("different")]
+    [InlineData("same")]
+    [InlineData("offline")]
+    [InlineData("busy")]
+    [InlineData("malformed")]
+    public async Task 模板實測與收件分列且只採信當次識別碼(string scenario)
+    {
+        lab.Settings["TestNotifications:AllowTemplates"] = "true";
+        await SignInAsync();
+        if (scenario == "offline") overrides["/lab-alerts/json"] = c => { c.Response.StatusCode = 403; return Task.CompletedTask; };
+        var calls = 0;
+        overrides["/lab-alerts"] = async c =>
+        {
+            calls++;
+            var reply = new { id = scenario == "missing" ? "" : $"id{calls}", time = 1, topic = Topics[0], @event = "message",
+                title = "override", message = "CE_TEMPLATE_OUTPUT", priority = scenario == "malformed" ? 9 : 4, tags = new[] { "disk" } };
+            if (scenario == "busy")
+                foreach (var (_, lines) in subscriptions)
+                    for (var n = 0; n < 64; n++)
+                        lines.Writer.TryWrite(System.Text.Json.JsonSerializer.Serialize(reply with { id = $"other{n}" }));
+            foreach (var (_, lines) in subscriptions)
+                lines.Writer.TryWrite(System.Text.Json.JsonSerializer.Serialize(reply with { id = scenario == "different" && calls == 2 ? "id1" : reply.id }));
+            if (scenario == "busy") await Task.Delay(150);
+            await c.Response.WriteAsJsonAsync(reply);
+        };
+        for (var i = 1; i <= 2; i++)
+        {
+            var result = await FinishAsync(browser.SendAsync("POST", Template, token,
+                new { topic = Topics[0], revision = 0, templateId = "builtin-grafana", payload = new { } }));
+            var body = await ReadAsync(result);
+            Assert.Equal(scenario is "same" or "busy" or "malformed" || scenario == "different" && i == 1, (bool)body["received"]!);
+            if (scenario == "malformed") Assert.True(body["actual"]?["priority"] == null);
+            Assert.Equal(scenario == "missing" ? "unknown" : "accepted", (string?)body["published"]);
+            Assert.Equal(scenario != "missing", (string?)body["actual"]?["message"] == "CE_TEMPLATE_OUTPUT");
+        }
+        Assert.False(lab.ReadDatabase().Contains("CE_TEMPLATE_OUTPUT") || lab.Log.Text.Contains("CE_TEMPLATE_OUTPUT"));
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task 模板本機預估只用已觀測版本與符合的輸入()
+    {
+        lab.Settings["TestNotifications:AllowTemplates"] = "true";
+        await SignInAsync();
+        await browser.Http.GetAsync("/api/test-notifications/settings");
+        var catalog = await ReadAsync(await browser.Http.GetAsync(Templates));
+        ntfy.Requests.Clear();
+        var examples = catalog["examples"]!.AsArray();
+        Assert.Equal(4, examples.Count);
+        foreach (var example in examples)
+        {
+            var templateId = (string)example!["templateId"]!;
+            var input = new { topic = Topics[0], revision = 0, templateId, payload = example["payload"] };
+            var preview = await ReadAsync(await browser.SendAsync("POST", Template + "/preview", token, input));
+            Assert.True(preview["estimate"]?["message"] != null);
+            input.payload!["unrelated"] = true;
+            var summary = await ReadAsync(await browser.SendAsync("POST", Template + "/preview", token, input));
+            Assert.True(summary["estimate"] == null && summary["reason"] != null);
+        }
+        Assert.Empty(ntfy.Requests);
+    }
+
+    [Fact]
+    public async Task 模板預設停用不影響基本與自訂()
+    {
+        Assert.False(CapabilityEvaluator.SupportsTemplates(CapabilityManifest.Load() with { Templates = null }));
+        lab.Settings["TestNotifications:AllowCustom"] = "true";
+        await SignInAsync();
+        Assert.Equal(HttpStatusCode.Forbidden, (await browser.SendAsync("POST", Template, token, new { })).StatusCode);
+        Assert.Empty(ntfy.Requests);
+        await ReadAsync(await PostAsync(new { topic = Topics[0] }));
+        await ReadAsync(await browser.SendAsync("POST", Custom, token, new { topic = Topics[0], revision = 0, message = "ok" }));
+        Assert.Equal(2, published.Count);
+    }
+
+    [Fact]
+    public async Task 模板拒絕錯誤物件及越權且預覽零上游()
+    {
+        lab.Settings["TestNotifications:AllowTemplates"] = "true";
+        await SignInAsync();
+        const string prefix = """{"topic":"lab-alerts","revision":0,"templateId":"builtin-github","payload":""";
+        foreach (var path in new[] { Template, Template + "/preview" })
+        {
+            foreach (var json in new[] { prefix + "[]}", prefix + "{\"a\":[{\"x\":1,\"x\":2}]}}", prefix.Replace("lab-alerts", "outside") + "{}}",
+                prefix + "{\"a\":" + new string('[', 16) + new string(']', 16) + "}}",
+                prefix + "{\"a\":\"" + new string('x', 32761) + "\"}}", prefix + "{}," + "\"topic\":\"lab-alerts\"}",
+                prefix + "{\n!}", prefix + "{}" + new string(' ', 65536) + "}", prefix + "{\"x\":\"\\ud800\"}}" })
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, path)
+                {
+                    Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json"),
+                    Headers = { { "X-CSRF-TOKEN", token } }
+                };
+                var response = await browser.Http.SendAsync(request);
+                Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+                if (json.Contains('!')) Assert.Equal(2, (int)(await response.Content.ReadFromJsonAsync<JsonNode>())!["line"]!);
+            }
+            Assert.Equal(HttpStatusCode.BadRequest, (await browser.SendAsync("POST", path, token,
+                new { topic = Topics[0], revision = 0, templateId = "github", payload = new { } })).StatusCode);
+        }
+        await ReadAsync(await browser.SendAsync("POST", Template + "/preview", token,
+            new { topic = Topics[0], revision = 0, templateId = "builtin-github", payload = new { a = new string('x', 32760) } }));
+        Assert.Empty(ntfy.Requests);
+    }
+
+    [Fact]
+    public async Task 模板只用發送身分在核准路徑送原物件()
+    {
+        lab.Settings["TestNotifications:AllowTemplates"] = "true";
+        await SignInAsync();
+        var payload = new { topic = "outside", url = "https://example.invalid", nested = new[] { new { template = "1" } } };
+        var calls = 0;
+        overrides["/lab-alerts"] = async c =>
+        {
+            calls++;
+            Assert.Equal("POST", c.Request.Method);
+            Assert.False(c.Request.QueryString.HasValue);
+            Assert.Equal("github", Assert.Single(c.Request.Headers["X-Template"]));
+            Assert.True(c.Request.Headers.Authorization == $"Bearer {PublisherToken}");
+            Assert.StartsWith("application/json", c.Request.ContentType);
+            Assert.True(JsonNode.DeepEquals(JsonNode.Parse((string)c.Items["body"]!), System.Text.Json.JsonSerializer.SerializeToNode(payload)));
+            const string result = """{"id":"abc","time":1,"event":"message","topic":"lab-alerts","message":"ok"}""";
+            foreach (var (_, lines) in subscriptions) lines.Writer.TryWrite(result);
+            await c.Response.WriteAsync(result);
+        };
+        var response = await ReadAsync(await browser.SendAsync("POST", Template, token,
+            new { topic = Topics[0], revision = 0, templateId = "builtin-github", payload }));
+        Assert.True((bool)response["received"]!);
+        Assert.Equal(1, calls);
+        Assert.Empty(published);
+    }
+
+    [Fact]
+    public async Task 模板目錄登入防偽與名稱限制不會授予主題()
+    {
+        var item = new { name = "ce-proxmox", revision = 0 };
+        Assert.Equal(HttpStatusCode.Unauthorized, (await lab.Open().SendAsync("GET", Templates)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await browser.SendAsync("POST", Templates, null, item)).StatusCode);
+        foreach (var name in new[] { "1", "0", "YeS", "no", "True", "FALSE", "foo.yml", "../x", "a\\b", "a\n", "壹", "", "github", "x y" })
+            Assert.Equal(HttpStatusCode.BadRequest, (await browser.SendAsync("POST", Templates, token, new { name, revision = 0 })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await browser.SendAsync("POST", Templates, token, new { item.name, item.revision, topic = "outside" })).StatusCode);
+        Assert.Empty(ntfy.Requests);
+    }
+
+    [Fact]
+    public async Task 模板目錄重啟保留且異動和稽核一起提交()
+    {
+        var item = new { name = "ce-proxmox", revision = 0 };
+        var initial = await ReadAsync(await browser.Http.GetAsync(Templates));
+        Assert.Equal(3, initial["items"]!.AsArray().Count);
+        var created = await ReadAsync(await browser.SendAsync("POST", Templates, token, item));
+        Assert.Equal(1, (int)created["revision"]!);
+        Assert.Equal(HttpStatusCode.Conflict, (await browser.SendAsync("POST", Templates, token, item)).StatusCode);
+        await SignInAsync();
+        var saved = await ReadAsync(await browser.Http.GetAsync(Templates));
+        Assert.True(JsonNode.DeepEquals(created, saved));
+        var id = (string)saved["items"]!.AsArray().Single(i => (string?)i!["name"] == item.name)!["id"]!;
+        Assert.Equal(HttpStatusCode.BadRequest, (await browser.SendAsync("DELETE", $"{Templates}/{id}", null, new { revision = 1 })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await browser.SendAsync("DELETE", $"{Templates}/{id}", token, new { revision = 0 })).StatusCode);
+        var removed = await ReadAsync(await browser.SendAsync("DELETE", $"{Templates}/{id}", token, new { revision = 1 }));
+        Assert.Equal(2, (int)removed["revision"]!);
+        Assert.True(JsonNode.DeepEquals(initial["items"], removed["items"]));
+        Assert.Equal(2L, lab.Scalar("SELECT count(*) FROM AuditEntries WHERE Action LIKE 'template.catalog.%' AND Outcome='Succeeded'"));
+        Assert.Empty(ntfy.Requests);
+    }
 
     [Fact]
     public async Task 等待訂閱時另一分頁停用即中止自訂發布()
@@ -641,8 +859,10 @@ public sealed class TestNotificationTests : IAsyncLifetime
         var migrator = db.GetService<IMigrator>();
         var admin = (await db.Users.SingleAsync()).Id;
         await migrator.MigrateAsync("20261227110905_AddTopicCatalog");
+        Assert.Equal(0L, lab.Scalar("SELECT count(*) FROM sqlite_master WHERE name='TemplateNames'"));
         Assert.Equal(0L, lab.Scalar("SELECT count(*) FROM sqlite_master WHERE name='NotificationSettings'"));
         await migrator.MigrateAsync();
+        Assert.Equal(1L, lab.Scalar("SELECT count(*) FROM sqlite_master WHERE name='TemplateNames'"));
         Assert.Equal(1L, lab.Scalar("SELECT count(*) FROM sqlite_master WHERE name='NotificationSettings'"));
         Assert.Equal(admin, (await db.Users.AsNoTracking().SingleAsync()).Id);
         Assert.Empty(ntfy.Requests);

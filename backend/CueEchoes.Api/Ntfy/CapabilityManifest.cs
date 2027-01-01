@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 namespace CueEchoes.Api.Ntfy;
 
 /// <summary>特定 ntfy 版本的實測能力清單。契約測試逐項核對，後續各期依它決定可開放的操作。</summary>
-public sealed record CapabilityManifest(Baseline Baseline, IReadOnlyList<Operation> Operations)
+public sealed record CapabilityManifest(Baseline Baseline, IReadOnlyList<Operation> Operations, NamedTemplateContract? Templates = null)
 {
     /// <summary>以代號取得操作，代號由程式固定，不存在時直接失敗。</summary>
     public Operation this[string id] => Operations.Single(o => o.Id == id);
@@ -28,6 +28,8 @@ public sealed record CapabilityManifest(Baseline Baseline, IReadOnlyList<Operati
 
 /// <summary>清單所依據的發布版本與對應原始碼。</summary>
 public sealed record Baseline(string Image, string Digest, string Version, string Commit, string Source);
+
+public sealed record NamedTemplateContract(string Method, string Path, string Header, string MediaType, string[] VerifiedNames);
 
 /// <summary>一項上游操作。Access 為各身分的「狀態碼」或「狀態碼/ntfy 錯誤碼」；Requires 為開放前須在實際連線通過的讀取項目。</summary>
 public sealed record Operation(

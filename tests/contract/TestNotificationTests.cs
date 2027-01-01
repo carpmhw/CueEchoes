@@ -30,6 +30,7 @@ public sealed class TestNotificationTests : IAsyncLifetime
         File.WriteAllText(Path.Combine(secrets, "sender"), senderToken);
         File.WriteAllText(Path.Combine(secrets, "receiver"), receiverToken);
         console = await AdminConsole.StartAsync(lab, [
+            "--TestNotifications:AllowTemplates=true",
             "--Writes:SendTest=true", "--TestNotifications:AllowCustom=true", .. Topics.Select((topic, i) => $"--TestNotifications:Topics:{i}={topic}"),
             $"--TestNotifications:PublisherTokenFile={Path.Combine(secrets, "sender")}", $"--TestNotifications:SubscriberTokenFile={Path.Combine(secrets, "receiver")}"]);
     }
@@ -40,6 +41,40 @@ public sealed class TestNotificationTests : IAsyncLifetime
         await console.DisposeAsync();
         Directory.Delete(secrets, recursive: true);
         await lab.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task 命名模板四款輸出及同識別碼收件()
+    {
+        const string path = "/api/test-notifications/template";
+        var register = await console.Browser.PostAsJsonAsync(path + "s", new { name = "ce-proxmox", revision = 0 });
+        register.EnsureSuccessStatusCode();
+        var items = (await register.Content.ReadFromJsonAsync<JsonNode>())!["items"]!.AsArray();
+        var custom = (string)items.Single(t => (string?)t!["name"] == "ce-proxmox")!["id"]!;
+        (string Id, object Payload, string Title, string Message, int Priority)[] cases = [
+            ("builtin-grafana", new { status = "firing", title = "節點", message = "離線" }, "🚨 節點", "離線", 3),
+            ("builtin-grafana", new { status = "resolved", title = "節點", message = "恢復" }, "✅ 節點", "恢復", 3),
+            ("builtin-github", new { action = "opened", issue = new { number = 7, title = "task", user = new { html_url = "author" }, html_url = "link" }, repository = new { html_url = "repo" } },
+                "🐛 Issue opened: #7 task", "Opened by: author\nRepository: repo\nIssue link: link", 3),
+            ("builtin-alertmanager", new { status = "firing", receiver = "ops", alerts = new[] { new { labels = new { alertname = "disk", instance = "nas", severity = "high" }, startsAt = "now", generatorURL = "source", annotations = new { summary = "full" } } } },
+                "🚨 Alert: disk", "Status: Firing\nReceiver: ops\nAlert: disk\nInstance: nas\nSeverity: high\nStarts at: now\n\nSummary: full\nSource: source", 3),
+            (custom, new { title = "備份", message = "失敗", severity = "error" }, "[PVE] 備份", "失敗", 5)
+        ];
+        var ids = new HashSet<string>();
+        foreach (var (id, payload, title, message, priority) in cases)
+        {
+            var response = await console.Browser.PostAsJsonAsync(path, new { topic = Topics[0], revision = 0, templateId = id, payload });
+            response.EnsureSuccessStatusCode();
+            var result = (await response.Content.ReadFromJsonAsync<JsonNode>())!;
+            Assert.True((bool)result["received"]!, id);
+            var events = (await SendAsync(lab.Admin, "GET", $"/{Topics[0]}/json?poll=1&since=all")).Body!.AsArray();
+            var last = events.Last()!;
+            Assert.True(ids.Add((string)last["id"]!));
+            Assert.True((string?)last["title"] == title, id + " 標題");
+            Assert.True((string?)last["message"] == message, id + " 本文");
+            Assert.Equal(priority, (int?)last["priority"] ?? 3);
+        }
+        Assert.True((await console.Browser.GetFromJsonAsync<JsonNode>("/api/test-notifications/settings"))!["canTemplate"]?.GetValue<bool>());
     }
 
     [Fact]

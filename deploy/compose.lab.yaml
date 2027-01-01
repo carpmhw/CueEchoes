@@ -26,6 +26,7 @@ services:
       - "127.0.0.1:${LAB_PORT:-}:80"
     volumes:
       - ntfy:/var/lib/ntfy
+      - "${LAB_TEMPLATE_DIR:?由測試程式產生}:/etc/ntfy/templates:ro"
     networks:
       - lab
     read_only: true

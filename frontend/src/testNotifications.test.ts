@@ -5,6 +5,31 @@ import { open, resetApp, settle } from './testing/openApp'
 
 beforeEach(resetApp)
 
+test('模板範例只預覽，編輯或重設使確認失效', async () => {
+  const server = useFakeServer({ authenticated: true })
+  Object.assign(server.content['/api/test-notifications/settings'], { canTemplate: true })
+  const { app } = await open('/test')
+  await app.get('input[value=template]').setValue()
+  await app.get('input[value=lab-home]').setValue()
+  await settle()
+  await app.get('#template-example').trigger('click')
+  expect((app.get('#template-json').element as HTMLTextAreaElement).value.includes('firing')).toBe(true)
+  server.reply = () => Response.json({ name: 'grafana', bytes: 42, estimate: { title: 'test', message: 'ok', priority: 3 } })
+  await app.get('main form').trigger('submit')
+  await settle()
+  expect(app.find('#template-send').exists()).toBe(true)
+  await app.get('#template-json').setValue('{"a":1}')
+  expect(app.find('#template-send').exists()).toBe(false)
+  server.reply = () => Response.json({ code: 'invalid-input', line: 3, column: 2, title: '請檢查 JSON' }, { status: 400 })
+  await app.get('main form').trigger('submit')
+  await settle()
+  expect(app.get('#json-error').text()).toContain('第 2 行，第 2 欄')
+  expect(document.activeElement?.id).toBe('template-json')
+  await app.get('#template-reset').trigger('click')
+  expect((app.get('#template-json').element as HTMLTextAreaElement).value === '').toBe(true)
+  expect(server.changes.map(c => c.call)).toEqual(Array(2).fill('POST /api/test-notifications/template/preview'))
+})
+
 test('發送後修訂更新仍保留本次核對資訊', async () => {
   const server = useFakeServer({ authenticated: true })
   const settings = server.content['/api/test-notifications/settings']

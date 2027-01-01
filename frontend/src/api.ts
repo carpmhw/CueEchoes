@@ -1,5 +1,6 @@
 /** 後台拒絕或無法處理的請求。status 為 0 代表根本沒有連上後台。 */
 export class ApiError extends Error {
+  // 行列只用於指出 JSON 錯誤，避免把原始輸入放進例外。
   constructor(
     readonly status: number,
     readonly code: string,
@@ -8,8 +9,18 @@ export class ApiError extends Error {
     readonly detail = '',
     readonly trackingId?: string,
     readonly field?: string,
+    readonly line?: number,
+    readonly column?: number,
   ) {
     super(`${status} ${code}`)
+  }
+}
+
+export class TemplateBody {
+  readonly json: string
+  // 保留重複鍵與數字精度，讓後端判定原文。獨立一行使編輯器可對齊解析位置。
+  constructor(topic: string, revision: number, templateId: string, payload: string) {
+    this.json = `${JSON.stringify({ topic, revision, templateId }).slice(0, -1)},"payload":\n${payload}}`
   }
 }
 
@@ -22,7 +33,7 @@ export async function send<T>(method: string, path: string, antiforgeryToken: st
   let response: Response
   let text: string
   try {
-    response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+    response = await fetch(path, { method, headers, body: body instanceof TemplateBody ? body.json : JSON.stringify(body) })
     if (attachment && response.ok) {
       if (response.headers.get('Content-Type')?.split(';')[0] !== attachment) throw new ApiError(response.status, 'invalid-response')
       return await response.blob() as T
@@ -43,7 +54,7 @@ export async function send<T>(method: string, path: string, antiforgeryToken: st
   }
   if (response.ok) return content as T
   throw new ApiError(response.status, content?.code ?? 'unknown', Number(response.headers.get('Retry-After') ?? 0),
-    content?.code ? content.title : '', content?.trackingId, content?.field)
+    content?.code ? content.title : '', content?.trackingId, content?.field, content?.line, content?.column)
 }
 
 /** 轉成使用者看得懂的說明與下一步。 */

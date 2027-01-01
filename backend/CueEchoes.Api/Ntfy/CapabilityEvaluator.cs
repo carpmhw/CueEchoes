@@ -39,6 +39,11 @@ public sealed record Capability(string Id, string Title, OperationKind Kind, boo
 
 public static class CapabilityEvaluator
 {
+    // 命名模板只擴充測試發布；缺少實測證據不可影響基本或自訂通知。
+    public static bool SupportsTemplates(CapabilityManifest manifest) =>
+        manifest.Templates is { Method: "POST", Path: "/{topic}", Header: "X-Template", MediaType: "application/json",
+            VerifiedNames: ["github", "grafana", "alertmanager", "ce-proxmox"] };
+
     /// <summary>
     /// 以實測清單為上限，依實際連線結果逐項縮減，不會開放清單以外的操作。
     /// 寫入無法安全試探，因此要求版本與實測基準完全相同，且對應的讀取項目通過；

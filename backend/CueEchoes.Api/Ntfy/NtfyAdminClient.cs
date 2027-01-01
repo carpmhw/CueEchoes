@@ -130,6 +130,10 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
     internal Task<ProbeResult> PublishAsync(ProbeCredential tokenSetting, string topic, string title, string message, CustomNotification? custom) =>
         SendWithTokenAsync(tokenSetting, token => SendAsync(HttpMethod.Post, "/", custom is null ? new { topic, title, message } : custom, token));
 
+    // 命名模板只接受原始物件，內部同名選項不可參與路徑或標頭組合。
+    internal Task<ProbeResult> PublishTemplateAsync(ProbeCredential publisher, string topic, TemplateProbe template) =>
+        SendWithTokenAsync(publisher, token => SendAsync(HttpMethod.Post, $"/{topic}", template, token));
+
     /// <summary>以接收專用的 Token 開始訂閱，只會收到之後的訊息。成功時傳回訂閱，由呼叫端釋放。</summary>
     internal async Task<(ProbeResult Result, NtfySubscription? Subscription)> SubscribeAsync(ProbeCredential tokenSetting, string topic)
     {
@@ -193,10 +197,12 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
             Content = body switch
             {
                 null => null,
+                TemplateProbe probe => new StringContent(probe.Payload, System.Text.Encoding.UTF8, "application/json"),
                 CustomNotification custom => JsonContent.Create(custom, options: CustomNotification.Wire),
                 _ => JsonContent.Create(body),
             },
         };
+        if (body is TemplateProbe template) request.Headers.Add("X-Template", template.Item.Name);
         if (token is not null)
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         try

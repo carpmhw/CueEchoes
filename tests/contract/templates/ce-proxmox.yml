@@ -1,0 +1,3 @@
+title: '[PVE] {{ .title }}'
+message: '{{ .message }}'
+priority: '{{ if eq .severity "error" }}5{{ else if eq .severity "warning" }}4{{ else }}3{{ end }}'

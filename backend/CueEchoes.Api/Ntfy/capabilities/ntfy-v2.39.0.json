@@ -6,6 +6,10 @@
     "commit": "052c966959cb0706943aed8359a0e627c2535d3e",
     "source": "https://github.com/binwiederhier/ntfy/tree/v2.39.0"
   },
+  "templates": {
+    "method": "POST", "path": "/{topic}", "header": "X-Template", "mediaType": "application/json",
+    "verifiedNames": ["github", "grafana", "alertmanager", "ce-proxmox"]
+  },
   "operations": [
     {
       "id": "health.read", "title": "健康狀態", "kind": "read", "method": "GET", "path": "/v1/health", "request": [],

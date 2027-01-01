@@ -69,8 +69,12 @@ function healthy() {
       ],
     } as Omit<TokenInventory, 'counts'>,
     '/api/test-notifications': { topics: ['lab-alerts', 'lab-home'], disabledReason: null as string | null },
+    '/api/test-notifications/templates': {
+      revision: 0, items: ['github', 'grafana', 'alertmanager'].map(name => ({ id: `builtin-${name}`, name })),
+      examples: [{ templateId: 'builtin-grafana', label: '告警', payload: { status: 'firing', title: '節點', message: '離線' } }],
+    },
     '/api/test-notifications/settings': {
-      source: 'files', state: 'files', revision: 0, enabled: true, hasKeys: true, canVerify: true, canCustom: false, restrictions: {},
+      source: 'files', state: 'files', revision: 0, enabled: true, hasKeys: true, canVerify: true, canCustom: false, canTemplate: false, restrictions: {},
       topics: ['lab-alerts', 'lab-home'], deployed: ['lab-alerts', 'lab-home'], accounts: [], credentials: [],
       version: fresh('2.39.0'), health: fresh(true), candidate: null,
     },

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
-import { ApiError, describeError } from '@/api'
+import { ApiError, describeError, type TemplateBody } from '@/api'
+import TemplateProbe from '@/components/TemplateProbe.vue'
 import { isUnanswered } from '@/changes'
 import CopyButton from '@/components/CopyButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -19,6 +20,7 @@ interface TestResult {
   receiveReason: string | null
   trackingId: string | null
   auditSaved: boolean
+  actual?: { title: string; message: string; priority: number | null; tags: string[] | null }
 }
 
 const { data, problem, pending, reload } = useFetched(() => request<{ topics: string[]; disabledReason: string | null }>('GET', '/api/test-notifications'))
@@ -30,6 +32,9 @@ const resultHeading = useTemplateRef('resultHeading')
 const settings = useTemplateRef('settings')
 interface NotificationContent { topic: string; title: string; message: string; priority: number; tags: string[] }
 const revision = ref<number>()
+const templateRevision = ref<number>()
+const probe = useTemplateRef('probe')
+const templateMode = computed(() => mode.value === 'template')
 const mode = ref('basic')
 const custom = computed(() => mode.value === 'custom')
 const title = ref('')
@@ -55,6 +60,8 @@ function clearDraft() {
 }
 onUnmounted(() => { left = true; clearDraft() })
 watch(revision, clearDraft)
+watch(templateRevision, clearDraft)
+watch(mode, (_, prior) => { if (prior === 'template') result.value = undefined })
 watch([topic, title, message, priority, tags, mode], () => {
   generation++
   preview.value = undefined
@@ -100,24 +107,26 @@ const outcomes = {
 } as const
 
 /** 送出一次，不重試。沒有收到後台的回應時測試可能已經送出，因此顯示未知而不是失敗。 */
-async function submit() {
+async function submit(template?: TemplateBody) {
+  if (templateMode.value && !template) return
   if (sending.value || (custom.value && !preview.value)) return
   // 等待期間仍可改選主題，結果要屬於送出的那一個。
   const sent = topic.value
   const content = custom.value ? preview.value : undefined
-  wasCustom.value = !!content
+  wasCustom.value = !!content || !!template
+  const current = generation
   preview.value = undefined
   sending.value = true
   sendProblem.value = ''
   result.value = undefined
   try {
-    const response = content
+    const response = template ? await request<TestResult>('POST', '/api/test-notifications/template', template) : content
       ? await request<TestResult>('POST', '/api/test-notifications/custom', { ...content, revision: revision.value })
       : await request<TestResult>('POST', '/api/test-notifications', { topic: sent })
-    if (left) return
+    if (left || (template && current !== generation)) return
     result.value = response ?? describeLost(sent)
   } catch (error) {
-    if (left) return
+    if (left || (template && current !== generation)) return
     if (isUnanswered(error)) result.value = describeLost(sent)
     else sendProblem.value = describeError(error)
   } finally {
@@ -137,7 +146,7 @@ function describeLost(sent: string): TestResult {
 </script>
 
 <template>
-  <PageHeader title="測試通知" :pending="pending" :problem="problem" @reload="settings?.refresh(); reload()" />
+  <PageHeader title="測試通知" :pending="pending" :problem="problem" @reload="if (templateMode) clearDraft(); settings?.refresh(); reload()" />
   <template v-if="data">
     <p class="mb-5">基本測試會發送固定內容與測試碼。後台會確認測試接收端是否收到，手機是否顯示通知需人工確認。</p>
 
@@ -148,19 +157,21 @@ function describeLost(sent: string): TestResult {
         <p class="wrap-anywhere">{{ data.disabledReason }}</p>
       </div>
     </div>
-    <form v-else class="grid grid-cols-1 gap-4 rounded-md border bg-card p-4" autocomplete="off" @submit.prevent="custom ? showPreview() : submit()">
-      <fieldset v-if="revision !== undefined" class="flex flex-wrap gap-x-5" :disabled="sending">
+    <form v-else class="grid grid-cols-1 gap-4 rounded-md border bg-card p-4" autocomplete="off" @submit.prevent="templateMode ? probe?.showPreview() : custom ? showPreview() : submit()">
+      <fieldset v-if="revision !== undefined || templateRevision !== undefined" class="flex flex-wrap gap-x-5" :disabled="sending">
         <legend class="font-medium">通知模式</legend>
         <label class="flex min-h-11 items-center gap-2"><input v-model="mode" name="mode" type="radio" value="basic">基本測試</label>
-        <label class="flex min-h-11 items-center gap-2"><input v-model="mode" name="mode" type="radio" value="custom">自訂通知</label>
+        <label v-if="revision !== undefined" class="flex min-h-11 items-center gap-2"><input v-model="mode" name="mode" type="radio" value="custom">自訂通知</label>
+        <label v-if="templateRevision !== undefined" class="flex min-h-11 items-center gap-2"><input v-model="mode" name="mode" type="radio" value="template">模板測試</label>
       </fieldset>
-      <fieldset :disabled="custom && sending">
+      <fieldset :disabled="(custom || templateMode) && sending">
         <legend class="font-medium">測試主題</legend>
         <label v-for="name in data.topics" :key="name" class="flex min-h-9 w-fit max-w-full items-center gap-2.5 pointer-coarse:min-h-11">
           <input v-model="topic" type="radio" name="topic" :value="name" required class="size-4.5 shrink-0">
           <span class="min-w-0 font-mono wrap-anywhere" translate="no">{{ name }}</span>
         </label>
       </fieldset>
+      <TemplateProbe v-if="templateMode && templateRevision !== undefined" ref="probe" :topic :revision="templateRevision" :sending @confirm="submit" @invalidate="result = undefined; sendProblem = ''" />
       <fieldset v-if="custom" :disabled="sending" class="grid min-w-0 grid-cols-1 gap-3 border-t pt-4">
         <legend class="font-bold">通知內容</legend>
         <label for="custom-title">標題（選填）</label>
@@ -185,10 +196,10 @@ function describeLost(sent: string): TestResult {
         <p class="font-bold">{{ preview.title }}</p>
         <p class="whitespace-pre-wrap">{{ preview.message }}</p>
       </section>
-      <p v-if="topic && (!custom || preview)" class="wrap-anywhere">{{ custom ? '自訂通知' : '基本測試' }}將送往 {{ topic }}，訂閱者可能收到通知。</p>
+      <p v-if="!templateMode && topic && (!custom || preview)" class="wrap-anywhere">{{ custom ? '自訂通知' : '基本測試' }}將送往 {{ topic }}，訂閱者可能收到通知。</p>
       <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Button v-if="!custom" type="submit" :aria-disabled="sending">{{ sending ? '正在等待收件…' : '發送測試' }}</Button>
-        <Button v-else-if="preview" id="custom-send" type="button" @click="submit">確認發送</Button>
+        <Button v-if="mode === 'basic'" type="submit" :aria-disabled="sending">{{ sending ? '正在等待收件…' : '發送測試' }}</Button>
+        <Button v-else-if="preview" id="custom-send" type="button" @click="submit()">確認發送</Button>
         <p role="status" class="text-muted-foreground">{{ sending ? '通常幾秒內完成，沒有收到時會等待 10 秒以上。' : '' }}</p>
       </div>
     </form>
@@ -205,6 +216,12 @@ function describeLost(sent: string): TestResult {
           <dd>
             <p class="flex items-center gap-2 font-bold"><StateMark :tone="outcomes[result.published].tone" />{{ outcomes[result.published].label }}</p>
             <p v-if="result.publishReason">{{ result.publishReason }}</p>
+            <div v-if="result.actual" class="mt-3 space-y-1 wrap-anywhere">
+              <h3 class="font-bold">ntfy 實際結果</h3>
+              <p>{{ result.actual.title }}</p>
+              <p class="whitespace-pre-wrap">{{ result.actual.message }}</p>
+              <p>優先度 {{ result.actual.priority ?? '無法判定' }}，標籤：{{ result.actual.tags ? result.actual.tags.join('、') || '無' : '無法判定' }}</p>
+            </div>
           </dd>
         </div>
         <div class="grid gap-x-4 border-t py-3 sm:grid-cols-[8rem_1fr]">
@@ -222,6 +239,6 @@ function describeLost(sent: string): TestResult {
       </dl>
       <p v-if="!result.auditSaved" class="mt-3">這次的結果沒有存入操作紀錄，請自行記下{{ codeLabel }}。</p>
     </section>
-    <NotificationSettings ref="settings" @available="revision = $event" @changed="topic = ''; result = undefined; reload()" />
+    <NotificationSettings ref="settings" @available="revision = $event" @templates="templateRevision = $event" @changed="topic = ''; result = undefined; reload()" />
   </template>
 </template>

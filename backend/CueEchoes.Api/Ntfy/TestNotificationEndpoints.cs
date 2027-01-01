@@ -16,6 +16,11 @@ public static class TestNotificationEndpoints
     /// <summary>註冊端點。不接受取消：瀏覽器中途離開時仍要寫回結果。</summary>
     public static void MapTestNotificationEndpoints(this IEndpointRouteBuilder routes)
     {
+        routes.MapCatalog();
+        routes.MapPost("/api/test-notifications/template/preview", (HttpContext c, AdminDbContext db, TestNotificationService tests) =>
+            tests.TemplateAsync(c, db, true));
+        routes.MapPost("/api/test-notifications/template", (HttpContext c, AdminDbContext db, TestNotificationService tests) =>
+            tests.TemplateAsync(c, db, false));
         routes.MapGet("/api/test-notifications", (TestNotificationService tests) => tests.ViewAsync());
         routes.MapGet("/api/test-notifications/settings", SettingsAsync);
         routes.MapPost("/api/test-notifications/custom/preview", (HttpContext c, System.Text.Json.JsonElement body, TestNotificationService tests) =>
@@ -66,6 +71,7 @@ public static class TestNotificationEndpoints
             s.Source, s.Revision, s.Enabled, s.Candidate, state, current.Topics, problem, sources.Deployed, sources.HasKeys,
             canVerify = restrictions["message.publish"] is null, restrictions,
             canCustom = tests.AllowsCustom && restrictions["message.publish"] is null && problem is null,
+            canTemplate = tests.AllowsTemplates && restrictions["message.publish"] is null && problem is null,
             version = now.Version, health = now.Health,
             accounts = now.Users.State == ReadState.Ok ? now.Users.LastValue : null,
             credentials = current.Active?.Credentials.Select(c => new { c.Username, c.Role, c.Masked, c.ExpiresAt }),

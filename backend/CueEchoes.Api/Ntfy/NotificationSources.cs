@@ -23,6 +23,14 @@ public sealed class NotificationSources(IDbContextFactory<AdminDbContext> databa
     internal string Origin { get; } = Uri.TryCreate(configuration["Ntfy:Url"], UriKind.Absolute, out var url) ? url.GetLeftPart(UriPartial.Authority) : "";
     internal bool HasKeys => !string.IsNullOrWhiteSpace(configuration["DataProtection:Path"]);
     internal bool AllowCustom { get; } = configuration.GetValue<bool>("TestNotifications:AllowCustom");
+    internal bool AllowTemplates { get; } = configuration.GetValue<bool>("TestNotifications:AllowTemplates");
+
+    // 訂閱建立期間可能解除登錄，使用新的資料庫快照避開原本追蹤的實體。
+    internal async Task<bool> RegisteredAsync(TemplateName item)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        return await TemplateCatalog.ResolveAsync(db, item.Id) == item;
+    }
 
     // 尚未選擇來源時才依舊部署決定預設值。
     internal async Task<NotificationSettings> LoadAsync(AdminDbContext db) =>

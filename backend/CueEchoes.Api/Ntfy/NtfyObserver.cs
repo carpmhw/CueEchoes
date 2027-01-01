@@ -91,6 +91,8 @@ public sealed partial class NtfyObserver(INtfyAdminClient client, CapabilityMani
 
     private readonly SemaphoreSlim gate = new(1, 1);
     private Dictionary<string, ProbeResult> probes = [];
+    // 預覽只參考最後一次已核對的版本，不因快取到期而觸發網路請求。
+    internal bool HasVerifiedTemplateVersion => latest.Version is { State: ReadState.Ok, LastValue: "2.39.0" };
     private Observation latest = new(DateTimeOffset.MinValue, Reading<bool?>.Empty, Reading<string>.Empty,
         Reading<IReadOnlyList<NtfyUser>>.Empty, Reading<AccessList>.Empty, []);
 

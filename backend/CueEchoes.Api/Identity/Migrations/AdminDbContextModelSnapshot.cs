@@ -234,6 +234,44 @@ namespace CueEchoes.Api.Identity.Migrations
                     b.ToTable("NotificationSettings");
                 });
 
+            modelBuilder.Entity("CueEchoes.Api.Ntfy.TemplateCatalogState", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("TemplateCatalog");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Revision = 0L
+                        });
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Ntfy.TemplateName", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("TemplateNames");
+                });
+
             modelBuilder.Entity("CueEchoes.Api.Ntfy.TokenNote", b =>
                 {
                     b.Property<string>("Username")

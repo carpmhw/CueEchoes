@@ -16,6 +16,8 @@ public sealed class AdminDbContext(DbContextOptions<AdminDbContext> options) : I
     public DbSet<TokenNote> TokenNotes => Set<TokenNote>();
     public DbSet<NotificationSettings> NotificationSettings => Set<NotificationSettings>();
     public DbSet<NotificationBinding> NotificationBindings => Set<NotificationBinding>();
+    public DbSet<TemplateName> TemplateNames => Set<TemplateName>();
+    public DbSet<TemplateCatalogState> TemplateCatalog => Set<TemplateCatalogState>();
 
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
     public DbSet<AuditReview> AuditReviews => Set<AuditReview>();
@@ -28,6 +30,8 @@ public sealed class AdminDbContext(DbContextOptions<AdminDbContext> options) : I
         builder.Entity<IdentityUser>().Property<DateTimeOffset?>("LastSuccessfulLoginAt").HasConversion(utc);
         builder.Entity<TokenNote>().HasKey(n => new { n.Username, n.TokenId });
         builder.Entity<NotificationSettings>().Property(n => n.Revision).IsConcurrencyToken();
+        builder.Entity<TemplateName>().HasIndex(t => t.Name).IsUnique();
+        builder.Entity<TemplateCatalogState>().HasData(new TemplateCatalogState { Id = 1 });
         builder.Entity<NotificationBinding>(binding =>
         {
             binding.HasIndex(b => b.RequestId).IsUnique();

@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Reporter, TestCase, TestResult } from '@playwright/test/reporter'
 
-const lines = ['<i>測試🙂</i>', '字'.repeat(80), '中文🙂', 'a'.repeat(100)]
+const lines = ['<i>測試🙂</i>', '字'.repeat(80), '中文🙂', 'a'.repeat(100), 'CE_TEMPLATE_PRIVATE_INPUT', 'CE_TEMPLATE_OUTPUT']
 
 /** 測試失敗時，Playwright 會把欄位內容與操作參數寫進報告。等所有報告完成後，把當次的密碼、Token 與設定碼換掉，包含測試中建立的 Token。 */
 export default class RedactSecrets implements Reporter {
