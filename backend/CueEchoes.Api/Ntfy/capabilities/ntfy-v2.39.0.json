@@ -180,7 +180,7 @@
       "status": "supported", "requires": ["tokens.self.list"]
     },
     {
-      "id": "message.publish", "title": "發布", "kind": "write", "method": "POST", "path": "/", "request": ["topic", "message"],
+      "id": "message.publish", "title": "發布", "kind": "write", "method": "POST", "path": "/", "request": ["topic", "title", "message", "priority", "tags"],
       "access": { "anonymous": "403/40301", "user": "403/40301", "admin": "200" },
       "response": [
         { "path": "id", "type": "string", "presence": "every" },

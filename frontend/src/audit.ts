@@ -20,6 +20,7 @@ export const actions: Record<string, string> = {
   'users.create': '建立帳號', 'users.password': '重設密碼', 'users.delete': '刪除帳號', 'acl.set': '設定規則', 'acl.remove': '移除規則',
   'tokens.others.create': '建立不到期的 Token', 'tokens.others.create-expiring': '建立會到期的 Token', 'tokens.others.revoke': '撤銷 Token',
   'message.publish': '發送測試通知',
+  'message.publish.custom': '發送自訂通知',
   'notification.setup': '確認收發設定', 'notification.verify': '驗證候選主題', 'notification.activate': '啟用收發綁定',
   'notification.disable': '停用測試通知', 'notification.enable': '恢復測試通知', 'notification.remove': '移除測試主題',
   'notification.cancel': '取消收發設定', 'notification.resume': '繼續收發設定', 'notification.files': '切回檔案模式',

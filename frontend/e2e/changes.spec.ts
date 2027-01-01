@@ -53,6 +53,8 @@ test('只用鍵盤建立帳號、授權、移除並刪除', async ({ page, ntfy 
   await page.keyboard.press('Enter')
   await page.getByRole('button', { name: '移除規則' }).click()
   await expect(page.getByText('已完成')).toBeVisible()
+  // 完成提示先於清單讀回；確認規則已移除，避免以舊版本開啟刪除表單。
+  await expect(page.locator('summary', { hasText: 'grafana-test' })).toContainText('0 條規則')
 
   await page.getByRole('button', { name: '刪除帳號：grafana-test' }).click()
   await page.getByLabel('輸入帳號名稱以確認').fill('grafana-tes')

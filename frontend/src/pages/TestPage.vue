@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { nextTick, ref, shallowRef, useTemplateRef } from 'vue'
-import { describeError } from '@/api'
+import { computed, nextTick, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { ApiError, describeError } from '@/api'
 import { isUnanswered } from '@/changes'
 import CopyButton from '@/components/CopyButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { useFetched } from '@/fetched'
 import { request } from '@/session'
 
-/** 一次測試的結果。trackingId 也是訊息中的測試碼，沒有收到後台回應時為 null。 */
+/** 只有基本測試會在通知中附上追蹤碼。 */
 interface TestResult {
   topic: string
   published: 'accepted' | 'rejected' | 'unknown'
@@ -28,6 +28,70 @@ const sendProblem = ref('')
 const result = shallowRef<TestResult>()
 const resultHeading = useTemplateRef('resultHeading')
 const settings = useTemplateRef('settings')
+interface NotificationContent { topic: string; title: string; message: string; priority: number; tags: string[] }
+const revision = ref<number>()
+const mode = ref('basic')
+const custom = computed(() => mode.value === 'custom')
+const title = ref('')
+const message = ref('')
+const priority = ref(3)
+const tags = ref('')
+const preview = shallowRef<NotificationContent>()
+const previewHeading = useTemplateRef('previewHeading')
+const previewing = ref(false)
+const invalid = ref('')
+const wasCustom = ref(false)
+const codeLabel = computed(() => wasCustom.value ? '追蹤碼' : '測試碼')
+let generation = 0
+let left = false
+
+// 只保留本頁記憶體中的草稿；換版或離頁後舊回應不再有權更新畫面。
+function clearDraft() {
+  generation++
+  preview.value = undefined
+  title.value = message.value = tags.value = ''
+  priority.value = 3
+  mode.value = 'basic'
+}
+onUnmounted(() => { left = true; clearDraft() })
+watch(revision, clearDraft)
+watch([topic, title, message, priority, tags, mode], () => {
+  generation++
+  preview.value = undefined
+  invalid.value = sendProblem.value = ''
+}, { flush: 'sync' })
+
+// 以 UTF-8 顯示欄位用量；完整序列化限制由後台統一判斷。
+function bytes(text: string) {
+  return new TextEncoder().encode(text).length
+}
+
+// 送出的內容以後台正規化後的預覽為準，編輯中的回應一律捨棄。
+async function showPreview() {
+  if (previewing.value || sending.value || revision.value === undefined) return
+  const current = ++generation
+  previewing.value = true
+  preview.value = undefined
+  sendProblem.value = invalid.value = ''
+  try {
+    const response = await request<NotificationContent>('POST', '/api/test-notifications/custom/preview', {
+      topic: topic.value, revision: revision.value, title: title.value, message: message.value,
+      priority: priority.value, tags: tags.value.split(','),
+    })
+    if (current !== generation) return
+    preview.value = response
+    await nextTick()
+    previewHeading.value?.focus()
+  } catch (error) {
+    if (current !== generation) return
+    sendProblem.value = describeError(error)
+    invalid.value = error instanceof ApiError ? error.field ?? '' : ''
+    await nextTick()
+    document.getElementById(`custom-${invalid.value}`)?.focus()
+  } finally {
+    previewing.value = false
+  }
+}
 
 const outcomes = {
   accepted: { tone: 'good', label: '已接受' },
@@ -37,15 +101,23 @@ const outcomes = {
 
 /** 送出一次，不重試。沒有收到後台的回應時測試可能已經送出，因此顯示未知而不是失敗。 */
 async function submit() {
-  if (sending.value) return
+  if (sending.value || (custom.value && !preview.value)) return
   // 等待期間仍可改選主題，結果要屬於送出的那一個。
   const sent = topic.value
+  const content = custom.value ? preview.value : undefined
+  wasCustom.value = !!content
+  preview.value = undefined
   sending.value = true
   sendProblem.value = ''
   result.value = undefined
   try {
-    result.value = await request<TestResult | undefined>('POST', '/api/test-notifications', { topic: sent }) ?? describeLost(sent)
+    const response = content
+      ? await request<TestResult>('POST', '/api/test-notifications/custom', { ...content, revision: revision.value })
+      : await request<TestResult>('POST', '/api/test-notifications', { topic: sent })
+    if (left) return
+    result.value = response ?? describeLost(sent)
   } catch (error) {
+    if (left) return
     if (isUnanswered(error)) result.value = describeLost(sent)
     else sendProblem.value = describeError(error)
   } finally {
@@ -67,7 +139,7 @@ function describeLost(sent: string): TestResult {
 <template>
   <PageHeader title="測試通知" :pending="pending" :problem="problem" @reload="settings?.refresh(); reload()" />
   <template v-if="data">
-    <p class="mb-5">對測試主題發送一則固定內容的訊息，再由後台的測試接收端確認是否收到。手機是否顯示通知需人工確認。</p>
+    <p class="mb-5">基本測試會發送固定內容與測試碼。後台會確認測試接收端是否收到，手機是否顯示通知需人工確認。</p>
 
     <div v-if="data.disabledReason" class="flex gap-2.5 rounded-md border bg-card p-3">
       <StateMark tone="warning" class="mt-1.5" />
@@ -76,17 +148,47 @@ function describeLost(sent: string): TestResult {
         <p class="wrap-anywhere">{{ data.disabledReason }}</p>
       </div>
     </div>
-    <form v-else class="grid grid-cols-1 gap-4 rounded-md border bg-card p-4" @submit.prevent="submit">
-      <fieldset>
+    <form v-else class="grid grid-cols-1 gap-4 rounded-md border bg-card p-4" autocomplete="off" @submit.prevent="custom ? showPreview() : submit()">
+      <fieldset v-if="revision !== undefined" class="flex flex-wrap gap-x-5" :disabled="sending">
+        <legend class="font-medium">通知模式</legend>
+        <label class="flex min-h-11 items-center gap-2"><input v-model="mode" name="mode" type="radio" value="basic">基本測試</label>
+        <label class="flex min-h-11 items-center gap-2"><input v-model="mode" name="mode" type="radio" value="custom">自訂通知</label>
+      </fieldset>
+      <fieldset :disabled="custom && sending">
         <legend class="font-medium">測試主題</legend>
         <label v-for="name in data.topics" :key="name" class="flex min-h-9 w-fit max-w-full items-center gap-2.5 pointer-coarse:min-h-11">
           <input v-model="topic" type="radio" name="topic" :value="name" required class="size-4.5 shrink-0">
           <span class="min-w-0 font-mono wrap-anywhere" translate="no">{{ name }}</span>
         </label>
       </fieldset>
-      <p v-if="sendProblem" role="alert" class="text-destructive">{{ sendProblem }}</p>
+      <fieldset v-if="custom" :disabled="sending" class="grid min-w-0 grid-cols-1 gap-3 border-t pt-4">
+        <legend class="font-bold">通知內容</legend>
+        <label for="custom-title">標題（選填）</label>
+        <span id="title-size" class="text-sm tabular-nums">{{ bytes(title) }} / 256 位元組</span>
+        <input id="custom-title" name="title" v-model="title" class="min-h-11 min-w-0 rounded-md border bg-background px-3" :aria-invalid="invalid === 'title'" :aria-describedby="invalid === 'title' ? 'title-size send-error' : 'title-size'">
+        <label for="custom-message">本文</label>
+        <span id="message-size" class="text-sm tabular-nums">{{ bytes(message) }} / 4096 位元組。含標題、標籤與格式的完整通知也須在 4096 位元組內。</span>
+        <textarea id="custom-message" name="message" v-model="message" required rows="4" class="min-w-0 rounded-md border bg-background p-3" :aria-invalid="invalid === 'message'" :aria-describedby="invalid === 'message' ? 'message-size send-error' : 'message-size'" />
+        <label for="custom-priority">優先度（1 最低，5 最高）</label>
+        <select id="custom-priority" name="priority" v-model="priority" class="min-h-11 rounded-md border bg-background px-3 text-foreground">
+          <option v-for="n in 5" :key="n" :value="n">{{ n }}</option>
+        </select>
+        <label for="custom-tags">標籤（選填）</label>
+        <p id="tag-hint" class="text-sm">以半形逗號分隔，最多 8 個，每個最多 32 位元組。</p>
+        <input id="custom-tags" name="tags" v-model="tags" :spellcheck="false" class="min-h-11 min-w-0 rounded-md border bg-background px-3" :aria-invalid="invalid === 'tags'" :aria-describedby="invalid === 'tags' ? 'tag-hint send-error' : 'tag-hint'">
+      </fieldset>
+      <p v-if="sendProblem" id="send-error" role="alert" class="text-destructive">{{ sendProblem }}</p>
+      <Button v-if="custom" type="submit" variant="outline" class="justify-self-start" :disabled="previewing || sending">{{ previewing ? '正在預覽…' : '預覽通知' }}</Button>
+      <section v-if="preview" id="custom-preview" class="space-y-2 border-s-4 border-primary ps-3 wrap-anywhere">
+        <h2 ref="previewHeading" tabindex="-1" class="font-bold">自訂通知預覽</h2>
+        <p>優先度 {{ preview.priority }}，標籤：{{ preview.tags.join('、') || '無' }}</p>
+        <p class="font-bold">{{ preview.title }}</p>
+        <p class="whitespace-pre-wrap">{{ preview.message }}</p>
+      </section>
+      <p v-if="topic && (!custom || preview)" class="wrap-anywhere">{{ custom ? '自訂通知' : '基本測試' }}將送往 {{ topic }}，訂閱者可能收到通知。</p>
       <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Button type="submit" :aria-disabled="sending">{{ sending ? '正在等待收件…' : '發送測試' }}</Button>
+        <Button v-if="!custom" type="submit" :aria-disabled="sending">{{ sending ? '正在等待收件…' : '發送測試' }}</Button>
+        <Button v-else-if="preview" id="custom-send" type="button" @click="submit">確認發送</Button>
         <p role="status" class="text-muted-foreground">{{ sending ? '通常幾秒內完成，沒有收到時會等待 10 秒以上。' : '' }}</p>
       </div>
     </form>
@@ -95,8 +197,8 @@ function describeLost(sent: string): TestResult {
       <h2 id="result-heading" ref="resultHeading" tabindex="-1" class="text-lg font-bold wrap-anywhere">
         <span class="font-mono" translate="no">{{ result.topic }}</span> 的測試結果
       </h2>
-      <p v-if="result.trackingId">測試碼 <RouterLink :to="{ path: '/audit', query: { trackingId: result.trackingId } }" class="text-primary underline"><span class="font-mono font-bold wrap-anywhere" translate="no">{{ result.trackingId }}</span></RouterLink> <CopyButton label="測試碼" :text="result.trackingId" /></p>
-      <p v-else>稍後到<RouterLink to="/audit" class="text-primary underline underline-offset-4">操作紀錄</RouterLink>，依主題與時間找這次的測試碼。剛斷線時可能還沒有紀錄，不代表沒有送出。</p>
+      <p v-if="result.trackingId">{{ codeLabel }} <RouterLink :to="{ path: '/audit', query: { trackingId: result.trackingId } }" class="text-primary underline"><span class="font-mono font-bold wrap-anywhere" translate="no">{{ result.trackingId }}</span></RouterLink> <CopyButton :label="codeLabel" :text="result.trackingId" /></p>
+      <p v-else>稍後到<RouterLink to="/audit" class="text-primary underline underline-offset-4">操作紀錄</RouterLink>，依主題與時間找這次的{{ codeLabel }}。剛斷線時可能還沒有紀錄，不代表沒有送出。</p>
       <dl class="mt-3">
         <div class="grid gap-x-4 border-t py-3 sm:grid-cols-[8rem_1fr]">
           <dt class="text-muted-foreground">ntfy 伺服器</dt>
@@ -108,17 +210,18 @@ function describeLost(sent: string): TestResult {
         <div class="grid gap-x-4 border-t py-3 sm:grid-cols-[8rem_1fr]">
           <dt class="text-muted-foreground">測試接收端</dt>
           <dd>
-            <p class="flex items-center gap-2 font-bold"><StateMark :tone="result.received ? 'good' : 'warning'" />{{ result.received ? '已收到相同的測試碼' : '未驗證送達' }}</p>
+            <p class="flex items-center gap-2 font-bold"><StateMark :tone="result.received ? 'good' : 'warning'" />{{ result.received ? (wasCustom ? '已收到相同識別碼的通知' : '已收到相同的測試碼') : '未驗證送達' }}</p>
             <p v-if="result.receiveReason" class="wrap-anywhere">{{ result.receiveReason }}</p>
           </dd>
         </div>
         <div v-if="result.published !== 'rejected'" class="grid gap-x-4 border-y py-3 sm:grid-cols-[8rem_1fr]">
           <dt class="text-muted-foreground">手機</dt>
-          <dd>後台無法得知手機是否顯示通知。請在手機上找到相同的測試碼才算完成。</dd>
+          <dd v-if="wasCustom">請在手機上人工確認通知內容與時間。</dd>
+          <dd v-else>後台無法得知手機是否顯示通知。請在手機上找到相同的測試碼才算完成。</dd>
         </div>
       </dl>
-      <p v-if="!result.auditSaved" class="mt-3">這次的結果沒有存入操作紀錄，請自行記下測試碼。</p>
+      <p v-if="!result.auditSaved" class="mt-3">這次的結果沒有存入操作紀錄，請自行記下{{ codeLabel }}。</p>
     </section>
-    <NotificationSettings ref="settings" @changed="topic = ''; result = undefined; reload()" />
+    <NotificationSettings ref="settings" @available="revision = $event" @changed="topic = ''; result = undefined; reload()" />
   </template>
 </template>

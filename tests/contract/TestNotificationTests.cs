@@ -30,7 +30,7 @@ public sealed class TestNotificationTests : IAsyncLifetime
         File.WriteAllText(Path.Combine(secrets, "sender"), senderToken);
         File.WriteAllText(Path.Combine(secrets, "receiver"), receiverToken);
         console = await AdminConsole.StartAsync(lab, [
-            "--Writes:SendTest=true", .. Topics.Select((topic, i) => $"--TestNotifications:Topics:{i}={topic}"),
+            "--Writes:SendTest=true", "--TestNotifications:AllowCustom=true", .. Topics.Select((topic, i) => $"--TestNotifications:Topics:{i}={topic}"),
             $"--TestNotifications:PublisherTokenFile={Path.Combine(secrets, "sender")}", $"--TestNotifications:SubscriberTokenFile={Path.Combine(secrets, "receiver")}"]);
     }
 
@@ -43,13 +43,41 @@ public sealed class TestNotificationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task 自訂通知完整四千零九十六位元組不轉附件()
+    {
+        const string path = "/api/test-notifications/custom";
+        var topic = Topics[0];
+        var title = "中文";
+        var priority = 5;
+        string[] tags = ["backup", "ok"];
+        var message = new string('中', 1300) + "\n🙂";
+        var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
+            { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        var size = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { topic, title, message, priority, tags }, options).Length;
+        message += new string('a', 4096 - size);
+        var response = await console.Browser.PostAsJsonAsync(path, new { topic, revision = 0, title, message, priority, tags });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var result = (await response.Content.ReadFromJsonAsync<JsonNode>())!;
+        Assert.Equal("accepted", (string?)result["published"]);
+        Assert.True((bool)result["received"]!);
+        var events = (await SendAsync(lab.Admin, "GET", $"/{topic}/json?poll=1&since=all")).Body!.AsArray();
+        Assert.Single(events.Select(_ => true));
+        var item = events[0]!;
+        Assert.True(item["attachment"] == null && (string?)item["message"] == message && (string?)item["title"] == title);
+        Assert.Equal(priority, (int)item["priority"]!);
+        Assert.True(tags.SequenceEqual(item["tags"]!.AsArray().Select(x => (string?)x)));
+        Assert.Equal(HttpStatusCode.BadRequest, (await console.Browser.PostAsJsonAsync(path,
+            new { topic, revision = 0, title, message = message + "a", priority, tags })).StatusCode);
+    }
+
+    [Fact]
     public async Task 精靈只啟用已驗證版本並可明確切回檔案()
     {
         const string root = "/api/test-notifications";
         var port = MonitoringLab.FindFreePort();
         await using var managed = await AdminConsole.StartAsync(lab,
             $"--Metrics:Listen=127.0.0.1:{port}", "--Metrics:AllowedSources:0=127.0.0.1/32",
-            "--Writes:SendTest=true", "--Writes:CreateUser=true", "--Writes:SetAccess=true", "--Writes:CreateToken=true",
+            "--Writes:SendTest=true", "--Writes:CreateUser=true", "--Writes:SetAccess=true", "--Writes:CreateToken=true", "--TestNotifications:AllowCustom=true",
             $"--DataProtection:Path={Path.Combine(secrets, "keys")}", "--TestNotifications:Topics:0=lab-alerts",
             "--TestNotifications:Topics:1=lab-home",
             $"--TestNotifications:PublisherTokenFile={Path.Combine(secrets, "sender")}", $"--TestNotifications:SubscriberTokenFile={Path.Combine(secrets, "receiver")}");
@@ -75,6 +103,9 @@ public sealed class TestNotificationTests : IAsyncLifetime
         Assert.Single((await SendAsync(lab.Admin, "GET", "/lab-alerts/json?poll=1&since=all")).Body!.AsArray());
         await Post(prefix + "/activate", new { revision = 2 });
         Assert.True((bool)(await Post("", new { topic = "lab-alerts" }))["received"]!);
+        var marker = Guid.NewGuid().ToString("N");
+        var custom = await Post("/custom", new { topic = "lab-alerts", revision = 3, message = marker, title = "中文", priority = 1, tags = new[] { "ok" } });
+        Assert.True((bool)custom["received"]!);
         var rotate = await Post("/rotate", new { revision = 3, days = 10 });
         Assert.Equal(2, rotate["steps"]!.AsArray().Count);
         var next = (string)rotate["id"]!;
@@ -102,6 +133,8 @@ public sealed class TestNotificationTests : IAsyncLifetime
             foreach (var surface in surfaces)
                 Assert.False(surface.Value.Contains((string)item!["token"]!), $"{surface.Key}：未通過遮罩檢查");
         }
+        foreach (var surface in surfaces)
+            Assert.False(surface.Value.Contains(marker), $"{surface.Key}：本文遮罩未通過");
         Assert.Equal(HttpStatusCode.OK, (await browser.PutAsJsonAsync(root + "/settings", new { action = "disable", revision = 6 })).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await browser.PostAsJsonAsync(root, new { topic = "lab-alerts" })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await browser.PutAsJsonAsync(root + "/settings", new { action = "files", revision = 7 })).StatusCode);

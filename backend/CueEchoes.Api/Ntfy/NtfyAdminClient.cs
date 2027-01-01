@@ -126,9 +126,9 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
     internal Task<ProbeResult> GetTokenOwnerAsync(ProbeCredential tokenSetting) =>
         SendWithTokenAsync(tokenSetting, token => SendAsync(HttpMethod.Get, "/v1/account", null, token));
 
-    /// <summary>以發送專用的 Token 發布一則訊息。只有主題與文字，不開放其他欄位。</summary>
-    internal Task<ProbeResult> PublishAsync(ProbeCredential tokenSetting, string topic, string title, string message) =>
-        SendWithTokenAsync(tokenSetting, token => SendAsync(HttpMethod.Post, "/", new { topic, title, message }, token));
+    // 固定根路徑與兩種允許的格式，不接受任意轉送選項。
+    internal Task<ProbeResult> PublishAsync(ProbeCredential tokenSetting, string topic, string title, string message, CustomNotification? custom) =>
+        SendWithTokenAsync(tokenSetting, token => SendAsync(HttpMethod.Post, "/", custom is null ? new { topic, title, message } : custom, token));
 
     /// <summary>以接收專用的 Token 開始訂閱，只會收到之後的訊息。成功時傳回訂閱，由呼叫端釋放。</summary>
     internal async Task<(ProbeResult Result, NtfySubscription? Subscription)> SubscribeAsync(ProbeCredential tokenSetting, string topic)
@@ -188,7 +188,15 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
     {
         if (string.IsNullOrEmpty(origin))
             return new ProbeResult(null, null, ReadState.NotConfigured);
-        using var request = new HttpRequestMessage(method, new Uri(new Uri(origin), path)) { Content = body is null ? null : JsonContent.Create(body) };
+        using var request = new HttpRequestMessage(method, new Uri(new Uri(origin), path))
+        {
+            Content = body switch
+            {
+                null => null,
+                CustomNotification custom => JsonContent.Create(custom, options: CustomNotification.Wire),
+                _ => JsonContent.Create(body),
+            },
+        };
         if (token is not null)
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         try

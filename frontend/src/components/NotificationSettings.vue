@@ -11,7 +11,7 @@ interface Credential { role: string; username: string; masked: string | null; ex
 interface Settings {
   source: string; state: string; revision: number; enabled: boolean; candidate: string | null
   topics: string[]; deployed: string[]; accounts: NtfyUser[] | null; credentials: Credential[] | null
-  canVerify: boolean; hasKeys: boolean; restrictions: Record<string, string | null>
+  canVerify: boolean; canCustom: boolean; hasKeys: boolean; restrictions: Record<string, string | null>
   version: Reading<string>; health: Reading<boolean>; verifiedAt: string | null; problem: string | null
 }
 interface Step {
@@ -30,7 +30,7 @@ interface Proof {
   trackingId: string; published: 'accepted' | 'rejected' | 'unknown'; received: boolean
   publishReason: string | null; receiveReason: string | null; auditSaved: boolean; topic: string
 }
-const emit = defineEmits<{ changed: [] }>()
+const emit = defineEmits<{ changed: []; available: [revision: number | undefined] }>()
 const root = '/api/test-notifications'
 const states: Record<string, string> = {
   unset: '尚未設定', files: '檔案模式', configuring: '設定中', pending: '待驗證', active: '已啟用', disabled: '已停用', review: '需核對',
@@ -57,6 +57,7 @@ const confirmation = shallowRef<{ planId: string; requestId: string; revision: n
 let left = false
 onUnmounted(() => { left = true })
 watch(data, value => {
+  emit('available', value?.settings.canCustom ? value.settings.revision : undefined)
   if (!value) return
   const { settings, job } = value
   if (settings.source === 'unset' || job) expanded.value = true
@@ -218,7 +219,7 @@ async function run(action: string, topic?: string) {
             </div>
             <template v-if="data.settings.source === 'local'">
               <div v-for="name in data.settings.topics" :key="name" class="flex flex-wrap items-center gap-2">
-                {{ name }} <Button variant="outline" :aria-label="`移除 ${name}`" @click="run('remove', name)">移除主題</Button>
+                {{ name }} <Button variant="outline" :aria-label="`移除主題 ${name}`" @click="run('remove', name)">移除主題</Button>
               </div>
               <p>移除只影響本機試送。新增主題請選用現有帳號，重新驗證新的一組憑證。</p>
             </template>

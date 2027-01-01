@@ -22,6 +22,7 @@ public sealed class NotificationSources(IDbContextFactory<AdminDbContext> databa
     internal string[] Deployed { get; } = configuration.GetSection("TestNotifications:Topics").Get<string[]>()?.Distinct(StringComparer.Ordinal).ToArray() ?? [];
     internal string Origin { get; } = Uri.TryCreate(configuration["Ntfy:Url"], UriKind.Absolute, out var url) ? url.GetLeftPart(UriPartial.Authority) : "";
     internal bool HasKeys => !string.IsNullOrWhiteSpace(configuration["DataProtection:Path"]);
+    internal bool AllowCustom { get; } = configuration.GetValue<bool>("TestNotifications:AllowCustom");
 
     // 尚未選擇來源時才依舊部署決定預設值。
     internal async Task<NotificationSettings> LoadAsync(AdminDbContext db) =>

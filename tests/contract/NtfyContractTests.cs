@@ -469,7 +469,7 @@ public sealed partial class NtfyContractTests(LabFixture fixture) : IClassFixtur
 
         Assert.Equal("403/40301", (await SendAsync(lab.Login(publisher, publisherPassword), "GET", $"/{topic}/json?poll=1")).Result);
         Assert.Equal("403/40301", (await PublishAsync(lab.Login(subscriber, subscriberPassword), topic)).Result);
-        await VerifyAsync("message.publish", new { topic, message = NewName() });
+        await VerifyAsync("message.publish", new { topic, title = "測試", message = NewName(), priority = 1, tags = new[] { "ok" } });
         await VerifyAsync("message.subscribe", argument: topic);
     }
 

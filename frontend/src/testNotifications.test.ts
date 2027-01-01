@@ -5,6 +5,76 @@ import { open, resetApp, settle } from './testing/openApp'
 
 beforeEach(resetApp)
 
+test('發送後修訂更新仍保留本次核對資訊', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const settings = server.content['/api/test-notifications/settings']
+  settings.canCustom = true
+  const { app } = await open('/test')
+  await app.get('input[value=custom]').setValue()
+  await app.get('input[value=lab-home]').setValue()
+  await app.get('#custom-message').setValue('a')
+  server.reply = () => Response.json({ topic: 'lab-home', message: 'a', priority: 3, tags: [] })
+  await app.get('main form').trigger('submit')
+  await settle()
+  let release = () => {}
+  server.holdPath = '/api/test-notifications/custom'
+  server.hold = new Promise(resolve => { release = resolve })
+  server.reply = () => Response.json({ ...accepted, auditSaved: false })
+  await app.get('#custom-send').trigger('click')
+  settings.revision++
+  await app.findAll('button').find(b => b.text().includes('重新整理'))!.trigger('click')
+  await settle()
+  release()
+  await settle()
+  expect(text(app).includes('請自行記下追蹤碼')).toBe(true)
+  expect(text(app).includes('ABC123')).toBe(true)
+})
+
+test('晚到的預覽不能覆蓋修改後的本文', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/test-notifications/settings'].canCustom = true
+  const { app } = await open('/test')
+  await app.get('input[value=custom]').setValue()
+  await app.get('input[value=lab-home]').setValue()
+  await app.get('#custom-message').setValue('a')
+  let release = () => {}
+  server.hold = new Promise(resolve => { release = resolve })
+  server.reply = () => Response.json({ message: 'a', tags: [] })
+  await app.get('main form').trigger('submit')
+  await settle()
+  await app.get('#custom-message').setValue('b')
+  release()
+  await settle()
+  expect(app.find('#custom-preview').exists()).toBe(false)
+})
+
+test('自訂需預覽後明確確認，編輯立即作廢且斷線不重送', async () => {
+  const server = useFakeServer({ authenticated: true })
+  server.content['/api/test-notifications/settings'].canCustom = true
+  const { app } = await open('/test')
+  expect(app.find('#custom-message').exists()).toBe(false)
+  await app.get('input[value=custom]').setValue()
+  await app.get('input[value=lab-home]').setValue()
+  const message = '<b>中</b>\n🙂'
+  await app.get('#custom-message').setValue(message)
+  expect(text(app)).toContain('15 / 4096')
+  server.reply = () => Response.json({ title: '', message, priority: 3, tags: [], topic: 'lab-home' })
+  await app.get('main form').trigger('submit')
+  await settle()
+  expect(app.get('#custom-preview').text().includes('<b>中</b>')).toBe(true)
+  expect(app.find('#custom-preview b').exists()).toBe(false)
+  await app.get('#custom-title').setValue('新')
+  expect(app.find('#custom-preview').exists()).toBe(false)
+  await app.get('main form').trigger('submit')
+  await settle()
+  server.reply = () => { throw new TypeError('Failed to fetch') }
+  await Promise.all([app.get('#custom-send').trigger('click'), app.get('#custom-send').trigger('click')])
+  await settle()
+  expect(server.changes.map(c => c.call)).toEqual(['POST /api/test-notifications/custom/preview', 'POST /api/test-notifications/custom/preview', 'POST /api/test-notifications/custom'])
+  expect(text(app).includes('結果未知')).toBe(true)
+  expect(app.find('#custom-send').exists()).toBe(false)
+})
+
 test('頁首重新整理會讀取其他分頁更新的設定', async () => {
   const { app, server } = await openTest(() => Response.json({}))
   server.content['/api/test-notifications/settings'].state = 'disabled'

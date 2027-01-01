@@ -48,7 +48,7 @@ export async function startFakeNtfy() {
 
   /** 接受一則訊息，並推送給該主題的所有訂閱者。 */
   function publish(message: { topic: string; message: string }) {
-    const event = { id: 'x', time: 1, event: 'message', ...message }
+    const event = { id: crypto.randomUUID(), time: 1, event: 'message', ...message }
     for (const { topic, stream } of subscribers) if (ntfy.delivering && topic === message.topic) stream.write(`${JSON.stringify(event)}\n`)
     return event
   }

@@ -18,6 +18,10 @@ public static class TestNotificationEndpoints
     {
         routes.MapGet("/api/test-notifications", (TestNotificationService tests) => tests.ViewAsync());
         routes.MapGet("/api/test-notifications/settings", SettingsAsync);
+        routes.MapPost("/api/test-notifications/custom/preview", (HttpContext c, System.Text.Json.JsonElement body, TestNotificationService tests) =>
+            tests.CustomAsync(c, body, true));
+        routes.MapPost("/api/test-notifications/custom", (HttpContext c, System.Text.Json.JsonElement body, TestNotificationService tests) =>
+            tests.CustomAsync(c, body, false));
         var setup = routes.MapGroup("/api/test-notifications/setup");
         setup.MapPost("/plan", (HttpContext c, SetupInput input, NotificationSetup service, AdminDbContext db) =>
             service.PlanAsync(c.User.Identity!.Name!, input, db));
@@ -61,6 +65,7 @@ public static class TestNotificationEndpoints
         {
             s.Source, s.Revision, s.Enabled, s.Candidate, state, current.Topics, problem, sources.Deployed, sources.HasKeys,
             canVerify = restrictions["message.publish"] is null, restrictions,
+            canCustom = tests.AllowsCustom && restrictions["message.publish"] is null && problem is null,
             version = now.Version, health = now.Health,
             accounts = now.Users.State == ReadState.Ok ? now.Users.LastValue : null,
             credentials = current.Active?.Credentials.Select(c => new { c.Username, c.Role, c.Masked, c.ExpiresAt }),

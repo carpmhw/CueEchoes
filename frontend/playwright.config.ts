@@ -13,7 +13,7 @@ export default defineConfig({
   // 登入限流依來源位址計次，所有測試共用同一個位址，因此依序執行。
   workers: 1,
   outputDir: '../artifacts/e2e/results',
-  reporter: [['list'], ['json', { outputFile: '../artifacts/e2e/report.json' }], ['./e2e/redact.ts']],
+  reporter: [['./e2e/redact.ts'], ['list'], ['json', { outputFile: '../artifacts/e2e/report.json' }]],
   use: {
     baseURL: `https://127.0.0.1:${port}`,
     // 臨時自簽憑證；使用 HTTPS 才驗得到只允許安全連線的 Cookie。

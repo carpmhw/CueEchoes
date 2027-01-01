@@ -7,14 +7,14 @@ namespace CueEchoes.Api.Ntfy;
 public enum PublishState { Accepted, Rejected, Unknown }
 
 /// <summary>
-/// 一次測試的結果，分列伺服器接受與接收端收到。TrackingId 同時是訊息中的測試碼，手機、畫面與稽核可以互相對照。
+/// 一次測試的結果，分列伺服器接受與接收端收到。只有基本模式會把 TrackingId 放進訊息。
 /// Received 只代表後台的測試接收端收到，不代表手機已顯示。
 /// </summary>
 public sealed record TestNotificationResult(
     string Topic, PublishState Published, string? PublishReason, bool Received, string? ReceiveReason, string TrackingId, bool AuditSaved);
 
 /// <summary>
-/// 對部署指定的主題發送固定內容，並以另一個帳號驗證收件。不經過 ChangeService，因為等待收件可能超過 10 秒，
+/// 對有效主題發送通知，並以另一個帳號驗證收件。不經過 ChangeService，因為等待收件可能超過 10 秒，
 /// 不應該擋住帳號與規則的修改；但同樣先寫稽核、只送一次、不重試。
 /// </summary>
 public sealed class TestNotificationService
@@ -67,8 +67,42 @@ public sealed class TestNotificationService
         return await PublishAsync(context, topic, pair);
     }
 
+    internal bool AllowsCustom => sources.AllowCustom && switches.DescribeClosed(Operation) == null
+        && manifest[Operation].Request.SequenceEqual(["topic", "title", "message", "priority", "tags"]);
+
+    // 預覽在取得本機快照後即返回，不查詢上游、不扣配額。
+    internal async Task<IResult> CustomAsync(HttpContext context, System.Text.Json.JsonElement body, bool preview)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!AllowsCustom)
+            return ChangeService.Refuse(new Refusal(403, "operation-disabled", "未開放自訂通知。"));
+        long revision;
+        CustomNotification? input;
+        try
+        {
+            if (CustomNotification.Parse(body, out revision, out input) is { } field)
+                return Results.BadRequest(new { field, code = "invalid-input", title = "請檢查欄位格式與長度，完整通知不得超過 4096 位元組。" });
+        }
+        catch (InvalidOperationException)
+        {
+            // JsonElement 延後解碼屬性名稱及字串；孤立的 UTF-16 代理字元在此才被拒絕。
+            return Results.BadRequest(new { field = "body", code = "invalid-input", title = "通知包含無法解碼的字元，請重新輸入。" });
+        }
+        var source = await sources.CurrentAsync();
+        if (source.Settings.Revision != revision)
+            return ChangeService.Refuse(new Refusal(409, "conflict", "設定已更新，請重新整理。"));
+        if (source.Problem is { } problem)
+            return ChangeService.Refuse(new Refusal(403, "operation-disabled", problem));
+        if (!source.Topics.Contains(input!.Topic))
+            return Results.BadRequest(new { field = "topic", code = "invalid-input", title = "請選擇有效主題。" });
+        if (preview) return Results.Ok(input);
+        var pair = source.Active is null ? await NotificationSources.FilesAsync(client) : sources.Open(source.Active);
+        return await PublishAsync(context, input.Topic, pair, (input, revision));
+    }
+
     // 候選和正式綁定共用配額，但候選主題必須由作業先行核准。
-    internal async Task<IResult> PublishAsync(HttpContext context, string topic, ProbePair? pair)
+    internal async Task<IResult> PublishAsync(HttpContext context, string topic, ProbePair? pair,
+        (CustomNotification Content, long Revision)? request = null)
     {
         if (pair is null)
             return ChangeService.Refuse(new Refusal(403, "operation-disabled", "請重新核對收發憑證。"));
@@ -99,11 +133,38 @@ public sealed class TestNotificationService
         var (subscription, receiveReason) = await SubscribeAsync(topic, pair.Subscriber);
         using (subscription)
         {
-            if (await audit.BeginAsync(actor, Operation, new AuditTarget(publisher, topic)) is not { } entry)
+            // 等待訂閱時可能已由其他分頁停用或切換來源；每次設定異動都會遞增修訂。
+            if (request is { } submitted)
+            {
+                var current = await sources.CurrentAsync();
+                if (current.Settings.Revision != submitted.Revision || current.Problem != null || !current.Topics.Contains(topic))
+                    return ChangeService.Refuse(new Refusal(409, "conflict", "設定已變更，沒有發送。請重新整理。"));
+            }
+            var custom = request?.Content;
+            var action = custom == null ? Operation : "message.publish.custom";
+            if (await audit.BeginAsync(actor, action, new AuditTarget(publisher, topic)) is not { } entry)
                 return ChangeService.Refuse(new Refusal(StatusCodes.Status503ServiceUnavailable, "audit-unavailable", "無法寫入稽核紀錄，因此沒有送出測試。請檢查後台的資料庫。"));
 
             var text = $"測試碼 {entry.TrackingId}";
-            var reply = await client.PublishAsync(pair.Publisher, topic, "CueEchoes 測試通知", text);
+            var sending = client.PublishAsync(pair.Publisher, topic, "CueEchoes 測試通知", text, custom);
+            using var stop = new CancellationTokenSource();
+            var early = new HashSet<string>();
+            Task<ProbeResult>? pending = null;
+            if (subscription != null && custom != null)
+            {
+                // 保留唯一一筆進行中的讀取，避免發布回應先到時遺失下一個事件。
+                while (!sending.IsCompleted)
+                {
+                    pending = subscription.ReadAsync(stop.Token);
+                    if (await Task.WhenAny(sending, pending) == sending) break;
+                    var next = await pending;
+                    if (next.Status == null) break;
+                    if (early.Count < 64 && MessageId(next.Body, topic) is { Length: <= 128 } id)
+                        early.Add(id);
+                    pending = null;
+                }
+            }
+            var reply = await sending;
             var response = CapabilityEvaluator.Judge(manifest[Operation], reply);
             var (published, publishReason) = response.State == ReadState.Ok ? (PublishState.Accepted, null)
                 : reply.NotExecuted ? (PublishState.Rejected, response.Reason)
@@ -113,7 +174,24 @@ public sealed class TestNotificationService
             if (published == PublishState.Rejected)
                 receiveReason = "訊息沒有送出，因此沒有等待收件。";
             else if (subscription is not null)
-                (received, receiveReason) = await WaitAsync(subscription, topic, text);
+            {
+                var id = custom != null && published == PublishState.Accepted ? MessageId(reply.Body, topic) : null;
+                if (custom != null && id == null)
+                    receiveReason = "沒有可信的同主題訊息識別碼，無法驗證收件。";
+                else if (id != null && early.Contains(id))
+                    (received, receiveReason) = (true, null);
+                else
+                {
+                    await using var timer = time.CreateTimer(_ => stop.Cancel(), null, ReceiveWindow, Timeout.InfiniteTimeSpan);
+                    (received, receiveReason) = await WaitAsync(subscription, topic, text, id, pending, stop.Token);
+                    pending = null;
+                }
+            }
+            if (pending != null)
+            {
+                await stop.CancelAsync();
+                await pending;
+            }
             if (received && published == PublishState.Unknown)
                 (published, publishReason) = (PublishState.Accepted, "沒有收到 ntfy 的正常回應，但測試接收端已經收到，因此可以確定 ntfy 已接受。");
 
@@ -161,23 +239,29 @@ public sealed class TestNotificationService
         return (null, "測試接收端無法訂閱：ntfy 沒有確認訂閱已經開始。");
     }
 
-    /// <summary>
-    /// 等待當次的訊息。文字必須完全相同，其他人同時發布的訊息或轉寄的內容都不算。
-    /// </summary>
-    private async Task<(bool Received, string? Problem)> WaitAsync(NtfySubscription subscription, string topic, string text)
+    // 發布回應與訂閱串流都要證明來自同主題的訊息事件。
+    private static string? MessageId(JsonNode? node, string topic) =>
+        node is JsonObject m && JsonNode.DeepEquals(m["event"], "message") && JsonNode.DeepEquals(m["topic"], topic)
+        && m["id"] is JsonValue value && value.TryGetValue<string>(out var id) && !string.IsNullOrWhiteSpace(id) ? id : null;
+
+    // 基本模式核對完整測試碼，自訂模式只看識別碼；雜訊不得重新計時。
+    private static async Task<(bool Received, string? Problem)> WaitAsync(NtfySubscription subscription, string topic, string text,
+        string? id, Task<ProbeResult>? pending, CancellationToken deadline)
     {
-        using var deadline = new CancellationTokenSource(ReceiveWindow, time);
         var others = false;
         while (true)
         {
-            var next = await subscription.ReadAsync(deadline.Token);
+            var next = await (pending ?? subscription.ReadAsync(deadline));
+            pending = null;
             if (next.Status is null)
                 return (false, next.Failure == ReadState.Interrupted ? "測試接收端與 ntfy 的連線在等待時中斷。"
+                    : id != null ? "10 秒內未收到相符的訊息識別碼。"
                     : others ? $"{ReceiveWindow.TotalSeconds} 秒內收到其他訊息，但測試碼都不相符。"
                     : $"測試接收端在 {ReceiveWindow.TotalSeconds} 秒內沒有收到這則訊息。");
             if (next.Body is not JsonObject message || !JsonNode.DeepEquals(message["event"], "message"))
                 continue;
-            if (JsonNode.DeepEquals(message["topic"], topic) && JsonNode.DeepEquals(message["message"], text))
+            if (id != null ? MessageId(message, topic) == id
+                : JsonNode.DeepEquals(message["topic"], topic) && JsonNode.DeepEquals(message["message"], text))
                 return (true, null);
             others = true;
         }

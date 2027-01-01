@@ -31,7 +31,7 @@ writes=${E2E_WRITES:-true}
     --Database:Path="$work/data/admin.db" --Admin:PasswordFile="$work/admin-password" \
     --Ntfy:Url="http://127.0.0.1:$E2E_NTFY_PORT" --Ntfy:TokenFile="$work/ntfy-token" \
     --Writes:CreateUser="$writes" --Writes:ResetPassword="$writes" --Writes:DeleteUser="$writes" --Writes:SetAccess="$writes" --Writes:RemoveAccess="$writes" \
-    --Writes:CreateToken="$writes" --Writes:RevokeToken="$writes" --Writes:SendTest="$writes" \
+    --Writes:CreateToken="$writes" --Writes:RevokeToken="$writes" --Writes:SendTest="$writes" --TestNotifications:AllowCustom="$writes" \
     --TestNotifications:Topics:0=lab-alerts --TestNotifications:Topics:1=lab-home --TestNotifications:Topics:2=lab-nas --TestNotifications:Topics:3=lab-ups \
     --TestNotifications:PublisherTokenFile="$work/publisher-token" --TestNotifications:SubscriberTokenFile="$work/subscriber-token" \
     --Kestrel:Endpoints:Https:Url="https://127.0.0.1:$E2E_PORT" \
