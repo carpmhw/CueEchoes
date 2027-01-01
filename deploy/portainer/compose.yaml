@@ -80,7 +80,8 @@ networks:
       config:
         - subnet: ${CUEECHOES_SUBNET:-172.31.88.0/29}
           gateway: ${CUEECHOES_GATEWAY:-172.31.88.1}
-  # ntfy 所在的既有網路。
+  # 管理者預先建立的共用網路，不屬於任何 Stack，移除這個 Stack 時也會保留。
+  # 不要填 ntfy Stack 自動建立的網路（例如 ntfy_default），否則後台連著時，移除 ntfy Stack 會刪不掉該網路。
   ntfy:
     external: true
     name: ${NTFY_NETWORK:?填入 ntfy 所在的 Docker 網路名稱}

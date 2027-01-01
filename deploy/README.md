@@ -38,7 +38,8 @@ NTFY_NETWORK=shared-ntfy
 Ntfy__Url=http://ntfy
 ```
 
-- **同機 ntfy**：填入共用 Docker 網路與容器可達的網址。尚無實例可執行 `docker compose -f compose.ntfy.yaml up -d --wait` 建立[空白實例](compose.ntfy.yaml)。遷移既有服務須先還原 ntfy 資料。
+- **同機 ntfy，使用命令列**：填入共用 Docker 網路與容器可達的網址。尚無實例可執行 `docker compose -f compose.ntfy.yaml up -d --wait` 建立[空白實例](compose.ntfy.yaml)，共用網路會自動建立，不必先準備。遷移既有服務須先還原 ntfy 資料。
+- **同機 ntfy，使用兩個 Portainer Stack**：改依 [Portainer 指南](portainer/README.md#準備共用網路)先建立獨立的網路，再合併 [ntfy 端設定](portainer/ntfy-network.md)。不要讓它與命令列自動建立的網路同名，否則兩個 ntfy 會接在同一個網路，`http://ntfy` 可能連錯。
 - **跨主機 ntfy**：執行 `docker network create cueechoes-ntfy`，填入 `NTFY_NETWORK=cueechoes-ntfy`。`Ntfy__Url` 必須用 HTTPS，避免明文傳送管理 Token。
 - 只有直接 HTTPS 與遠端 Nginx 需填 `CUEECHOES_BIND`、`CUEECHOES_ADDRESS`。VPN 與自備憑證見[直接 HTTPS](#直接-https)。
 
