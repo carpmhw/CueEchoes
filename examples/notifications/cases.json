@@ -1,0 +1,376 @@
+[
+  {
+    "id": "pve-info",
+    "source": "Proxmox",
+    "label": "備份完成（info）",
+    "template": "ce-proxmox",
+    "payload": {
+      "severity": "info",
+      "title": "備份完成",
+      "message": "測試備份已完成。"
+    },
+    "expected": {
+      "titleIncludes": "[PVE] 備份完成",
+      "messageIncludes": "測試備份已完成。",
+      "priority": 3
+    }
+  },
+  {
+    "id": "pve-warning",
+    "source": "Proxmox",
+    "label": "備份提醒（warning）",
+    "template": "ce-proxmox",
+    "payload": {
+      "severity": "warning",
+      "title": "備份提醒",
+      "message": "請檢查測試工作。"
+    },
+    "expected": {
+      "titleIncludes": "[PVE] 備份提醒",
+      "messageIncludes": "請檢查測試工作。",
+      "priority": 4
+    }
+  },
+  {
+    "id": "pve-error",
+    "source": "Proxmox",
+    "label": "備份失敗（error）",
+    "template": "ce-proxmox",
+    "payload": {
+      "severity": "error",
+      "title": "備份失敗",
+      "message": "工作 \"vm-101\" 未完成。\n請檢查測試磁碟 D:\\lab。"
+    },
+    "expected": {
+      "titleIncludes": "[PVE] 備份失敗",
+      "messageIncludes": "工作 \"vm-101\" 未完成。\n請檢查測試磁碟 D:\\lab。",
+      "priority": 5
+    }
+  },
+  {
+    "id": "pve-root",
+    "source": "Proxmox",
+    "label": "備份提醒（根路徑）",
+    "template": null,
+    "payload": {
+      "topic": "cueechoes-test",
+      "title": "[PVE][warning] 備份提醒",
+      "message": "請檢查測試工作。",
+      "priority": 4,
+      "tags": [
+        "warning"
+      ]
+    },
+    "expected": {
+      "titleIncludes": "[PVE][warning]",
+      "messageIncludes": "請檢查測試工作。",
+      "priority": 4
+    }
+  },
+  {
+    "id": "pve-invalid",
+    "source": "Proxmox",
+    "label": "反例：缺少 message",
+    "template": "ce-proxmox",
+    "payload": {
+      "severity": "warning",
+      "title": "缺少 message"
+    },
+    "expected": {
+      "rejectBeforePublish": "missing-message"
+    }
+  },
+  {
+    "id": "grafana-firing",
+    "source": "Grafana",
+    "label": "節點告警",
+    "template": "grafana",
+    "payload": {
+      "title": "[FIRING] 監控節點",
+      "message": "測試節點連線中斷",
+      "status": "firing"
+    },
+    "expected": {
+      "titleIncludes": "[FIRING] 監控節點",
+      "messageIncludes": "測試節點連線中斷"
+    }
+  },
+  {
+    "id": "grafana-resolved",
+    "source": "Grafana",
+    "label": "節點恢復",
+    "template": "grafana",
+    "payload": {
+      "title": "[RESOLVED] 監控節點",
+      "message": "測試節點連線恢復",
+      "status": "resolved"
+    },
+    "expected": {
+      "titleIncludes": "[RESOLVED] 監控節點",
+      "messageIncludes": "測試節點連線恢復"
+    }
+  },
+  {
+    "id": "grafana-invalid",
+    "source": "Grafana",
+    "label": "反例：缺少 message",
+    "template": "grafana",
+    "payload": {
+      "title": "監控節點",
+      "status": "firing"
+    },
+    "expected": {
+      "rejectBeforePublish": "missing-message"
+    }
+  },
+  {
+    "id": "nas-firing",
+    "source": "Synology",
+    "label": "溫度告警",
+    "template": "grafana",
+    "payload": {
+      "title": "[FIRING] Synology NAS",
+      "message": "測試溫度告警",
+      "status": "firing"
+    },
+    "expected": {
+      "titleIncludes": "[FIRING] Synology NAS",
+      "messageIncludes": "測試溫度告警"
+    }
+  },
+  {
+    "id": "nas-resolved",
+    "source": "Synology",
+    "label": "溫度恢復",
+    "template": "grafana",
+    "payload": {
+      "title": "[RESOLVED] Synology NAS",
+      "message": "測試溫度恢復",
+      "status": "resolved"
+    },
+    "expected": {
+      "titleIncludes": "[RESOLVED] Synology NAS",
+      "messageIncludes": "測試溫度恢復"
+    }
+  },
+  {
+    "id": "nas-invalid",
+    "source": "Synology",
+    "label": "反例：缺少 message",
+    "template": "grafana",
+    "payload": {
+      "title": "Synology NAS",
+      "status": "firing"
+    },
+    "expected": {
+      "rejectBeforePublish": "missing-message"
+    }
+  },
+  {
+    "id": "ups-nut-firing",
+    "source": "UPS",
+    "label": "UPS（NUT）改用電池",
+    "template": "grafana",
+    "payload": {
+      "title": "[FIRING] UPS（NUT）",
+      "message": "測試切換電池供電",
+      "status": "firing"
+    },
+    "expected": {
+      "titleIncludes": "[FIRING] UPS（NUT）",
+      "messageIncludes": "測試切換電池供電"
+    }
+  },
+  {
+    "id": "ups-nut-resolved",
+    "source": "UPS",
+    "label": "UPS（NUT）市電恢復",
+    "template": "grafana",
+    "payload": {
+      "title": "[RESOLVED] UPS（NUT）",
+      "message": "測試市電恢復",
+      "status": "resolved"
+    },
+    "expected": {
+      "titleIncludes": "[RESOLVED] UPS（NUT）",
+      "messageIncludes": "測試市電恢復"
+    }
+  },
+  {
+    "id": "ups-nut-invalid",
+    "source": "UPS",
+    "label": "反例：缺少 message",
+    "template": "grafana",
+    "payload": {
+      "title": "UPS（NUT）",
+      "status": "firing"
+    },
+    "expected": {
+      "rejectBeforePublish": "missing-message"
+    }
+  },
+  {
+    "id": "ups-snmp-firing",
+    "source": "UPS",
+    "label": "UPS（SNMP）改用電池",
+    "template": "grafana",
+    "payload": {
+      "title": "[FIRING] UPS（SNMP）",
+      "message": "測試切換電池供電",
+      "status": "firing"
+    },
+    "expected": {
+      "titleIncludes": "[FIRING] UPS（SNMP）",
+      "messageIncludes": "測試切換電池供電"
+    }
+  },
+  {
+    "id": "ups-snmp-resolved",
+    "source": "UPS",
+    "label": "UPS（SNMP）市電恢復",
+    "template": "grafana",
+    "payload": {
+      "title": "[RESOLVED] UPS（SNMP）",
+      "message": "測試市電恢復",
+      "status": "resolved"
+    },
+    "expected": {
+      "titleIncludes": "[RESOLVED] UPS（SNMP）",
+      "messageIncludes": "測試市電恢復"
+    }
+  },
+  {
+    "id": "github-opened",
+    "source": "GitHub",
+    "label": "新增 issue",
+    "template": "github",
+    "payload": {
+      "action": "opened",
+      "repository": {
+        "html_url": "https://example.com/demo/notifications"
+      },
+      "issue": {
+        "number": 42,
+        "title": "測試通知",
+        "user": {
+          "html_url": "https://example.com/demo/user"
+        },
+        "html_url": "https://example.com/demo/issues/42",
+        "body": "範例工作內容"
+      }
+    },
+    "expected": {
+      "titleIncludes": "#42 測試通知",
+      "messageIncludes": "https://example.com/demo/issues/42"
+    }
+  },
+  {
+    "id": "github-closed",
+    "source": "GitHub",
+    "label": "關閉 issue",
+    "template": "github",
+    "payload": {
+      "action": "closed",
+      "repository": {
+        "html_url": "https://example.com/demo/notifications"
+      },
+      "issue": {
+        "number": 47,
+        "title": "測試通知",
+        "user": {
+          "html_url": "https://example.com/demo/user"
+        },
+        "html_url": "https://example.com/demo/issues/47",
+        "body": "範例工作內容"
+      }
+    },
+    "expected": {
+      "titleIncludes": "#47 測試通知",
+      "messageIncludes": "https://example.com/demo/issues/47"
+    }
+  },
+  {
+    "id": "github-invalid",
+    "source": "GitHub",
+    "label": "反例：不支援的事件",
+    "template": "github",
+    "payload": {
+      "action": "unsupported"
+    },
+    "expected": {
+      "rejectBeforePublish": "unsupported-demo-event"
+    }
+  },
+  {
+    "id": "alertmanager-firing",
+    "source": "Alertmanager",
+    "label": "節點告警",
+    "template": "alertmanager",
+    "payload": {
+      "status": "firing",
+      "receiver": "lab",
+      "alerts": [
+        {
+          "labels": {
+            "alertname": "DemoNode",
+            "instance": "node.example.com",
+            "severity": "warning"
+          },
+          "annotations": {
+            "summary": "節點連線失敗"
+          },
+          "startsAt": "2026-12-31T02:00:00Z",
+          "endsAt": "0001-01-01T00:00:00Z",
+          "generatorURL": "https://example.com/lab"
+        }
+      ]
+    },
+    "expected": {
+      "titleIncludes": "Alert: DemoNode",
+      "messageIncludes": "節點連線失敗"
+    }
+  },
+  {
+    "id": "alertmanager-resolved",
+    "source": "Alertmanager",
+    "label": "節點恢復",
+    "template": "alertmanager",
+    "payload": {
+      "status": "resolved",
+      "receiver": "lab",
+      "alerts": [
+        {
+          "labels": {
+            "alertname": "DemoNode",
+            "instance": "node.example.com",
+            "severity": "warning"
+          },
+          "annotations": {
+            "summary": "節點已恢復"
+          },
+          "startsAt": "2026-12-31T02:00:00Z",
+          "endsAt": "2026-12-31T02:10:00Z",
+          "generatorURL": "https://example.com/lab"
+        }
+      ]
+    },
+    "expected": {
+      "titleIncludes": "Resolved: DemoNode",
+      "messageIncludes": "節點已恢復"
+    }
+  },
+  {
+    "id": "alertmanager-invalid",
+    "source": "Alertmanager",
+    "label": "反例：alerts 是空的",
+    "template": "alertmanager",
+    "payload": {
+      "status": "firing",
+      "receiver": "lab",
+      "alerts": []
+    },
+    "expected": {
+      "rejectBeforePublish": "empty-alerts"
+    }
+  }
+]

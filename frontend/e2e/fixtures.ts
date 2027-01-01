@@ -34,6 +34,7 @@ async function serveAdmin(name: string, settings: Record<string, string>, use: (
 interface TestFixtures {
   consoleErrors: string[]
   isolatedAdmin: string
+  notificationAdmin: string
   freshAdmin: { address: string; setupCode: string }
 }
 
@@ -41,6 +42,8 @@ interface TestFixtures {
 export const test = base.extend<TestFixtures, { signedIn: Awaited<ReturnType<BrowserContext['storageState']>>; ntfy: FakeNtfy }>({
   // 改密會清掉整個程序的票證，不能與其他測試共用。
   isolatedAdmin: ({}, use) => serveAdmin('password', {}, ({ address }) => use(address)),
+  // 綁定與每分鐘試送配額都會跨分頁保留，每個驗收情境使用獨立資料庫。
+  notificationAdmin: ({}, use) => serveAdmin('notifications', { E2E_WRITES: 'true' }, ({ address }) => use(address)),
   // 還沒有管理員的後台。
   freshAdmin: ({}, use) => serveAdmin('setup', { E2E_FIRST_SETUP: 'true' }, use),
   ntfy: [async ({}, use) => {
@@ -71,7 +74,7 @@ export const test = base.extend<TestFixtures, { signedIn: Awaited<ReturnType<Bro
 
 /** 只用鍵盤移到目標，途中每個焦點都必須看得見且沒有被遮住。 */
 export async function tabTo(page: Page, target: Locator) {
-  for (let i = 0; i < 25; i++) {
+  for (let i = 0; i < 30; i++) {
     await page.keyboard.press('Tab')
     await expectFocusVisible(page)
     if (await target.evaluate((element) => element === document.activeElement)) return

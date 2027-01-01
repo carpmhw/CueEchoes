@@ -220,9 +220,53 @@ docker compose exec -T cueechoes cat /keys/https/cueechoes.crt > cueechoes.crt
 
 ## 開放修改功能
 
-在 `.env` 逐項開啟 `Writes__*`，例如 `Writes__CreateUser=true`。`Writes__ReadOnly=true` 會暫停 ntfy 寫入與測試通知，本機主題與 Token 備註仍可編輯。修改設定後執行 `docker compose up -d --no-build --wait`。
+在 `.env` 逐項開啟 `Writes__*`，例如 `Writes__CreateUser=true`。`Writes__ReadOnly=true` 會暫停 ntfy 寫入與測試通知，本機主題、Token 備註與模板草稿仍可編輯。修改設定後執行 `docker compose up -d --no-build --wait`。
 
-啟用 `Writes__SendTest` 前，在 ntfy 的部署目錄建立兩個一般帳號。將 `example-test` 換成專用測試主題：
+測試通知預設關閉。可選下列兩種來源，管理 Token 只用來管理資源。
+
+**後台設定**：確認 `Ntfy__Url`、管理 Token、資料卷與持久化金鑰環（映像內 `/keys`）可用。設定 `Writes__ReadOnly=false`、`Writes__SendTest=true`、`Writes__CreateToken=true`。需要自動建立帳號才開 `Writes__CreateUser=true`，需要補精確規則才開 `Writes__SetAccess=true`。另行撤銷才需 `Writes__RevokeToken=true`。由部署者套用一次，精靈不會更改容器環境。
+
+在「測試通知」選兩個不同的一般帳號，核對發送唯寫、接收唯讀與匿名權限，預覽差異後確認。每次選一個主題發送驗證，全部通過再啟用。只用合成資料，手機顯示另行確認。部署清單非空時限制本機範圍；空時只允許精靈保存的主題。換發後確認舊憑證用途，再至帳號頁獨立撤銷。中斷先以追蹤碼核對，勿重複建立。取消、停用或切回檔案不清理上游資源。
+
+**模板測試**：在 Compose 的 `.env` 或 Portainer Stack 的後台環境變數設定 `Writes__ReadOnly=false`、`Writes__SendTest=true`、`TestNotifications__AllowTemplates=true`，重建後台容器。此開關預設關閉，獨立於自訂通知。只在 ntfy 安裝自訂 `.yml`（預設 `/etc/ntfy/templates`），不要掛入後台。v2.41.0 支援 `github`、`grafana`、`alertmanager`；同名檔案會覆蓋內建輸出。後台登錄名稱無法確認檔案存在。請用合成資料在核准主題試送，確認後會真的通知訂閱者。回復時設 `TestNotifications__AllowTemplates=false` 並重建，保留目錄與稽核，重新檢查基本及自訂通知。
+
+#### 安裝通知模板
+
+在「通知模板」編輯的草稿不會自動送到 ntfy。後台不需要也不應掛載 ntfy 的設定目錄或 Docker socket，請由管理員安裝：
+
+1. 在「通知模板」匯出檔案。檔名就是模板名稱，例如 `ce-proxmox.yml`。
+2. 在 ntfy 的部署目錄把檔案放進 `template-dir`（預設 `/etc/ntfy/templates`）對應的主機目錄。已有同名檔案時先備份，例如 `cp -p templates/ce-proxmox.yml templates/ce-proxmox.yml.bak`。檔案須讓 ntfy 的執行身分可讀。v2.41.0 每次發送都會重新讀取檔案，不必重啟。
+3. 在「測試通知」的「自訂模板設定」登錄相同名稱，回到「通知模板」按「記錄已安裝修訂 N」，再以合成資料試送。
+
+**還原**：在後台回復草稿不會還原 ntfy 的檔案。先由管理員把備份的 `.yml` 放回 `template-dir`，再到「測試通知」試送確認。在「通知模板」把草稿回復到相同內容後，再記錄一次已安裝的修訂。
+
+**停用編輯**：設定 `NotificationTemplates__Enabled=false` 並重建後台容器，會隱藏入口並拒絕修改。草稿、修訂與匯出都保留，可直接開啟 `/templates` 查看；測試通知不受影響。改回 `true` 即可繼續編輯。
+
+#### 接上正式服務
+
+各服務直接向 ntfy 發送，不使用後台的管理 Token 或測試帳號，後台停機也不影響。欄位與設定見[通知範例](../examples/notifications/README.md)。
+
+1. 在「帳號」為這個服務建立一般帳號，只對需要的主題設定唯寫規則。
+2. 在「權限檢查」分別查詢匿名與這個帳號，確認匿名和預設權限不能寫入該主題。
+3. 建立有期限的 Token，存入服務的秘密欄位，以 `Authorization: Bearer` 標頭和 `Content-Type: application/json` 送出。**不要放進網址**，網址會留在代理與服務的日誌。
+4. 從服務發送一次測試，確認 ntfy 已接受、手機也有顯示。
+
+| ntfy 的回應 | 處理方式 |
+|---|---|
+| 401 | Token 無效或已到期，重新建立並更新服務 |
+| 403 | 沒有寫入權限，核對帳號的規則與主題名稱 |
+| 400，錯誤碼 40024、40042 | 內容不是有效的 JSON。檢查雙引號與換行有沒有跳脫，PVE 的 Body 要使用 `escape` |
+| 400，錯誤碼 40041；413 | 通知或請求內容過大，縮短後再送 |
+| 400，錯誤碼 40047 | 找不到模板，確認 `template-dir` 有同名的 `.yml` |
+| 400，錯誤碼 40043、40044、40048 | 模板語法或函式不支援，檢查上游檔案 |
+| 400，錯誤碼 40045 | 模板執行失敗，核對必要欄位與資料型別 |
+| 429 | 請求太頻繁，稍後再試或減少通知 |
+
+結果和預期不同時，先確認 ntfy 有沒有同名檔案覆蓋內建模板。要停止某個服務，撤銷它的 Token 即可，其他服務與後台測試不受影響。
+
+**自訂通知**：檔案與本機模式都預設關閉自訂。需要時在 Compose 的環境檔或 Portainer Stack 同時設定 `Writes__ReadOnly=false`、`Writes__SendTest=true`、`TestNotifications__AllowCustom=true` 並重建後台容器。確認使用契約支援的 ntfy 版本及預設訊息大小限制（4096 位元組）；若上游限制更小，請保持關閉。預覽只讀本機；實送會通知訂閱者。標題最多 256 位元組、標籤最多 8 個各 32 位元組，完整 UTF-8 JSON 含本文與跳脫字元最多 4096 位元組。設回 `TestNotifications__AllowCustom=false` 並重新套用即可關閉，基本測試與歷史紀錄保留。
+
+**檔案模式**：舊部署有指定主題且從未切換時沿用原檔，更新檔案無須重啟。啟用 `Writes__SendTest` 前，在 ntfy 的部署目錄建立兩個一般帳號。將 `example-test` 換成專用測試主題：
 
 ```bash
 docker compose exec ntfy ntfy user add cueechoes-sender
@@ -241,6 +285,7 @@ docker compose exec ntfy ntfy token add --label=cueechoes-test cueechoes-receive
 |---|---|
 | ntfy 管理 Token | 建立新的 Token，覆寫 `ntfy-token`，在總覽確認正常後，以 `ntfy token remove <管理員帳號> <舊 Token>` 撤銷舊的。不必重新啟動 |
 | 測試 Token | 覆寫對應的檔案，發送一次測試後撤銷舊的。不必重新啟動 |
+| 正式服務的 Token | 先建立新的並更新服務，確認收到通知後再撤銷舊的。在「Token」頁可查 30 天內到期的項目 |
 | Nginx 的 TLS 憑證 | 更新 Nginx 的憑證並重新載入，與後台無關 |
 | 後台的自備憑證 | **先**取代 `tls.key`，**再**取代 `tls.crt`，約 10 秒後核對瀏覽器顯示的是新憑證。不必重新啟動，但切換時新連線可能短暫中斷；順序相反時可能繼續使用舊憑證，重新啟動即可 |
 | 後台的自簽憑證 | 自動更新。懷疑私鑰外洩時執行 `docker compose exec cueechoes rm -r /keys/https`，再執行 `docker compose restart` |
@@ -265,6 +310,8 @@ docker compose up -d --no-build --wait cueechoes
 命令失敗時先檢查服務是否停止、資料卷權限、磁碟空間及映像與資料庫版本。若中斷或結果不明，保留備份，依追蹤碼核對操作紀錄及登入結果，勿直接重送。必要時用 `./data.sh restore <備份目錄>` 回復相符映像和資料。**還原會帶回備份時的密碼與稽核紀錄**，請先限制入口，確認或重新更換密碼後再開放。
 
 ## 備份
+
+使用後台綁定時，資料庫含受保護的收發憑證。資料庫和金鑰環合在一起即可還原機密，請限制備份存取並分離保管。還原後先保持 `Writes__ReadOnly=true`，核對 ntfy 位址、帳號、主題與 Token 的遮罩及效期。已在上游撤銷的 Token 不會復活。遺失金鑰或變更主機時保留稽核，重新綁定；不會自動改用檔案。回復前先停用發送，核對舊檔有效後明確切回檔案模式。
 
 ```bash
 ./data.sh backup ~/cueechoes-backup-$(date +%F)
@@ -329,6 +376,23 @@ CUEECHOES_VERSION=$(git describe --tags --always --dirty) docker compose build
 ```
 
 總覽顯示建置時的 `CUEECHOES_VERSION`，留空時顯示「無法辨識」。上例使用 Git 標籤、距標籤的提交數與短代號，無可用標籤時只顯示短代號；`-dirty` 表示已追蹤檔案有未提交的修改。
+
+### 升級 ntfy
+
+後台只在 ntfy 與[測試過的版本](../README.md#版本)相同時開放修改與測試通知。兩邊可依任意順序升級，版本不同的期間仍可正常收發通知，兩邊都更新後自動恢復。
+
+ntfy 自行管理時，依原本的方式備份並改用相同版本的映像。使用 `compose.ntfy.yaml` 時，先取得新版部署檔，再於 `deploy/` 執行。重啟期間會短暫無法收發：
+
+```bash
+umask 077
+docker compose -f compose.ntfy.yaml pull
+docker compose -f compose.ntfy.yaml stop
+docker compose -f compose.ntfy.yaml run --rm -T --no-deps --entrypoint tar ntfy -C /var/lib/ntfy -cf - . > ~/ntfy-before-upgrade.tar
+tar -tf ~/ntfy-before-upgrade.tar   # 必須列出 user.db 才繼續
+docker compose -f compose.ntfy.yaml up -d --wait
+```
+
+備份含明文 Token，請限制存取。完成後在總覽確認版本與「可以使用的操作」。v2.39.0 的資料升級到 v2.41.0 後，帳號、規則、Token 與訊息都會保留；改回 v2.39.0 的映像也能繼續使用同一份資料。
 
 ## 升級失敗時回復
 

@@ -1,0 +1,5 @@
+{
+  "severity": "{{ severity }}",
+  "title": "{{ escape title }}",
+  "message": "{{ escape message }}"
+}

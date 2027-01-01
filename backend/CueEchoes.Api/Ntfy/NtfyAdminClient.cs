@@ -123,15 +123,19 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
         SendAsManagerAsync(HttpMethod.Delete, "/v1/users/tokens", new { username, token });
 
     /// <summary>指定的 Token 屬於哪個帳號。回應含該帳號所有 Token 的明文，呼叫端不可保存或記錄。</summary>
-    public Task<ProbeResult> GetTokenOwnerAsync(string tokenSetting) =>
+    internal Task<ProbeResult> GetTokenOwnerAsync(ProbeCredential tokenSetting) =>
         SendWithTokenAsync(tokenSetting, token => SendAsync(HttpMethod.Get, "/v1/account", null, token));
 
-    /// <summary>以發送專用的 Token 發布一則訊息。只有主題與文字，不開放其他欄位。</summary>
-    public Task<ProbeResult> PublishAsync(string tokenSetting, string topic, string title, string message) =>
-        SendWithTokenAsync(tokenSetting, token => SendAsync(HttpMethod.Post, "/", new { topic, title, message }, token));
+    // 固定根路徑與兩種允許的格式，不接受任意轉送選項。
+    internal Task<ProbeResult> PublishAsync(ProbeCredential tokenSetting, string topic, string title, string message, CustomNotification? custom) =>
+        SendWithTokenAsync(tokenSetting, token => SendAsync(HttpMethod.Post, "/", custom is null ? new { topic, title, message } : custom, token));
+
+    // 命名模板只接受原始物件，內部同名選項不可參與路徑或標頭組合。
+    internal Task<ProbeResult> PublishTemplateAsync(ProbeCredential publisher, string topic, TemplateProbe template) =>
+        SendWithTokenAsync(publisher, token => SendAsync(HttpMethod.Post, $"/{topic}", template, token));
 
     /// <summary>以接收專用的 Token 開始訂閱，只會收到之後的訊息。成功時傳回訂閱，由呼叫端釋放。</summary>
-    public async Task<(ProbeResult Result, NtfySubscription? Subscription)> SubscribeAsync(string tokenSetting, string topic)
+    internal async Task<(ProbeResult Result, NtfySubscription? Subscription)> SubscribeAsync(ProbeCredential tokenSetting, string topic)
     {
         NtfySubscription? subscription = null;
         var result = await SendWithTokenAsync(tokenSetting, token =>
@@ -143,27 +147,32 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
     public void Dispose() => http.Dispose();
 
     /// <summary>附上管理 Token。</summary>
-    private Task<ProbeResult> SendAsManagerAsync(HttpMethod method, string path, object? body = null) =>
-        SendWithTokenAsync("Ntfy:TokenFile", token => SendAsync(method, path, body, token));
+    private async Task<ProbeResult> SendAsManagerAsync(HttpMethod method, string path, object? body = null) =>
+        await SendWithTokenAsync(await ReadCredentialAsync("Ntfy:TokenFile"), token => SendAsync(method, path, body, token));
 
     /// <summary>
     /// 讀取設定指定的 Token 後送出。每次重新讀取檔案，更換 Token 後不必重新啟動；剛被拒絕的同一枚 Token 暫停送出，直接回報上次結果。
     /// </summary>
-    private async Task<ProbeResult> SendWithTokenAsync(string tokenSetting, Func<string, Task<ProbeResult>> send)
+    internal async Task<ProbeCredential> ReadCredentialAsync(string tokenSetting)
     {
         if (configuration[tokenSetting] is not { Length: > 0 } tokenFile)
-            return new ProbeResult(null, null, ReadState.MissingToken);
-        string token;
+            return new(tokenSetting, null);
         try
         {
-            token = (await File.ReadAllTextAsync(tokenFile)).Trim();
+            return new(tokenSetting, (await File.ReadAllTextAsync(tokenFile)).Trim());
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return new ProbeResult(null, null, ReadState.MissingToken);
+            return new(tokenSetting, null);
         }
+    }
+
+    // 各來源獨立冷卻，只有同一枚被拒的憑證需要等待。
+    private async Task<ProbeResult> SendWithTokenAsync(ProbeCredential credential, Func<string, Task<ProbeResult>> send)
+    {
+        var tokenSetting = credential.Key;
         // 誤放密碼或空檔時不送出，送了也只會消耗登入失敗額度。
-        if (!TokenPattern().IsMatch(token))
+        if (credential.Value is not { } token || !TokenPattern().IsMatch(token))
             return new ProbeResult(null, null, ReadState.MissingToken);
         if (rejections.TryGetValue(tokenSetting, out var last) && last.Token == token && time.GetUtcNow() < last.RetryAt)
             return last.Result;
@@ -183,7 +192,17 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
     {
         if (string.IsNullOrEmpty(origin))
             return new ProbeResult(null, null, ReadState.NotConfigured);
-        using var request = new HttpRequestMessage(method, new Uri(new Uri(origin), path)) { Content = body is null ? null : JsonContent.Create(body) };
+        using var request = new HttpRequestMessage(method, new Uri(new Uri(origin), path))
+        {
+            Content = body switch
+            {
+                null => null,
+                TemplateProbe probe => new StringContent(probe.Payload, System.Text.Encoding.UTF8, "application/json"),
+                CustomNotification custom => JsonContent.Create(custom, options: CustomNotification.Wire),
+                _ => JsonContent.Create(body),
+            },
+        };
+        if (body is TemplateProbe template) request.Headers.Add("X-Template", template.Item.Name);
         if (token is not null)
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         try

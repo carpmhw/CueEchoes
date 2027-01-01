@@ -18,9 +18,9 @@ public sealed record SetupRequest(string Code, string Password);
 
 /// <summary>
 /// 前端開啟時需要的狀態。防偽權杖屬於目前身分，登入與登出後都要重新取得。
-/// SetupRequired 代表還沒有管理員，必須先完成首次設定。
+/// SetupRequired 代表還沒有管理員，必須先完成首次設定。TemplatesEnabled 決定是否顯示通知模板的入口。
 /// </summary>
-public sealed record SessionState(bool Authenticated, string AntiforgeryToken, bool SetupRequired);
+public sealed record SessionState(bool Authenticated, string AntiforgeryToken, bool SetupRequired, bool TemplatesEnabled);
 
 /// <summary>工作階段的查詢、首次設定、登入與登出。</summary>
 public static class SessionEndpoints
@@ -32,8 +32,9 @@ public static class SessionEndpoints
     /// <summary>只有查詢狀態、首次設定與登入允許匿名。</summary>
     public static void MapSessionEndpoints(this IEndpointRouteBuilder routes)
     {
-        routes.MapGet("/api/session", (HttpContext context, IAntiforgery antiforgery, AdminSetup setup) =>
-            new SessionState(context.User.Identity!.IsAuthenticated, antiforgery.GetAndStoreTokens(context).RequestToken!, setup.Required)).AllowAnonymous();
+        routes.MapGet("/api/session", (HttpContext context, IAntiforgery antiforgery, AdminSetup setup, IConfiguration configuration) =>
+            new SessionState(context.User.Identity!.IsAuthenticated, antiforgery.GetAndStoreTokens(context).RequestToken!, setup.Required,
+                Templates.TemplateEndpoints.IsEnabled(configuration))).AllowAnonymous();
 
         routes.MapGet("/api/session/security", (AdminDbContext db) => db.Users.Select(user => new
         {

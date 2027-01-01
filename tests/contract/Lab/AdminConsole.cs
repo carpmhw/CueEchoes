@@ -32,10 +32,14 @@ public sealed class AdminConsole : IAsyncDisposable
     public string Log => log.Text;
 
     /// <summary>啟動並登入。Cookie 限定 HTTPS，因此使用臨時自簽憑證。</summary>
-    public static async Task<AdminConsole> StartAsync(NtfyLab lab, params string[] settings)
+    public static Task<AdminConsole> StartAsync(NtfyLab lab, params string[] settings) =>
+        StartWithPasswordAsync(lab, lab.NewPassword(), settings);
+
+    // 保留測試當次的登入密碼，讓還原後的執行個體可沿用原資料庫。
+    public static async Task<AdminConsole> StartWithPasswordAsync(NtfyLab lab, string password, params string[] settings)
     {
         var console = new AdminConsole();
-        var password = console.password = lab.NewPassword();
+        console.password = password;
         var builder = AdminHost.CreateBuilder([
             $"--Database:Path={Path.Combine(console.directory, "data", "admin.db")}", $"--Admin:PasswordFile={console.WriteSecret("password", password)}",
             $"--Ntfy:Url={lab.Origin}", $"--Ntfy:TokenFile={console.WriteSecret("token", await lab.AddTokenByCliAsync(NtfyLab.AdminName, "cueechoes"))}",

@@ -117,10 +117,24 @@ public sealed class PortainerDeploymentTests(LabImage image) : IClassFixture<Lab
 
         // 開放修改後帳號仍在。
         Assert.Equal(HttpStatusCode.Forbidden, await CreateUserAsync(browser, "too-early"));
-        await File.AppendAllTextAsync(admin.EnvironmentFile, "Writes__CreateUser=true\n");
+        const string root = "/api/test-notifications";
+        var initial = await browser.GetFromJsonAsync<JsonNode>(root + "/settings");
+        Assert.Equal("unset", (string?)initial!["state"]);
+        Assert.False((bool)initial["canVerify"]!);
+        await File.AppendAllTextAsync(admin.EnvironmentFile,
+            "Writes__CreateUser=true\nWrites__SetAccess=true\nWrites__CreateToken=true\nWrites__SendTest=true\n");
         await UpAsync(admin);
         await browser.SignInAsync(admin.Password);
         Assert.Equal(HttpStatusCode.OK, await CreateUserAsync(browser, "after-update"));
+        var preview = await browser.PostAsJsonAsync(root + "/setup/plan", new
+        {
+            mode = "create", sender = "stack-send", receiver = "stack-receive", topics = new[] { "stack-test" }, days = 30, revision = 0,
+        });
+        var id = (string)(await preview.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonNode>())!["id"]!;
+        var prefix = root + "/setup/" + id;
+        (await browser.PostAsJsonAsync(root + "/setup/apply", new { planId = id, revision = 0, requestId = Guid.NewGuid() })).EnsureSuccessStatusCode();
+        (await browser.PostAsJsonAsync(prefix + "/verify", new { topic = "stack-test", revision = 1 })).EnsureSuccessStatusCode();
+        (await browser.PostAsJsonAsync(prefix + "/activate", new { revision = 2 })).EnsureSuccessStatusCode();
         await admin.AssertCleanLogsAsync();
 
         // 移除 Stack 後以相同的資料夾重建。
@@ -129,6 +143,8 @@ public sealed class PortainerDeploymentTests(LabImage image) : IClassFixture<Lab
         Assert.Empty(await admin.ReadSetupCodesAsync());
         await browser.SignInAsync(admin.Password);
         Assert.Contains("after-update", await browser.GetStringAsync("/api/audit"));
+        var sent = await browser.PostAsJsonAsync(root, new { topic = "stack-test" });
+        Assert.True((bool)(await sent.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonNode>())!["received"]!);
         Assert.Equal(fingerprint, await admin.ReadFingerprintAsync());
         await admin.AssertCleanLogsAsync();
         await admin.AssertCleanSettingsAsync();

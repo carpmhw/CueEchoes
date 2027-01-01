@@ -23,7 +23,7 @@ if [ -n "${CUEECHOES_LAB_IMAGE:-}" ]; then
         -v "$work:$work" "$CUEECHOES_LAB_IMAGE" --DataProtection:Path="$work/keys")
 else
     dotnet build --configuration Release --verbosity quiet
-    admin=(dotnet bin/Release/net10.0/CueEchoes.Api.dll --contentroot "$PWD")
+    admin=(dotnet bin/Release/net10.0/CueEchoes.Api.dll --contentroot "$PWD" --DataProtection:Path="$work/keys")
 fi
 
 writes=${E2E_WRITES:-true}
@@ -31,7 +31,8 @@ writes=${E2E_WRITES:-true}
     --Database:Path="$work/data/admin.db" --Admin:PasswordFile="$work/admin-password" \
     --Ntfy:Url="http://127.0.0.1:$E2E_NTFY_PORT" --Ntfy:TokenFile="$work/ntfy-token" \
     --Writes:CreateUser="$writes" --Writes:ResetPassword="$writes" --Writes:DeleteUser="$writes" --Writes:SetAccess="$writes" --Writes:RemoveAccess="$writes" \
-    --Writes:CreateToken="$writes" --Writes:RevokeToken="$writes" --Writes:SendTest="$writes" \
+    --Writes:CreateToken="$writes" --Writes:RevokeToken="$writes" --Writes:SendTest="$writes" --TestNotifications:AllowCustom="$writes" \
+    --TestNotifications:AllowTemplates="$writes" \
     --TestNotifications:Topics:0=lab-alerts --TestNotifications:Topics:1=lab-home --TestNotifications:Topics:2=lab-nas --TestNotifications:Topics:3=lab-ups \
     --TestNotifications:PublisherTokenFile="$work/publisher-token" --TestNotifications:SubscriberTokenFile="$work/subscriber-token" \
     --Kestrel:Endpoints:Https:Url="https://127.0.0.1:$E2E_PORT" \

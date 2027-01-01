@@ -23,7 +23,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "@tailwindcss/vite": "4.3.5",
     "@types/node": "24.19.5",
     "@vitejs/plugin-vue": "6.1.2",
@@ -37,8 +37,8 @@
     "vue-tsc": "3.4.4"
   },
   "overrides": {
-    "glob": "15.0.12",
-    "minimatch": "11.0.23",
-    "playwright-core": "1.66.0"
+    "glob": "15.0.14",
+    "minimatch": "11.0.26",
+    "playwright-core": "1.66.1"
   }
 }

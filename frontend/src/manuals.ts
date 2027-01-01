@@ -1,5 +1,5 @@
 /** 人工步驟適用的 ntfy 版本，與後端能力清單的實測版本相同。 */
-export const manualVersion = '2.39.0'
+export const manualVersion = '2.41.0'
 
 /**
  * 上游網路 API 做不到的操作，改由管理員在 ntfy 主機上自行執行。這裡只是供閱讀的說明，後台不會執行任何指令。

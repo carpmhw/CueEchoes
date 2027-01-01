@@ -19,6 +19,7 @@ public sealed class NtfyLab : LabBase
         foreach (var name in (string[])["LAB_AUTH_USERS", "LAB_AUTH_ACCESS", "LAB_AUTH_TOKENS", "NTFY_PASSWORD"])
             Variables[name] = "unset";
         Variables["LAB_RUN_ID"] = RunId;
+        Variables["LAB_TEMPLATE_DIR"] = Path.Combine(Directory.CreateTempSubdirectory("cueechoes-templates-").FullName, "templates");
     }
 
     /// <summary>ntfy 所在的網路，部署後台時由外部加入。</summary>
@@ -41,6 +42,11 @@ public sealed class NtfyLab : LabBase
         var lab = new NtfyLab();
         try
         {
+            // 容器移除了所有能力，無法穿越宿主的私人目錄；僅掛入可讀的合成資料子目錄。
+            var directory = Directory.CreateDirectory(lab.Variables["LAB_TEMPLATE_DIR"]);
+            if (!OperatingSystem.IsWindows())
+                directory.UnixFileMode |= UnixFileMode.OtherExecute | UnixFileMode.OtherRead;
+            lab.InstallTemplate("ce-proxmox", File.ReadAllBytes(Path.Combine(Root, "examples/notifications/ce-proxmox.yml")));
             var managedPassword = lab.NewPassword();
             var hash = await lab.RunAsync(["run", "--rm", "-i", "--network", "none", Image, "user", "hash"], $"{managedPassword}\n{managedPassword}\n");
             lab.ManagedToken = lab.Protect("tk_" + RandomNumberGenerator.GetString("abcdefghijklmnopqrstuvwxyz0123456789", 29));
@@ -65,6 +71,18 @@ public sealed class NtfyLab : LabBase
             throw;
         }
     }
+
+    /// <summary>代替管理員把模板放進當次的臨時目錄。容器只能讀取，每次發送都會重新載入。</summary>
+    public void InstallTemplate(string name, byte[] content)
+    {
+        var path = Path.Combine(Variables["LAB_TEMPLATE_DIR"], name + ".yml");
+        File.WriteAllBytes(path, content);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.OtherRead);
+    }
+
+    /// <summary>移除當次安裝的模板，回到原版只有內建模板的狀態。</summary>
+    public void RemoveTemplate(string name) => File.Delete(Path.Combine(Variables["LAB_TEMPLATE_DIR"], name + ".yml"));
 
     /// <summary>以官方 CLI 建立帳號並傳回密碼。</summary>
     public async Task<string> AddUserByCliAsync(string username, string role)
@@ -97,7 +115,16 @@ public sealed class NtfyLab : LabBase
     public async Task SaveReportAsync(string fileName = "requests.jsonl") => await SaveReportAsync(await ComposeAsync("logs", "--no-color", "ntfy"), fileName);
 
     /// <summary>只刪除本次專案名稱下的容器、網路與資料卷。</summary>
-    public override async ValueTask DisposeAsync() => await ComposeAsync("down", "-v", "--remove-orphans", "--timeout", "5");
+    public override async ValueTask DisposeAsync()
+    {
+        await ComposeAsync("down", "-v", "--remove-orphans", "--timeout", "5");
+        Directory.Delete(Path.GetDirectoryName(Variables["LAB_TEMPLATE_DIR"])!, true);
+    }
+
+    /// <summary>只讀取掛載權限，避免將容器環境中的測試憑證帶入報告。</summary>
+    public async Task<bool> TemplatesReadOnlyAsync() =>
+        (await RunAsync(["inspect", "-f", "{{range .Mounts}}{{if eq .Destination \"/etc/ntfy/templates\"}}{{.RW}}{{end}}{{end}}",
+            (await ComposeAsync("ps", "-q", "ntfy")).Trim()])).Trim() == "false";
 
     /// <summary>以本次專屬的專案名稱執行 Compose。</summary>
     private Task<string> ComposeAsync(params string[] arguments) =>

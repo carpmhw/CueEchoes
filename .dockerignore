@@ -5,6 +5,7 @@
 !backend/CueEchoes.Api
 !frontend
 !tests/contract/permission-cases.json
+!examples/notifications
 **/bin
 **/obj
 **/node_modules

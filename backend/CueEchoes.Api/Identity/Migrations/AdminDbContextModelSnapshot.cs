@@ -87,6 +87,191 @@ namespace CueEchoes.Api.Identity.Migrations
                     b.ToTable("AuditReviews");
                 });
 
+            modelBuilder.Entity("CueEchoes.Api.Ntfy.BindingCredential", b =>
+                {
+                    b.Property<Guid>("BindingId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Role")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("ExpiresAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Masked")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProtectedValue")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TokenId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Username")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("BindingId", "Role");
+
+                    b.ToTable("BindingCredential");
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Ntfy.BindingStep", b =>
+                {
+                    b.Property<Guid>("BindingId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Label")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Operation")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("StartedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Topic")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TrackingId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Username")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("BindingId", "Position");
+
+                    b.ToTable("BindingStep");
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Ntfy.BindingTopic", b =>
+                {
+                    b.Property<Guid>("BindingId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Topic")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("VerifiedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("BindingId", "Topic");
+
+                    b.ToTable("BindingTopic");
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Ntfy.NotificationBinding", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("Days")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Fingerprint")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Origin")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RequestId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RequestId")
+                        .IsUnique();
+
+                    b.ToTable("NotificationBindings");
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Ntfy.NotificationSettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid?>("Active")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("Candidate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("NotificationSettings");
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Ntfy.TemplateCatalogState", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("TemplateCatalog");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Revision = 0L
+                        });
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Ntfy.TemplateName", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("TemplateNames");
+                });
+
             modelBuilder.Entity("CueEchoes.Api.Ntfy.TokenNote", b =>
                 {
                     b.Property<string>("Username")
@@ -102,6 +287,100 @@ namespace CueEchoes.Api.Identity.Migrations
                     b.HasKey("Username", "TokenId");
 
                     b.ToTable("TokenNotes");
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Templates.NotificationTemplate", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("ArchivedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CatalogId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("LinkedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("LinkedRevision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CatalogId")
+                        .IsUnique();
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasFilter("ArchivedAt IS NULL");
+
+                    b.ToTable("NotificationTemplates");
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Templates.NotificationTemplateRevision", b =>
+                {
+                    b.Property<string>("TemplateId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("RestoredFrom")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("TestOutcome")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool?>("TestReceived")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("TestedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("TestedName")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Yaml")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("TemplateId", "Number");
+
+                    b.ToTable("NotificationTemplateRevisions");
                 });
 
             modelBuilder.Entity("CueEchoes.Api.Topics.TopicNote", b =>
@@ -286,6 +565,50 @@ namespace CueEchoes.Api.Identity.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("CueEchoes.Api.Ntfy.BindingCredential", b =>
+                {
+                    b.HasOne("CueEchoes.Api.Ntfy.NotificationBinding", null)
+                        .WithMany("Credentials")
+                        .HasForeignKey("BindingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Ntfy.BindingStep", b =>
+                {
+                    b.HasOne("CueEchoes.Api.Ntfy.NotificationBinding", null)
+                        .WithMany("Steps")
+                        .HasForeignKey("BindingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Ntfy.BindingTopic", b =>
+                {
+                    b.HasOne("CueEchoes.Api.Ntfy.NotificationBinding", null)
+                        .WithMany("Topics")
+                        .HasForeignKey("BindingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Templates.NotificationTemplate", b =>
+                {
+                    b.HasOne("CueEchoes.Api.Ntfy.TemplateName", null)
+                        .WithOne()
+                        .HasForeignKey("CueEchoes.Api.Templates.NotificationTemplate", "CatalogId")
+                        .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Templates.NotificationTemplateRevision", b =>
+                {
+                    b.HasOne("CueEchoes.Api.Templates.NotificationTemplate", null)
+                        .WithMany()
+                        .HasForeignKey("TemplateId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserClaim<string>", b =>
                 {
                     b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
@@ -311,6 +634,15 @@ namespace CueEchoes.Api.Identity.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("CueEchoes.Api.Ntfy.NotificationBinding", b =>
+                {
+                    b.Navigation("Credentials");
+
+                    b.Navigation("Steps");
+
+                    b.Navigation("Topics");
                 });
 #pragma warning restore 612, 618
         }

@@ -111,8 +111,10 @@ public sealed class AuditLog(IDbContextFactory<AdminDbContext> databases, IConfi
 
     /// <summary>
     /// 寫回結果，傳回是否成功。received 只用於測試通知。變更已經送出，因此失敗時不拋出例外，紀錄維持待處理並由畫面提醒核對。
+    /// templateId 是實測的登錄模板，結果同時記到發送前就已宣告安裝的草稿修訂，兩者不會只存成一半；
+    /// 較晚開始的實測已經有結果時，不讓較早的覆蓋。
     /// </summary>
-    public async Task<bool> CompleteAsync(AuditEntry entry, AuditOutcome outcome, bool? received = null)
+    public async Task<bool> CompleteAsync(AuditEntry entry, AuditOutcome outcome, bool? received = null, string? templateId = null)
     {
         entry.Outcome = outcome;
         entry.Received = received;
@@ -121,6 +123,14 @@ public sealed class AuditLog(IDbContextFactory<AdminDbContext> databases, IConfi
         {
             await using var db = await databases.CreateDbContextAsync();
             db.AuditEntries.Update(entry);
+            if (templateId != null && await (from t in db.NotificationTemplates
+                    where t.CatalogId == templateId && t.LinkedAt <= entry.StartedAt
+                    join n in db.TemplateNames on t.CatalogId equals n.Id
+                    join r in db.NotificationTemplateRevisions on new { TemplateId = t.Id, Number = t.LinkedRevision } equals new { r.TemplateId, Number = (int?)r.Number }
+                    where r.TestedAt == null || r.TestedAt <= entry.StartedAt
+                    select new { Revision = r, n.Name }).SingleOrDefaultAsync() is { } tested)
+                (tested.Revision.TestedAt, tested.Revision.TestedName, tested.Revision.TestOutcome, tested.Revision.TestReceived) =
+                    (entry.StartedAt, tested.Name, outcome, received);
             await db.SaveChangesAsync();
             return true;
         }

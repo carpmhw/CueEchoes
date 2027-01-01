@@ -40,7 +40,7 @@ public sealed class WriteSwitches(IConfiguration configuration)
         [.. Apply(capabilities).Select(c => c.Id.StartsWith("tokens.others.") && DescribeClosed(c.Id) is { } closed ? c with { Reason = closed } : c)];
 
     /// <summary>部署設定沒有開放這項操作的原因；已開放，或後台沒有提供這項操作時傳回 null。</summary>
-    private string? DescribeClosed(string id) =>
+    internal string? DescribeClosed(string id) =>
         !Names.TryGetValue(id, out var name) ? null
         : readOnly ? ReadOnlyReason
         : enabled.Contains(id) ? null

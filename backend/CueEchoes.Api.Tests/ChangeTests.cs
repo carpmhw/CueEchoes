@@ -112,7 +112,7 @@ public sealed class ChangeTests : IAsyncLifetime
     [Fact]
     public async Task 上游版本未驗證時即使部署開放也停用()
     {
-        ntfy.Version = Reply(200, """{"version":"2.40.0","commit":"052c966","date":""}""");
+        ntfy.Version = Reply(200, """{"version":"2.40.0","commit":"87a5e53","date":""}""");
 
         await AssertRefusedAsync(HttpStatusCode.Forbidden, "operation-disabled", await ChangeAsync("acl.set", "ups", "todo", "deny-all"));
     }
@@ -156,7 +156,7 @@ public sealed class ChangeTests : IAsyncLifetime
         var page = await GetAsync("/api/accounts");
 
         Assert.Equal(1, ntfy.Calls);
-        Assert.Equal("2.39.0", (string?)page["upstreamVersion"]?["lastValue"]);
+        Assert.Equal("2.41.0", (string?)page["upstreamVersion"]?["lastValue"]);
         Assert.Equal("ok", (string?)page["upstreamVersion"]?["state"]);
         Assert.Equal((string?)page["observedAt"], (string?)page["upstreamVersion"]!["lastSuccessAt"]);
         Assert.Equal((string?)page["observedAt"], (string?)page["users"]!["lastSuccessAt"]);
@@ -165,7 +165,7 @@ public sealed class ChangeTests : IAsyncLifetime
         Assert.True((bool)page["capabilities"]!.AsArray().Single(c => (string?)c!["id"] == "acl.set")!["enabled"]!);
 
         lab.Time.Advance(TimeSpan.FromSeconds(3));
-        ntfy.Version = Reply(200, """{"version":"2.40.0","commit":"052c966","date":""}""");
+        ntfy.Version = Reply(200, """{"version":"2.40.0","commit":"87a5e53","date":""}""");
         var unverified = await GetAsync("/api/accounts");
         Assert.Equal("unverified", (string?)unverified["upstreamVersion"]!["state"]);
         ntfy.Disconnect();

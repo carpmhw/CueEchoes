@@ -17,6 +17,7 @@ CueEchoes 是自架 ntfy 的管理後台。ASP.NET Core 同源提供 API 與 Vue
 | ntfy 查詢、能力判定與寫入 | `backend/CueEchoes.Api/Ntfy/`，先看 `ChangeService.cs` |
 | 本機稽核與主題目錄 | `backend/CueEchoes.Api/Audit/`、`backend/CueEchoes.Api/Topics/` |
 | Vue 頁面與共用狀態 | `frontend/src/pages/`、`components/`、`session.ts`、`workspace.ts` |
+| 通知範例 | `examples/notifications/`（前端、後台參考模板與契約共用），改完執行 `node examples/notifications/check.ts` |
 | 部署與驗收 | `Dockerfile`、`deploy/`、`tests/contract/`、`scripts/verify-lab.sh` |
 
 - 後台管理員與 ntfy 帳號分開，ntfy 離線時仍需能登入。帳號、ACL、Token 與訊息以 ntfy 為準；主題登錄與 Token 備註只寫本機 SQLite，不改上游權限。

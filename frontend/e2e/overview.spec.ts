@@ -29,7 +29,7 @@ test('瀏覽器只連到後台，拿不到管理 Token', async ({ page, ntfy, ba
 
   await page.goto('/')
   await refreshUntil(page, '可以查看與修改')
-  for (const name of ['帳號', '主題與規則', '測試通知', '操作紀錄', '設定']) {
+  for (const name of ['帳號', '主題與規則', '通知模板', '測試通知', '操作紀錄', '設定']) {
     await visit(page, name)
     await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
     await page.waitForLoadState('networkidle')
@@ -123,6 +123,9 @@ test('總覽的數量與來源頁一致，只用鍵盤開啟各入口且沒有�
 
   for (const [name, path, title] of [['建立帳號', '/accounts', '帳號'], ['管理 Token', '/tokens', 'Token'], ['發送測試通知', '/test', '測試通知']] as const) {
     await page.goto('/')
+    // 等待上方的操作紀錄與狀態載入，避免開始移動焦點才插入整段清單。
+    await expect(local.getByRole('listitem').first()).toContainText(trackingId)
+    await expect(page.getByRole('button', { name: '重新整理' })).toBeEnabled()
     await page.getByRole('button', { name: '檢查到期' }).focus()
     await tabTo(page, shortcuts.getByRole('link', { name }))
     await page.keyboard.press('Enter')

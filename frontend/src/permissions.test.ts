@@ -9,7 +9,7 @@ function snapshot(item: typeof cases[number]) {
   const rules = item.rules.map(([username, topic, permission]) => ({ username: username!, topic: topic!, permission: permission!, provisioned: false }))
   const users = fresh([{ username: 'lab-user', role: 'user', provisioned: false, version: 'a' },
     { username: 'lab-admin', role: 'admin', provisioned: false, version: 'b' }])
-  return { users, observedAt: users.lastSuccessAt!, upstreamVersion: fresh('2.39.0'), access: fresh({ rules, defaultAccess: 'deny-all' }) }
+  return { users, observedAt: users.lastSuccessAt!, upstreamVersion: fresh('2.41.0'), access: fresh({ rules, defaultAccess: 'deny-all' }) }
 }
 
 test.each(cases)('$topic 符合隔離讀寫結果，順序不影響判斷', item => {
@@ -112,7 +112,7 @@ test('結果未變仍分辨來源改變、萬用覆蓋與受保護情況', () =>
 /** 一般帳號 a 到 e 與管理員 root 的觀測，規則以「帳號 主題 權限」表示。 */
 function observed(...rules: string[]) {
   const users = fresh([...'abcde'].map((username) => ({ username, role: 'user', provisioned: false, version: username })).concat({ username: 'root', role: 'admin', provisioned: false, version: 'r' }))
-  return { users, observedAt: users.lastSuccessAt!, upstreamVersion: fresh('2.39.0'), access: fresh({ defaultAccess: 'read-write', rules: rules.map((rule) => {
+  return { users, observedAt: users.lastSuccessAt!, upstreamVersion: fresh('2.41.0'), access: fresh({ defaultAccess: 'read-write', rules: rules.map((rule) => {
     const [username, topic, permission] = rule.split(' ') as [string, string, string]
     return { username, topic, permission, provisioned: false }
   }) }) }

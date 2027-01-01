@@ -21,7 +21,7 @@ sudo chmod 700 /srv/cueechoes/{data,keys,secrets}
 
 | 資料夾 | 內容 |
 |---|---|
-| `data` | 管理員帳號、操作紀錄、主題目錄與 Token 備註。請放在本機磁碟，不要使用 NFS 或 SMB |
+| `data` | 管理員帳號、操作紀錄、主題目錄、Token 備註與加密的測試收發憑證。請放在本機磁碟，不要使用 NFS 或 SMB |
 | `keys` | Data Protection 金鑰、自簽憑證與私鑰 |
 | `secrets` | ntfy Token 等秘密，容器只能讀取 |
 
@@ -119,10 +119,15 @@ ntfy token add --label=cueechoes cueadmin
 | 目的 | 環境變數 |
 |---|---|
 | 開放修改 ntfy | `Writes__CreateUser=true` 等，見[開放修改功能](../README.md#開放修改功能) |
+| 停用模板草稿編輯 | `NotificationTemplates__Enabled=false`，草稿仍可查看與匯出，見[安裝通知模板](../README.md#安裝通知模板) |
 | 暫停 ntfy 寫入與測試通知 | `Writes__ReadOnly=true`，本機資料仍可修改 |
 | 限制或加入來源 | `CUEECHOES_ALLOWED_SOURCES`，見[直接 HTTPS](../README.md#直接-https) |
 | 使用自己的憑證 | `CUEECHOES_TLS_CERTIFICATE` 與 `CUEECHOES_TLS_KEY`，見[直接 HTTPS](../README.md#直接-https) |
 | 由其他主機的 Nginx 轉送 | `CUEECHOES_TRUSTED_PROXY`，見[其他主機的 Nginx](../README.md#其他主機的-nginx) |
+
+測試通知預設關閉。用精靈時在 Stack 設定 `Writes__ReadOnly=false`、`Writes__SendTest=true`、`Writes__CreateToken=true`；新建帳號才開 `Writes__CreateUser=true`，補權限才開 `Writes__SetAccess=true`。按 **Update the stack** 後到「測試通知」確認差異，逐主題驗證後啟用。既有檔案模式可繼續使用，參閱[開放修改功能](../README.md#開放修改功能)。
+
+模板測試另需 `TestNotifications__AllowTemplates=true`，自訂通知另需 `TestNotifications__AllowCustom=true`。「通知範例」不需要任何開關。正式服務使用自己的唯寫 Token 直接向 ntfy 發送，見[接上正式服務](../README.md#接上正式服務)。
 
 其他應用程式設定見 [`.env.example`](../.env.example)。略過 `COMPOSE_FILE` 和 `PROXY_NETWORK`。一般部署的 `secrets/cueechoes/` 對應 `/srv/cueechoes/secrets/`；`docker compose exec -T cueechoes` 改用 `docker exec cueechoes-cueechoes-1`。
 
@@ -134,6 +139,8 @@ ntfy token add --label=cueechoes cueadmin
 一般部署的 `data.sh` 與 `recover-admin.sh` 不適用於這裡，請使用以下指令。整個區塊一次貼上，任何一步失敗都會停止。
 
 ### 備份
+
+`data` 與 `keys` 合併可還原測試憑證，須限權並分離保管。還原先保持唯讀，核對 ntfy 位址、帳號、權限、Token 遮罩與效期；上游已撤銷的 Token 不會恢復。遺失金鑰時保留紀錄並重新綁定。若需切回檔案，先核對檔案有效再明確切換。
 
 ```bash
 app=cueechoes-cueechoes-1

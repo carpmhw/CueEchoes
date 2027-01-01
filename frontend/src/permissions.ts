@@ -1,3 +1,4 @@
+import { manualVersion } from './manuals'
 import { permissions, type AccessRule, type Snapshot } from './ntfy'
 
 /** 呼叫端只從已知主題列選取。設定檔維護的精確規則不能以模擬替換或移除。 */
@@ -79,7 +80,7 @@ export function unavailable(data: Snapshot) {
     if (!item || item.state !== 'ok' || !item.lastValue || !data.observedAt || item.lastSuccessAt !== data.observedAt)
       return `${name}無法確認：${item?.reason || '缺少本次觀測資料'}`
   }
-  if (data.upstreamVersion.lastValue !== '2.39.0') return '尚未驗證此版本的規則順序'
+  if (data.upstreamVersion.lastValue !== manualVersion) return '尚未驗證此版本的規則順序'
   if (!Object.hasOwn(permissions, data.access.lastValue!.defaultAccess)) return '缺少可辨識的預設權限'
   return ''
 }

@@ -5,14 +5,15 @@ interface SessionState {
   authenticated: boolean
   antiforgeryToken: string
   setupRequired: boolean
+  templatesEnabled: boolean
 }
 
 /**
  * 目前的登入狀態。expired 用來區分被動結束與主動登出。
- * setupRequired 代表還沒有管理員；setupCompleted 代表等待設定時發現已由別處完成，登入頁據此說明。
+ * templatesEnabled 決定是否顯示通知模板的入口。setupRequired 代表還沒有管理員；setupCompleted 代表等待設定時發現已由別處完成，登入頁據此說明。
  */
 export const session = reactive({
-  loaded: false, authenticated: false, expired: false, passwordChanged: false, setupRequired: false, setupCompleted: false,
+  loaded: false, authenticated: false, expired: false, passwordChanged: false, setupRequired: false, setupCompleted: false, templatesEnabled: false,
 })
 
 // 只留在記憶體，不寫入瀏覽器儲存空間。
@@ -24,7 +25,7 @@ export async function refreshSession() {
   const state = await send<SessionState>('GET', '/api/session', '')
   antiforgeryToken = state.antiforgeryToken
   if (session.setupRequired && !state.setupRequired) session.setupCompleted = !state.authenticated
-  Object.assign(session, { loaded: true, authenticated: state.authenticated, setupRequired: state.setupRequired })
+  Object.assign(session, { loaded: true, authenticated: state.authenticated, setupRequired: state.setupRequired, templatesEnabled: state.templatesEnabled })
 }
 
 /** 以設定碼建立管理員並直接登入。別處已經完成時不算失敗，由更新後的狀態帶到登入頁。 */

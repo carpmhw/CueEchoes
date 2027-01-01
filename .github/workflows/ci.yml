@@ -26,6 +26,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      - name: 通知範例
+        run: node examples/notifications/check.ts
       - name: 前端
         working-directory: frontend
         run: |

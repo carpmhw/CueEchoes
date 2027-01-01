@@ -21,7 +21,7 @@ export const users = [
 export async function startFakeNtfy() {
   const ntfy = {
     healthy: true,
-    version: '2.39.0',
+    version: '2.41.0',
     /** 中斷所有連線，後台看起來就是連不上。 */
     offline: false,
     users: users as unknown,
@@ -36,7 +36,7 @@ export async function startFakeNtfy() {
     requests: [] as { path: string; authorization?: string; userAgent?: string }[],
     /** 還原成正常狀態，供下一項測試使用。 */
     reset() {
-      Object.assign(ntfy, { healthy: true, version: '2.39.0', offline: false, silent: false, delivering: true, users, tokens: [], writes: [], requests: [] })
+      Object.assign(ntfy, { healthy: true, version: '2.41.0', offline: false, silent: false, delivering: true, users, tokens: [], writes: [], requests: [] })
     },
     /** 結束監聽；後台會保留連線，因此主動切斷。 */
     stop: () => new Promise<void>((resolve) => {
@@ -48,18 +48,18 @@ export async function startFakeNtfy() {
 
   /** 接受一則訊息，並推送給該主題的所有訂閱者。 */
   function publish(message: { topic: string; message: string }) {
-    const event = { id: 'x', time: 1, event: 'message', ...message }
+    const event = { id: crypto.randomUUID(), time: 1, event: 'message', ...message }
     for (const { topic, stream } of subscribers) if (ntfy.delivering && topic === message.topic) stream.write(`${JSON.stringify(event)}\n`)
     return event
   }
 
   /** 建立時回傳明文，撤銷時依明文刪除。 */
-  function applyToken(call: string, { token, label, expires }: Token) {
+  function applyToken(call: string, { username, token, label, expires }: Token) {
     if (call.startsWith('DELETE')) {
       ntfy.tokens = ntfy.tokens.filter((item) => item.token !== token)
       return { success: true }
     }
-    const created = { username: 'ups', token: `tk_${randomBytes(15).toString('hex').slice(0, 29)}`, label, expires, last_access: Math.floor(Date.now() / 1000) }
+    const created = { username, token: `tk_${randomBytes(15).toString('hex').slice(0, 29)}`, label, expires, last_access: Math.floor(Date.now() / 1000) }
     ntfy.tokens = [...ntfy.tokens, created]
     return created
   }
@@ -81,7 +81,9 @@ export async function startFakeNtfy() {
       ntfy.writes.push(call)
       if (ntfy.silent) return
       const body = JSON.parse(Buffer.concat(await request.toArray()).toString())
-      const reply = request.url === '/' ? publish(body) : request.url === '/v1/users/tokens' ? applyToken(call, body) : apply(call, body)
+      const reply = ['grafana', 'ce-proxmox'].includes(request.headers['x-template'] as string)
+        ? publish({ topic: request.url!.slice(1), message: 'CE_TEMPLATE_OUTPUT' })
+        : request.url === '/' ? publish(body) : request.url === '/v1/users/tokens' ? applyToken(call, body) : apply(call, body)
       response.writeHead(200, { 'Content-Type': 'application/json' })
       return void response.end(JSON.stringify(reply ?? { success: true }))
     }
@@ -94,9 +96,11 @@ export async function startFakeNtfy() {
     }
     const manager = request.headers.authorization === `Bearer ${process.env.E2E_TOKEN}`
     const content: Record<string, unknown> = {
-      '/v1/account': manager ? { username: 'boss', role: 'admin' } : { username: 'cueechoes-test', role: 'user' },
+      '/v1/account': manager ? { username: 'boss', role: 'admin' } : {
+        username: ntfy.tokens.find(t => `Bearer ${t.token}` === request.headers.authorization)?.username ?? 'cueechoes-test', role: 'user',
+      },
       '/v1/health': { healthy: ntfy.healthy },
-      '/v1/version': { version: ntfy.version, commit: '052c966', date: '' },
+      '/v1/version': { version: ntfy.version, commit: '87a5e53', date: '' },
       '/v1/users': ntfy.users,
     }
     const owner = /^\/v1\/users\/tokens\?username=(.+)$/.exec(request.url!)?.[1]

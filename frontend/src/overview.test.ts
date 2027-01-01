@@ -1,6 +1,6 @@
 import type { VueWrapper } from '@vue/test-utils'
 import { beforeEach, expect, test } from 'vitest'
-import manifest from '../../backend/CueEchoes.Api/Ntfy/capabilities/ntfy-v2.39.0.json'
+import manifest from '../../backend/CueEchoes.Api/Ntfy/capabilities/ntfy-v2.41.0.json'
 import { manuals, manualVersion } from './manuals'
 import type { Reading } from './ntfy'
 import { fresh, topicNote, useFakeServer, writes } from './testing/fakeServer'

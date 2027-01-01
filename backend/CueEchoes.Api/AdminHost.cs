@@ -7,6 +7,7 @@ using CueEchoes.Api.Audit;
 using CueEchoes.Api.Identity;
 using CueEchoes.Api.Monitoring;
 using CueEchoes.Api.Ntfy;
+using CueEchoes.Api.Templates;
 using CueEchoes.Api.Topics;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -85,6 +86,9 @@ public static class AdminHost
         services.AddSingleton<AuditLog>();
         services.AddSingleton<ChangeService>();
         services.AddSingleton<TestNotificationService>();
+        services.AddSingleton<NotificationSources>();
+        services.AddSingleton<NotificationSetup>();
+        services.AddScoped<TemplateDrafts>();
         services.AddSingleton<RequestMetrics>();
         services.AddSingleton<MetricsServer>();
         services.AddHostedService(provider => provider.GetRequiredService<MetricsServer>());
@@ -169,6 +173,7 @@ public static class AdminHost
         app.MapChangeEndpoints();
         app.MapTokenEndpoints();
         app.MapTestNotificationEndpoints();
+        app.MapTemplateEndpoints();
         app.MapAuditEndpoints();
         app.MapTopicEndpoints();
         app.MapFallback("/api/{**path}", () => Results.NotFound());

@@ -44,7 +44,7 @@ public sealed class OverviewTests : IAsyncLifetime
         var status = await GetAsync("/api/status");
 
         Assert.True((bool)status["manageable"]!);
-        Assert.Equal("2.39.0", (string?)status["version"]!["lastValue"]);
+        Assert.Equal("2.41.0", (string?)status["version"]!["lastValue"]);
         Assert.All(["health", "version", "users", "rules"], name => Assert.Equal("ok", (string?)status[name]!["state"]));
         // 匿名權限不是帳號，不計入帳號數，但它的規則仍要列出。
         Assert.Equal(2, (int)status["users"]!["lastValue"]!);

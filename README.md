@@ -5,7 +5,7 @@
 # CueEchoes
 
 [![CI](https://github.com/carpmhw/CueEchoes/actions/workflows/ci.yml/badge.svg?event=pull_request)](https://github.com/carpmhw/CueEchoes/actions/workflows/ci.yml)
-[![ntfy v2.39.0](https://img.shields.io/badge/ntfy-v2.39.0-317f6f?style=flat&logo=ntfy&logoColor=white)](#版本)
+[![ntfy v2.41.0](https://img.shields.io/badge/ntfy-v2.41.0-317f6f?style=flat&logo=ntfy&logoColor=white)](#版本)
 [![.NET 10](https://img.shields.io/badge/.NET-10-512bd4?style=flat&logo=dotnet&logoColor=white)](#版本)
 [![Vue 3](https://img.shields.io/badge/Vue-3-4fc08d?style=flat&logo=vuedotjs&logoColor=white)](#架構)
 [![License Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue?style=flat)](LICENSE)
@@ -31,18 +31,22 @@ CueEchoes 是自架 [ntfy](https://ntfy.sh) 的管理後台，供一位管理員
 
 ## 功能
 
-ntfy 寫入與測試通知預設關閉，需[逐項開放](deploy/README.md#開放修改功能)。ntfy 離線時仍可登入、修改後台密碼、管理主題目錄及查看操作紀錄。可另啟用[內網監控](deploy/README.md#監控)，禁止對外發布或代理監控埠。
+ntfy 寫入與測試通知預設關閉，需[逐項開放](deploy/README.md#開放修改功能)。ntfy 離線時仍可登入、修改後台密碼、管理主題目錄、編輯模板草稿及查看操作紀錄。可另啟用[內網監控](deploy/README.md#監控)，禁止對外發布或代理監控埠。
 
 | 頁面 | 用途 |
 |---|---|
 | 總覽 | 查看待核對事件、近 24 小時失敗數、主題數、最近操作、版本、憑證與功能限制。按「檢查到期」才查詢 30 天內到期的 Token |
 | 帳號 | 建立或刪除一般帳號、重設密碼、設定或移除單一主題規則、管理服務 Token。新增規則時可選入已登錄的主題 |
+| 通知模板 | 離線編輯 ntfy 訊息模板的草稿，檢查 YAML、預覽、比對與回復修訂，匯入匯出 `.yml`。由管理員安裝到 ntfy 後再試送 |
+| 通知範例 | 查看 Proxmox VE、Grafana、Synology、UPS、GitHub 與 Alertmanager 的合成事件、必要欄位、預期結果與服務設定，可帶到模板編輯或測試通知 |
 | 權限檢查 | 依帳號（含匿名）查主題，或用 `/permissions?topic=nas` 反查帳號。可模擬一條精確規則的變更，不會儲存或試發 |
 | 主題與規則 | 登錄用途、服務、環境、標籤與預期收發帳號，核對登錄與同名精確規則的差異 |
 | Token | 查詢一般帳號的 Token，篩選 7、14、30 天內到期的項目，例如 `/tokens?days=30`。部分查詢失敗時只統計成功的帳號 |
-| 測試通知 | 向指定主題發送固定訊息，確認測試接收端是否收到 |
+| 測試通知 | [設定收發帳號](deploy/README.md#開放修改功能)、核對權限與換發專用憑證，向允許主題發送基本、自訂或命名模板通知並確認收件 |
 | 操作紀錄 | 依台北日期、帳號、主題、動作、結果或追蹤碼查詢、核對及匯出 |
 | 設定 | 查看最近成功登入時間、更換管理員密碼。改密後所有裝置須重新登入 |
+
+模板測試開放後，在「測試通知」選擇內建模板，或從「自訂模板設定」登錄已安裝的名稱。請只使用合成 JSON。載入、編輯、重設與預覽不連線到 ntfy。已核對的 v2.41.0 固定範例會顯示本機預估，其他輸入只顯示摘要。確認發送會通知訂閱者；同名檔案可能改寫輸出，請以 ntfy 實際結果為準。收件以主題和訊息 ID 核對，手機仍需人工確認。
 
 按 `Ctrl+K`（macOS：`⌘K`）搜尋頁面、帳號與登錄主題。清單條件保留至登出、工作階段失效或重新載入。
 
@@ -51,6 +55,36 @@ ntfy 寫入與測試通知預設關閉，需[逐項開放](deploy/README.md#開�
 目錄只記錄用途，無法列出所有使用中的主題。預期帳號不代表實際訂閱或授權。缺少精確規則時，萬用規則、所有人的規則或預設權限仍可能生效。請查看「現況判斷依據」與觀測時間；資料不完整或無法判定時顯示「未知」。
 
 登錄主題時，補充資料預設收合，展開後可選入對該主題有專屬規則的帳號：能發布的列在預期發送，能讀取的列在預期訂閱。選入只代填表單，登錄不會改動權限，之後規則變動也不會改動登錄。
+
+在「測試通知」選擇自動建立或使用兩個現有一般帳號。先預覽帳號、精確權限與專用 Token 的變更，確認後再逐一發送驗證通知。所有主題驗證成功才可啟用；手機是否顯示仍需人工確認。既有檔案設定會沿用到明確切換為止。
+
+若操作中斷，重新開啟「測試通知」查看進度，依追蹤碼到「操作紀錄」核對。取消只放棄候選設定。已建立的帳號、規則與 Token 仍留在 ntfy；請比對帳號、時間、用途和遮罩，確定沒有其他服務使用後再個別撤銷。
+
+基本測試依測試碼核對收件。開放自訂通知後，可先預覽純文字，再確認發送；訂閱者可能收到通知，請勿填入機密。後台以 ntfy 訊息識別碼核對自訂收件，手機需另外確認。斷線時請先查「操作紀錄」，避免重送。基本與自訂分別用 `message.publish`、`message.publish.custom` 篩選，追蹤碼可查結果，稽核不保存通知內容。實際發送與候選驗證合計每位管理員 60 秒最多 5 次，預覽不計次。
+
+### 通知模板
+
+草稿只存在後台 SQLite 與備份，不會改變 ntfy。每次儲存都建立新修訂，回復也會建立新修訂並保留歷史。兩個視窗同時編輯時，較舊的一方不會覆寫，輸入仍留在畫面上。請勿在模板或說明填入憑證。
+
+| 項目 | 支援範圍 |
+|---|---|
+| 檔案 | 單份 UTF-8 YAML，最多 32 KiB。只收 `title`、`message`、`priority` 的字串，至少要有標題或本文。未加引號的整數優先度 1–5 會補上引號；標籤、錨點、別名、重複鍵與多文件都會拒絕 |
+| 本機預覽 | 純文字、`{{ .a.b }}`，以及 `if`／`else if`／`else`／`end` 搭配 `eq .a "文字"`。上限為 512 個節點、16 層條件、輸出 32 KiB、100 毫秒 |
+| 其他 Go／Sprig 語法 | 可原樣儲存與匯出，顯示「本機無法完整預覽」 |
+
+範例 JSON 只用於當次預覽，不會儲存，離頁後清除。預覽不連線到 ntfy，輸出一律是純文字。
+
+匯出後由管理員[安裝到 ntfy](deploy/README.md#安裝通知模板)，再記錄已安裝的修訂並試送。「最近一次實測成功」只屬於當時記錄的修訂；改過草稿、重新記錄安裝或解除對應後會回到「尚未驗證」，舊結果留在版本紀錄。權限、限流或連線問題不會改變實測結果。後台讀不到 ntfy 的檔案，不能保證內容相同。封存不會刪除 ntfy 的檔案，也不會停用使用中的服務。
+
+`github`、`grafana`、`alertmanager` 參考模板取自 [ntfy v2.41.0](https://github.com/binwiederhier/ntfy/tree/v2.41.0/server/templates)（Apache-2.0），`ce-proxmox` 是專案範例，需由發送端提供 `title`、`message` 與 `severity`。
+
+### 通知範例
+
+載入、下載與複製都不會發送通知，也不會呼叫後台。「到通知模板編輯」會開啟尚未儲存的草稿；「到測試通知試送」只帶入資料，仍要選主題、預覽並確認。
+
+每個來源都附一筆反例。資料缺少必要欄位、`alerts` 是空的或事件不支援時，會在送出前標示「與範例不相容」。JSON 寫錯時則指出行列。這些是範例的規則，不代表 ntfy 也會拒絕。
+
+有效範例都在隔離的 ntfy v2.41.0 以專用唯寫 Token 直送並確認收件，**沒有接過真實的 PVE、NAS、UPS 或其他服務**。各來源的設定與驗證層級見[範例說明](examples/notifications/README.md)，接上正式服務見[部署手冊](deploy/README.md#接上正式服務)。
 
 ### Token 換發
 
@@ -109,6 +143,7 @@ Ntfy__Url=http://127.0.0.1:5183 dotnet run --project backend/CueEchoes.Api --url
 ## 測試
 
 ```bash
+node examples/notifications/check.ts  # 離線檢查通知範例
 dotnet test backend/CueEchoes.Api.Tests
 npm --prefix frontend test
 npm --prefix frontend run build
@@ -132,17 +167,17 @@ bash scripts/verify-lab.sh  # 需 Docker，另跑契約、部署與瀏覽器測�
 
 | 元件 | 測試過的版本 |
 |---|---|
-| ntfy | v2.39.0 |
+| ntfy | v2.41.0 |
 | .NET / ASP.NET Core | 10.0 |
 | Node.js | 24（開發、建置與測試） |
 | Nginx | 1.30.9 |
 | Docker Engine / Compose | 29.10.2 / 5.8.1 |
-| Chromium | 160（Playwright 1.66.0） |
+| Chromium | 161（Playwright 1.66.1） |
 | Grafana Alloy / Prometheus | v1.23.0 / v3.17.0（選配） |
 
 ## 已知限制
 
-- ntfy 版本未通過驗證時，停用上游修改。升級前請先用 `tests/contract` 驗證。
+- ntfy 版本未通過驗證時，停用上游修改。請依[升級 ntfy](deploy/README.md#升級-ntfy) 使用測試過的版本；其他版本須先用 `tests/contract` 驗證。
 - 後台無法變更角色、修改 ntfy 管理員或延長既有 Token 效期。設定檔管理的項目、所有人的規則與萬用規則只能查看。
 - 工作階段與登入限流只存在記憶體，重啟後須重新登入。忘記密碼須停機備份並離線復原（[Compose](deploy/README.md#忘記管理員密碼)／[Portainer](deploy/portainer/README.md#忘記管理員密碼)）。
 - 直接 HTTPS 僅支援 IPv4 與非 rootless Docker。測試環境為 x86-64 Linux 與 Chromium。
