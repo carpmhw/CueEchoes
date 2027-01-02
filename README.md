@@ -14,7 +14,7 @@
 
 </div>
 
-CueEchoes 是自架 [ntfy](https://ntfy.sh) 的管理後台，供一位管理員在內網或 VPN 管理單一實例。各服務直接向 ntfy 發送通知，後台停機或升級不影響收發。
+CueEchoes 是自架 [ntfy](https://ntfy.sh) 的管理後台，供一位管理員在內網或 VPN 管理單一實例。各服務直接向 ntfy 發送通知，後台停機或升級不影響收發；只有選配的 [Cloudflare Webhook 轉送](#cloudflare-webhook-轉送)依賴後台。
 
 ## 部署
 
@@ -38,11 +38,12 @@ ntfy 寫入與測試通知預設關閉，需[逐項開放](deploy/README.md#開�
 | 總覽 | 查看待核對事件、近 24 小時失敗數、主題數、最近操作、版本、憑證與功能限制。按「檢查到期」才查詢 30 天內到期的 Token |
 | 帳號 | 建立或刪除一般帳號、重設密碼、設定或移除單一主題規則、管理服務 Token。新增規則時可選入已登錄的主題 |
 | 通知模板 | 離線編輯 ntfy 訊息模板的草稿，檢查 YAML、預覽、比對與回復修訂，匯入匯出 `.yml`。由管理員安裝到 ntfy 後再試送 |
-| 通知範例 | 查看 Proxmox VE、Grafana、Synology、UPS、GitHub 與 Alertmanager 的合成事件、必要欄位、預期結果與服務設定，可帶到模板編輯或測試通知 |
+| 通知範例 | 查看 Proxmox VE、Grafana、Synology、UPS、GitHub、Alertmanager 與 Cloudflare 的合成事件、必要欄位、預期結果與服務設定，可帶到模板編輯或測試通知 |
 | 權限檢查 | 依帳號（含匿名）查主題，或用 `/permissions?topic=nas` 反查帳號。可模擬一條精確規則的變更，不會儲存或試發 |
 | 主題與規則 | 登錄用途、服務、環境、標籤與預期收發帳號，核對登錄與同名精確規則的差異 |
 | Token | 查詢一般帳號的 Token，篩選 7、14、30 天內到期的項目，例如 `/tokens?days=30`。部分查詢失敗時只統計成功的帳號 |
 | 測試通知 | [設定收發帳號](deploy/README.md#開放修改功能)、核對權限與換發專用憑證，向允許主題發送基本、自訂或命名模板通知並確認收件 |
+| Webhook 轉送 | 查看 Cloudflare 轉送的部署狀態、拒絕次數與投遞紀錄，暫停或恢復轉送。[預設關閉](deploy/cloudflare-relay.md) |
 | 操作紀錄 | 依台北日期、帳號、主題、動作、結果或追蹤碼查詢、核對及匯出 |
 | 設定 | 查看最近成功登入時間、更換管理員密碼。改密後所有裝置須重新登入 |
 
@@ -76,7 +77,7 @@ ntfy 寫入與測試通知預設關閉，需[逐項開放](deploy/README.md#開�
 
 匯出後由管理員[安裝到 ntfy](deploy/README.md#安裝通知模板)，再記錄已安裝的修訂並試送。「最近一次實測成功」只屬於當時記錄的修訂；改過草稿、重新記錄安裝或解除對應後會回到「尚未驗證」，舊結果留在版本紀錄。權限、限流或連線問題不會改變實測結果。後台讀不到 ntfy 的檔案，不能保證內容相同。封存不會刪除 ntfy 的檔案，也不會停用使用中的服務。
 
-`github`、`grafana`、`alertmanager` 參考模板取自 [ntfy v2.41.0](https://github.com/binwiederhier/ntfy/tree/v2.41.0/server/templates)（Apache-2.0），`ce-proxmox` 是專案範例，需由發送端提供 `title`、`message` 與 `severity`。
+`github`、`grafana`、`alertmanager` 參考模板取自 [ntfy v2.41.0](https://github.com/binwiederhier/ntfy/tree/v2.41.0/server/templates)（Apache-2.0），`ce-proxmox` 與 `ce-cloudflare` 是專案範例：前者需由發送端提供 `title`、`message` 與 `severity`，後者使用 `text` 與選填的 `policy_name`，含有本機無法預覽的 `with`。
 
 ### 通知範例
 
@@ -84,7 +85,24 @@ ntfy 寫入與測試通知預設關閉，需[逐項開放](deploy/README.md#開�
 
 每個來源都附一筆反例。資料缺少必要欄位、`alerts` 是空的或事件不支援時，會在送出前標示「與範例不相容」。JSON 寫錯時則指出行列。這些是範例的規則，不代表 ntfy 也會拒絕。
 
-有效範例都在隔離的 ntfy v2.41.0 以專用唯寫 Token 直送並確認收件，**沒有接過真實的 PVE、NAS、UPS 或其他服務**。各來源的設定與驗證層級見[範例說明](examples/notifications/README.md)，接上正式服務見[部署手冊](deploy/README.md#接上正式服務)。
+有效範例都在隔離的 ntfy v2.41.0 以專用唯寫 Token 直送並確認收件，**沒有接過真實的 PVE、NAS、UPS、Cloudflare 或其他服務**。各來源的設定與驗證層級見[範例說明](examples/notifications/README.md)，接上正式服務見[部署手冊](deploy/README.md#接上正式服務)。
+
+### Cloudflare Webhook 轉送
+
+Cloudflare Notifications 不能加上 `Authorization` 標頭，因此由後台代為驗證與發送。選配功能，預設不監聽，也不需要額外的憑證。
+
+- 使用獨立的埠（8081），只接受 `POST /v1/webhooks/cloudflare`，以 `cf-webhook-auth` 驗證。管理頁面與 API 不會出現在這個埠。
+- 只送到部署指定的一個主題，使用專用的唯寫 Token。事件不能改變主題、優先度、網址或附件。
+- 首次啟用、還原備份或以唯讀方式啟動後都是暫停，要手動恢復。
+- 每個事件只送一次，不排隊也不重送。**後台、Tunnel 或 ntfy 停機時通知會中斷，不會補送，請保留電子郵件通知。**
+- 紀錄不含通知內容。「已接受」只代表 ntfy 收下，手機需另外確認。
+
+| 來源 | 後台停機時 | 結果在哪裡看 |
+|---|---|---|
+| 直接向 ntfy 發送的服務 | 不受影響 | 各服務與 ntfy |
+| 經由轉送的 Cloudflare | 中斷，不會補送 | 「Webhook 轉送」的追蹤碼與 ntfy 訊息 ID |
+
+轉送以隔離的 ntfy v2.41.0 和模擬事件測試，**沒有收過真實的 Cloudflare 事件**。準備、上線、排查與回復見[上線手冊](deploy/cloudflare-relay.md)。
 
 ### Token 換發
 
@@ -113,6 +131,8 @@ flowchart LR
     後台 --- 資料[(SQLite)]
     後台 --- 金鑰[(Data Protection 金鑰)]
     服務[各服務] -->|各自的 Token| ntfy
+    Cloudflare -.->|選配，Tunnel| 轉送[後台的 8081 埠]
+    轉送 -.->|專用唯寫 Token| ntfy
     ntfy --> 手機
 ```
 

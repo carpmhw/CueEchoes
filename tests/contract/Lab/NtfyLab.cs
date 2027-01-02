@@ -106,6 +106,15 @@ public sealed class NtfyLab : LabBase
     public Task<string> RunCliAsync(params string[] arguments) =>
         ComposeAsync(["exec", "-T", "-e", "NTFY_PASSWORD", "ntfy", "ntfy", .. arguments]);
 
+    /// <summary>停止 ntfy 但保留資料。要再啟動時，建立實例必須指定位址，否則隨機埠會改變。</summary>
+    public Task StopNtfyAsync() => ComposeAsync("stop", "--timeout", "5", "ntfy");
+
+    /// <summary>再次啟動並等到健康檢查通過。</summary>
+    public Task StartNtfyAsync() => ComposeAsync("up", "-d", "--wait", "--wait-timeout", "60");
+
+    /// <summary>以新的容器取代目前的 ntfy，資料與網路不變，等同單獨更新 ntfy 的 Stack。</summary>
+    public Task RecreateNtfyAsync() => ComposeAsync("up", "-d", "--force-recreate", "--wait", "--wait-timeout", "60");
+
     /// <summary>從 ntfy 容器連到其他容器，傳回錯誤輸出。用來確認同一個網路的其他服務碰不到後台。</summary>
     public async Task<string> TryFetchAsync(string url, params string[] headers) =>
         (await Assert.ThrowsAsync<InvalidOperationException>(() => ComposeAsync(

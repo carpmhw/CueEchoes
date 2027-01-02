@@ -36,7 +36,7 @@ const published = (calls: string[]) => calls.filter((call) => /^(POST|PUT|DELETE
 
 describe('相容性規則', () => {
   test('每個來源至少兩筆有效狀態與一筆反例，標示與檢查結果一致', () => {
-    expect(Object.keys(sources).sort()).toEqual(['Alertmanager', 'GitHub', 'Grafana', 'Proxmox', 'Synology', 'UPS'])
+    expect(Object.keys(sources).sort()).toEqual(['Alertmanager', 'Cloudflare', 'GitHub', 'Grafana', 'Proxmox', 'Synology', 'UPS'])
     for (const source of Object.keys(sources)) {
       const items = examples.filter((item) => item.source === source)
       const reasons = items.map((item) => findIncompatibility((item.template ?? 'root') as ExampleFormat, item.payload))
@@ -65,6 +65,8 @@ describe('相容性規則', () => {
     ['留言事件', 'github', () => ({ ...payload('github-opened'), comment: { id: 1 } }), 'unsupported-demo-event'],
     ['issue 缺少網址', 'github', () => { const data = payload('github-opened'); delete data.issue.html_url; return data }, 'missing-issue.html_url'],
     ['原型上的名稱', 'github', () => ({ action: 'constructor', issue: { number: 1, title: 'a', html_url: 'b', user: {} }, repository: {} }), 'missing-issue.user.html_url'],
+    ['沒有政策名稱', 'ce-cloudflare', () => ({ text: 'Hello World!' }), null],
+    ['空白的內容', 'ce-cloudflare', () => ({ text: ' ', policy_name: 'Tunnel Health' }), 'missing-text'],
     ['不是物件', 'grafana', () => [], 'missing-status'],
     ['是 null', 'root', () => null, 'missing-topic'],
   ])('%s（%s）', (_, format, data, reason) => expect(findIncompatibility(format, data())).toBe(reason))
@@ -141,6 +143,24 @@ describe('範例頁', () => {
     expect(server.changes).toEqual([])
     expect(server.calls.filter((call) => !call.startsWith('GET '))).toEqual([])
     vi.unstubAllGlobals()
+  })
+
+  test('Cloudflare 範例分開說明收件網址與模板測試，並提醒停機會中斷', async () => {
+    const server = openTests()
+    const { app } = await open('/examples')
+    await press(app, '載入 Cloudflare：告警（含政策名稱）')
+    const shown = text(app)
+    for (const part of ['cf-webhook-auth', '不會補送', '電子郵件', 'Relay__Cloudflare__Template', '優先度 3，由模板固定', '真實來源：未驗證']) expect(shown).toContain(part)
+    // 收件網址屬於轉送入口，curl 只用來測試 ntfy 上的模板，兩者的憑證不同。
+    expect(shown).toContain('https://hooks.example.com/v1/webhooks/cloudflare')
+    expect(shown).toContain('curl -H "Authorization: Bearer $NTFY_TOKEN"')
+    expect(shown).not.toContain('severity')
+    expect(links(app)).toContain('/relay')
+
+    await press(app, '載入 Cloudflare：Relay 送到 ntfy 的內容（純文字）')
+    expect(text(app)).toContain('優先度 3，固定值')
+    expect(text(app)).not.toContain('Relay__Cloudflare__Template')
+    expect(server.changes).toEqual([])
   })
 
   test('根路徑範例說明固定優先度，並帶到自訂通知', async () => {

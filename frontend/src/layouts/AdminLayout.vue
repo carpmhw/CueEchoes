@@ -21,7 +21,7 @@ const sections = [
   { label: '', paths: ['/'] },
   { label: '資源', paths: ['/accounts', '/topics', '/tokens', '/templates', '/examples'] },
   { label: '診斷', paths: ['/permissions', '/test'] },
-  { label: '管理', paths: ['/audit', '/settings'] },
+  { label: '管理', paths: ['/relay', '/audit', '/settings'] },
 ].map(({ paths, ...section }) => ({ ...section, pages: paths.map((path) => ({ path, label: router.resolve(path).meta.title! })) }))
 /** 部署停用模板編輯時不列出入口，直接開啟網址仍可查看草稿。只有側欄、選單與搜尋帶上先前的條件；其他連結依自己寫明的條件開啟，不會被暫存的篩選藏起內容。 */
 const groups = computed(() => sections.map((section) => ({ ...section, pages: section.pages.filter(({ path }) => path !== '/templates' || session.templatesEnabled).map((page) => ({ ...page, query: workspace.queries[page.path] })) })))
@@ -119,7 +119,7 @@ async function leave() {
 <template>
   <a href="#content" class="sr-only rounded-md bg-card px-4 py-2 focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-10">跳到主要內容</a>
   <div class="shell" :class="{ collapsed }">
-    <header class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b bg-card px-4 py-3 md:sticky md:top-0 md:h-dvh md:flex-col md:flex-nowrap md:items-stretch md:gap-5 md:scroll-pb-32 md:overflow-y-auto md:border-r md:border-b-0 md:pb-0" :class="collapsed ? 'md:px-2 md:pt-4' : 'md:px-5 md:pt-5'">
+    <header class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b bg-card px-4 py-3 md:sticky md:top-0 md:h-dvh md:flex-col md:flex-nowrap md:items-stretch md:gap-5 md:overflow-y-auto md:border-r md:border-b-0 md:pb-0" :class="collapsed ? 'md:px-2 md:pt-4' : 'md:px-5 md:pt-5'">
       <!-- 放大文字且字型較寬時，名稱會移到圖示下方，不會超出畫面。 -->
       <p class="flex flex-wrap items-center gap-x-2 text-lg font-bold" :class="{ 'md:justify-center': collapsed }">
         <EchoMark class="size-6 text-primary" />
@@ -134,9 +134,9 @@ async function leave() {
         </Button>
         <Button variant="outline" size="sm" class="md:hidden" aria-haspopup="dialog" :aria-expanded="menu" @click="menu = true">選單</Button>
       </div>
-      <NavigationLinks :groups="groups" :compact="collapsed" class="max-md:hidden" />
-      <!-- 導覽放不下時由導覽捲動，收合與登出仍固定在畫面內。 -->
-      <div class="mt-auto grid gap-2 border-t bg-card py-3 max-md:hidden md:sticky md:bottom-0">
+      <!-- 導覽放不下時只捲動導覽，收合與登出留在畫面內，也不會蓋住連結。內距留給焦點外框，捲動區才不會把它裁掉。 -->
+      <NavigationLinks :groups="groups" :compact="collapsed" class="-m-1.5 min-h-24 flex-1 content-start overflow-y-auto overscroll-contain p-1.5 max-md:hidden" />
+      <div class="grid shrink-0 gap-2 border-t bg-card py-3 max-md:hidden">
         <Button variant="outline" size="sm" :class="{ 'px-1 text-xs whitespace-normal': collapsed }" @click="toggleSidebar">{{ collapsed ? '展開導覽' : '收合導覽' }}</Button>
         <Button variant="outline" size="sm" :class="{ 'px-1 text-xs': collapsed }" @click="leave">登出</Button>
       </div>

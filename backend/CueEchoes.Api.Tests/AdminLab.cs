@@ -70,6 +70,9 @@ public sealed class AdminLab : IAsyncDisposable
     public IServiceProvider Services => app!.Services;
     public Action<IServiceCollection>? Configure { get; set; }
 
+    /// <summary>改用真正的 Kestrel 監聽設定指定的位址，用來驗證不同埠之間的隔離。</summary>
+    public bool RealServer { get; init; }
+
     /// <summary>保留資料卷，供升級及離線復原測試使用。</summary>
     public async Task StopAsync()
     {
@@ -99,7 +102,8 @@ public sealed class AdminLab : IAsyncDisposable
             // 設定檔平常只留警告，這裡全部打開才檢查得到詳細層級的外洩。
             "--Logging:LogLevel:Default=Trace", "--Logging:LogLevel:Microsoft.AspNetCore=Trace", "--Logging:LogLevel:Microsoft.EntityFrameworkCore=Trace",
             .. Settings.Select(s => $"--{s.Key}={s.Value}")]);
-        builder.WebHost.UseTestServer();
+        if (!RealServer)
+            builder.WebHost.UseTestServer();
         builder.Services.AddSingleton<TimeProvider>(Time);
         Configure?.Invoke(builder.Services);
         if (Ntfy is not null)

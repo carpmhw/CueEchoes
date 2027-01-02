@@ -45,7 +45,7 @@ public sealed class DeploymentLab : LabBase
     /// <summary>複製交付檔案讓 Compose 自行選檔，不接觸開發者的 .env。</summary>
     private static string CopyExample(string target, string bind, string address)
     {
-        foreach (var file in new[] { "compose.yaml", "compose.https.yaml", "compose.proxy-network.yaml" })
+        foreach (var file in new[] { "compose.yaml", "compose.https.yaml", "compose.proxy-network.yaml", "compose.relay.yaml" })
             File.Copy(Path.Combine(Root, "deploy", file), Path.Combine(target, file));
         var settings = File.ReadAllText(Path.Combine(Root, "deploy", ".env.example"));
         return Replace(Replace(settings, "\nCUEECHOES_BIND=\n", $"\nCUEECHOES_BIND={bind}\n"),
@@ -72,9 +72,9 @@ public sealed class DeploymentLab : LabBase
     /// 解析 Portainer 或直接 HTTPS 的交付檔，傳回可比對的共用設定，每行是一項「路徑=值」。
     /// 只排除允許不同的部分：映像來源、環境變數檔帶入的部署選項，以及掛載來源。
     /// </summary>
-    public static async Task<string[]> SharedConfigAsync(bool portainer, string settings)
+    public static async Task<string[]> SharedConfigAsync(bool portainer, string settings, bool relay = false)
     {
-        var config = await StackConfigAsync(portainer, settings);
+        var config = await StackConfigAsync(portainer, settings, relay);
         config.Remove("volumes");
         var service = config["services"]!["cueechoes"]!.AsObject();
         service.Remove("image");
@@ -82,7 +82,7 @@ public sealed class DeploymentLab : LabBase
         service["volumes"] = new JsonArray([.. service["volumes"]!.AsArray()
             .Select(mount => (JsonNode)$"{mount!["target"]} {(bool?)mount["read_only"] ?? false}").OrderBy(mount => (string?)mount)]);
         var environment = service["environment"]!.AsObject();
-        foreach (var name in environment.Select(pair => pair.Key).Where(name => name.StartsWith("CUEECHOES_") || name is "COMPOSE_FILE" or "NTFY_NETWORK").ToArray())
+        foreach (var name in environment.Select(pair => pair.Key).Where(name => name.StartsWith("CUEECHOES_") || name is "COMPOSE_FILE" or "NTFY_NETWORK" or "HOOKS_NETWORK").ToArray())
             environment.Remove(name);
         return [.. Flatten(config, "")];
 
@@ -95,17 +95,17 @@ public sealed class DeploymentLab : LabBase
     }
 
     /// <summary>以相同的設定值解析其中一種交付檔，不啟動服務。Portainer 會把畫面上的環境變數寫成 stack.env。</summary>
-    public static async Task<JsonObject> StackConfigAsync(bool portainer, string settings)
+    public static async Task<JsonObject> StackConfigAsync(bool portainer, string settings, bool relay = false)
     {
         var target = Directory.CreateTempSubdirectory("cueechoes-stack-");
         try
         {
             if (portainer)
-                CopyStack(target.FullName);
+                CopyStack(target.FullName, relay);
             else
             {
                 CopyExample(target.FullName, "", "");
-                settings = "COMPOSE_FILE=compose.yaml:compose.https.yaml\n" + settings;
+                settings = $"COMPOSE_FILE=compose.yaml:compose.https.yaml{(relay ? ":compose.relay.yaml" : "")}\n" + settings;
             }
             var file = Path.Combine(target.FullName, portainer ? "stack.env" : ".env");
             File.WriteAllText(file, settings);
@@ -119,8 +119,8 @@ public sealed class DeploymentLab : LabBase
     }
 
     /// <summary>檔名與 Portainer 儲存 Web editor 內容時相同。</summary>
-    private static void CopyStack(string target) =>
-        File.Copy(Path.Combine(PortainerGuide.Directory, "compose.yaml"), Path.Combine(target, "docker-compose.yml"));
+    private static void CopyStack(string target, bool relay = false) =>
+        File.Copy(Path.Combine(PortainerGuide.Directory, relay ? "compose.relay.yaml" : "compose.yaml"), Path.Combine(target, "docker-compose.yml"), overwrite: true);
 
     /// <summary>首次安裝讓 Compose 從臨時目錄讀取 .env，其餘案例保留明確選檔以配合備份腳本。</summary>
     private DeploymentLab(NtfyLab ntfy, string image, bool sharedNetwork, bool https, bool fromExample, bool portainer = false)
@@ -234,6 +234,85 @@ public sealed class DeploymentLab : LabBase
         if (portainer)
             Assert.Equal(Path.Combine(StorageDirectory, "data"), (string?)mount["Source"]);
     }
+
+    /// <summary>預建的轉送網路，只有後台與模擬的 Tunnel 加入。模擬 Tunnel 的容器使用同一個名稱。</summary>
+    public string HooksName => $"cueechoes-lab-{RunId}-hooks";
+
+    /// <summary>轉送手冊的指令區塊，只換掉容器、網路與檔案位置。</summary>
+    public string RelayCommand(string heading, int index = 0) => PortainerGuide.Block(heading, index, file: "cloudflare-relay.md")
+        .Replace("cueechoes-cueechoes-1", ContainerName).Replace("cueechoes_hooks", HooksName)
+        .Replace("/srv/cueechoes/secrets", SecretsDirectory).Replace("secrets/cueechoes/", SecretsDirectory + "/");
+
+    /// <summary>依手冊建立網路與兩份憑證，再換成轉送的交付檔，尚未重新部署。傳回 Secret。</summary>
+    public async Task<string> PrepareRelayAsync(string token)
+    {
+        await RunCommandAsync(RelayCommand("3. 建立網路"));
+        var secret = await SaveRelayCredentialsAsync(token);
+        UseRelayFiles(true);
+        await File.AppendAllTextAsync(EnvironmentFile, $"\nHOOKS_NETWORK={HooksName}\n");
+        return secret;
+    }
+
+    /// <summary>依手冊產生新的 Secret 並存入 Token，傳回 Secret。輪替時也使用這個步驟。</summary>
+    public async Task<string> SaveRelayCredentialsAsync(string token)
+    {
+        await RunCommandAsync(RelayCommand("4. 準備憑證", portainer ? 1 : 0), Protect(token) + "\n");
+        return Protect((await RunCommandAsync($"{(portainer ? "sudo " : "")}cat {SecretsDirectory}/relay_cloudflare")).Trim());
+    }
+
+    /// <summary>選用或移除轉送的交付檔，等同修改 COMPOSE_FILE 或取代 Stack 的內容。</summary>
+    public void UseRelayFiles(bool relay)
+    {
+        if (portainer)
+            CopyStack(DeploymentDirectory!, relay);
+        else
+            Variables["COMPOSE_FILE"] = Variables["COMPOSE_FILE"].Replace(":" + RelayFile, "") + (relay ? ":" + RelayFile : "");
+    }
+
+    private static readonly string RelayFile = Path.Combine(Root, "deploy/compose.relay.yaml");
+
+    /// <summary>
+    /// 啟動模擬的 Tunnel：接在轉送網路，只把指定路徑送到 8081，其他路徑回應 404。x-lab-block 模擬在 Cloudflare 被擋下，
+    /// x-lab-port 模擬服務的埠填錯。published 為 false 代表已刪除公開路由。它不能證明真正的 cloudflared 或 Access 的行為。
+    /// </summary>
+    public async Task StartTunnelAsync(bool published = true)
+    {
+        await RunAsync(["rm", "-f", HooksName]);
+        // 啟動前就放好設定。啟動後才重新載入時，最初的請求可能由映像預設的網站回應。
+        var config = """
+            map $http_x_lab_port $origin_port { default 8081; "~^\d+$" $http_x_lab_port; }
+            server {
+                listen 80;
+                resolver 127.0.0.11 valid=1s;
+                location = /v1/webhooks/cloudflare {
+                    if ($http_x_lab_block) { return 403; }
+                    proxy_connect_timeout 3s;
+                    proxy_pass http://cueechoes:$origin_port;
+                }
+                location / { return 404; }
+            }
+            """;
+        await RunAsync(["run", "-d", "--name", HooksName, "--network", HooksName, "-e", $"CONFIG={(published ? config : "server { listen 80; location / { return 404; } }")}", Nginx,
+            "sh", "-c", "printf '%s' \"$CONFIG\" > /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'"]);
+        await RunAsync(["exec", HooksName, "curl", "-sS", "-o", "/dev/null", "--retry", "20", "--retry-delay", "1", "--retry-connrefused", "http://127.0.0.1/"]);
+    }
+
+    /// <summary>經由模擬的 Tunnel 送出事件，傳回狀態碼與內容。Secret 由標準輸入傳入，不出現在程序參數。</summary>
+    public async Task<(int Status, string Body)> PostWebhookAsync(string secret, string text = "Hello World!", params string[] headers)
+    {
+        var output = await RunAsync(["exec", "-i", HooksName, "curl", "-sS", "-m", "15", "-w", "\n%{http_code}", "-H", "@-", "-H", "Content-Type: application/json",
+            .. headers.SelectMany(header => new[] { "-H", header }), "-d", new JsonObject { ["text"] = text }.ToJsonString(), "http://127.0.0.1/v1/webhooks/cloudflare"], $"cf-webhook-auth: {secret}\n");
+        var end = output.LastIndexOf('\n');
+        return (int.Parse(output[(end + 1)..]), output[..end]);
+    }
+
+    /// <summary>從轉送網路直接連到後台的任一埠，傳回狀態碼；連不上時傳回 0。用來確認同一個網路沒有多出其他權限。</summary>
+    public async Task<int> ProbeFromHooksAsync(string url, params string[] options) =>
+        int.Parse((await RunAsync(["exec", HooksName, "sh", "-c", "curl -ksS -m 5 -o /dev/null -w '%{http_code}' \"$@\" 2> /dev/null || true", "probe", .. options, url])).Trim());
+
+    /// <summary>指定的網路目前接著哪些容器。</summary>
+    public async Task<string[]> ReadNetworkAsync(string network) =>
+        [.. (await RunAsync(["network", "inspect", "-f", "{{range .Containers}}{{println .Name}}{{end}}", network])).Split('\n', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal)];
 
     public string SecretsDirectory => portainer ? Path.Combine(StorageDirectory, "secrets") : Path.Combine(directory, "secrets");
 
@@ -426,10 +505,11 @@ public sealed class DeploymentLab : LabBase
         finally
         {
             // 虛擬網路線隨容器一起消失。
-            await RunAsync(["rm", "-f", ProxyName, RemoteName]);
+            await RunAsync(["rm", "-f", ProxyName, RemoteName, HooksName]);
             await ComposeAsync("down", "-v", "--remove-orphans", "--timeout", "5");
             if (sharedNetwork)
                 await RunAsync(["network", "rm", "-f", ProxyName]);
+            await RunAsync(["network", "rm", "-f", HooksName]);
             // 先取回資料夾的擁有權，才能刪除。這時還需要映像，因此排在移除映像之前。
             if (Directory.Exists(StorageDirectory))
                 await RunCommandAsync($"sudo chown -R $(id -u):$(id -g) {StorageDirectory}");
@@ -554,7 +634,7 @@ public sealed class DeploymentLab : LabBase
     {
         using var logs = new MemoryStream();
         var admin = (await ComposeAsync("ps", "-aq", "cueechoes")).Trim();
-        var proxies = await RunAsync(["ps", "-aq", "--filter", $"name=^({ProxyName}|{RemoteName})$"]);
+        var proxies = await RunAsync(["ps", "-aq", "--filter", $"name=^({ProxyName}|{RemoteName}|{HooksName})$"]);
         foreach (var id in proxies.Split('\n', StringSplitOptions.RemoveEmptyEntries).Append(admin).Where(id => id.Length > 0))
             await RunProgramAsync("sh", ["-c", "docker logs \"$1\" 2>&1", "logs", id], Stream.Null, logs);
         return Encoding.UTF8.GetString(logs.ToArray());

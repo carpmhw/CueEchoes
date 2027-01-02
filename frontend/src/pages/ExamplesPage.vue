@@ -23,7 +23,7 @@ async function close() {
 
 <template>
   <h1 tabindex="-1" class="mb-4 text-2xl font-bold">通知範例</h1>
-  <p class="mb-5 max-w-[43rem]">各來源的合成事件，用來核對欄位、模板與預期結果。載入、複製與下載都不會發送通知。正式服務直接向 ntfy 發送，不經過 CueEchoes。</p>
+  <p class="mb-5 max-w-[43rem]">各來源的合成事件，用來核對欄位、模板與預期結果。載入、複製與下載都不會發送通知。正式服務直接向 ntfy 發送，不經過 CueEchoes；只有 Cloudflare 例外，它經由 Webhook 轉送。</p>
   <p v-if="!groups.length" class="text-muted-foreground">目前沒有範例。</p>
   <div class="grid min-w-0 grid-cols-1 items-start gap-6" :class="opened ? '@min-[58rem]:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]' : 'max-w-3xl'">
     <div class="grid min-w-0 grid-cols-1 gap-5">

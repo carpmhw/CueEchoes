@@ -11,6 +11,8 @@
 | [同一台主機的 Nginx](#同一台主機的-nginx) | `compose.yaml` | `127.0.0.1:8088` |
 | [Nginx 也在容器內](#nginx-也在容器內) | `compose.yaml:compose.proxy-network.yaml` | 共用網路，不發布主機埠 |
 
+要接收 Cloudflare 的 Webhook 時，在以上任一種的結尾加上 `:compose.relay.yaml`，先完成 [Cloudflare Webhook 轉送](cloudflare-relay.md)的準備步驟。預設不開啟，也不需要額外的網路與憑證。
+
 ## 安裝
 
 需要以 root 執行的 Docker Engine 28 以上與 Compose 2.33.1 以上。發佈的映像只支援 `linux/amd64`，其他平台請[從原始碼建置](#從原始碼建置)。
@@ -221,7 +223,7 @@ docker compose exec -T cueechoes cat /keys/https/cueechoes.crt > cueechoes.crt
 
 ## 開放修改功能
 
-在 `.env` 逐項開啟 `Writes__*`，例如 `Writes__CreateUser=true`。`Writes__ReadOnly=true` 會暫停 ntfy 寫入與測試通知，本機主題、Token 備註與模板草稿仍可編輯。修改設定後執行 `docker compose up -d --no-build --wait`。
+在 `.env` 逐項開啟 `Writes__*`，例如 `Writes__CreateUser=true`。`Writes__ReadOnly=true` 會暫停 ntfy 寫入、測試通知與 Webhook 轉送（解除後要在「Webhook 轉送」手動恢復），本機主題、Token 備註與模板草稿仍可編輯。修改設定後執行 `docker compose up -d --no-build --wait`。
 
 測試通知預設關閉。可選下列兩種來源，管理 Token 只用來管理資源。
 
@@ -245,7 +247,7 @@ docker compose exec -T cueechoes cat /keys/https/cueechoes.crt > cueechoes.crt
 
 #### 接上正式服務
 
-各服務直接向 ntfy 發送，不使用後台的管理 Token 或測試帳號，後台停機也不影響。欄位與設定見[通知範例](../examples/notifications/README.md)。
+各服務直接向 ntfy 發送，不使用後台的管理 Token 或測試帳號，後台停機也不影響。唯一的例外是 Cloudflare，它不能加上 `Authorization` 標頭，要改用 [Webhook 轉送](cloudflare-relay.md)，後台或 Tunnel 停機時會中斷。欄位與設定見[通知範例](../examples/notifications/README.md)。
 
 1. 在「帳號」為這個服務建立一般帳號，只對需要的主題設定唯寫規則。
 2. 在「權限檢查」分別查詢匿名與這個帳號，確認匿名和預設權限不能寫入該主題。
@@ -286,6 +288,7 @@ docker compose exec ntfy ntfy token add --label=cueechoes-test cueechoes-receive
 |---|---|
 | ntfy 管理 Token | 建立新的 Token，覆寫 `ntfy-token`，在總覽確認正常後，以 `ntfy token remove <管理員帳號> <舊 Token>` 撤銷舊的。不必重新啟動 |
 | 測試 Token | 覆寫對應的檔案，發送一次測試後撤銷舊的。不必重新啟動 |
+| Cloudflare 轉送的 Secret 與 Token | 見[輪替憑證](cloudflare-relay.md#輪替憑證) |
 | 正式服務的 Token | 先建立新的並更新服務，確認收到通知後再撤銷舊的。在「Token」頁可查 30 天內到期的項目 |
 | Nginx 的 TLS 憑證 | 更新 Nginx 的憑證並重新載入，與後台無關 |
 | 後台的自備憑證 | **先**取代 `tls.key`，**再**取代 `tls.crt`，約 10 秒後核對瀏覽器顯示的是新憑證。不必重新啟動，但切換時新連線可能短暫中斷；順序相反時可能繼續使用舊憑證，重新啟動即可 |
@@ -322,13 +325,13 @@ docker compose up -d --no-build --wait cueechoes
 
 | 檔案 | 內容 |
 |---|---|
-| `data.tar` | 管理員帳號、操作紀錄、主題目錄（含帳號註記）、Token 備註 |
+| `data.tar` | 管理員帳號、操作紀錄、主題目錄（含帳號註記）、Token 備註、Webhook 投遞紀錄 |
 | `keys.tar` | Data Protection 金鑰、自簽憑證與私鑰 |
 | `env` | 當時的 `.env` |
 | `image`、`image-id` | 本機備份標籤 `cueechoes:backup-*` 與 Docker 映像 ID |
 | `SHA256SUMS` | 內容檢查碼 |
 
-- `secrets/cueechoes/` 內的密碼檔、ntfy Token、自備 TLS 憑證與私鑰不在備份內，請另外保管。後台產生的自簽憑證與私鑰已包含在 `keys.tar`。
+- `secrets/cueechoes/` 內的密碼檔、ntfy Token、Cloudflare 轉送的 Secret、自備 TLS 憑證與私鑰不在備份內，請另外保管。後台產生的自簽憑證與私鑰已包含在 `keys.tar`。
 - 限制備份存取權。在備份目錄執行 `ls -l` 和 `sha256sum -c SHA256SUMS` 核對日期與內容。
 - 備份不含映像本體。跨主機回復前，以 `docker save` 保存 `image` 所列標籤，再於目標主機用 `docker load` 載入。
 - 刪除舊備份時，一併以 `docker image rm` 刪除對應的標籤。
@@ -409,6 +412,8 @@ git checkout v1.0.0      # 換成升級前的版本
 1. 登入，查看總覽、帳號與操作紀錄。
 2. 比對 ntfy 的差異。備份之後做過的帳號、規則與 Token 變更仍在 ntfy，但不在回復後的操作紀錄中。回復前的資料在腳本列出的 `replaced-*` 目錄。
 3. 執行腳本列出的 `docker tag` 與 `docker compose up`，恢復原本的映像名稱與修改設定。不要把 `CUEECHOES_IMAGE` 改成 `cueechoes:backup-*`，下次建置會覆寫這份備份的映像。
+
+有使用 [Webhook 轉送](cloudflare-relay.md)時，回復後會改為暫停，恢復修改設定後要手動恢復。
 
 執行第 3 步之前，其他 `docker compose up` 會換回升級失敗的映像，也會解除唯讀。
 

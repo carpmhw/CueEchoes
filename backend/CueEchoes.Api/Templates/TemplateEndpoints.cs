@@ -52,11 +52,11 @@ public static class TemplateEndpoints
     private const int MaximumRequestBytes = 256 * 1024;
 
     /// <summary>ntfy v2.41.0 的內建模板與專案範例，原文隨版本打包，不在執行時取得。</summary>
-    private static readonly TemplateReference[] References = [.. ((string[])["alertmanager", "ce-proxmox", "github", "grafana"])
+    private static readonly TemplateReference[] References = [.. ((string[])["alertmanager", "ce-cloudflare", "ce-proxmox", "github", "grafana"])
         .Select(name =>
         {
             using var reader = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream($"template-{name}.yml")!);
-            return new TemplateReference(name, name == "ce-proxmox" ? "cueechoes" : "ntfy", reader.ReadToEnd());
+            return new TemplateReference(name, name.StartsWith("ce-") ? "cueechoes" : "ntfy", reader.ReadToEnd());
         })];
 
     /// <summary>是否開放編輯與前端入口。預設開放，因為草稿不影響 ntfy；停用後仍可讀取與匯出。</summary>

@@ -23,6 +23,7 @@ export const sources: Record<string, { name: string; origin: string; sender: str
   UPS: { name: 'UPS', origin: 'UPS（NUT）來自 NUT Exporter，UPS（SNMP）來自 SNMP，都經過 Alloy 與監控後端', sender: 'Grafana', note: '不會連接或操作 UPS。' },
   GitHub: { name: 'GitHub', origin: 'GitHub 的 issue 事件', sender: 'GitHub Actions，或自己的轉送服務', note: 'GitHub 的 Webhook 設定不能加上 Authorization 標頭。不要因此開放匿名寫入，也不要把 Token 放進網址。' },
   Alertmanager: { name: 'Alertmanager', origin: 'Prometheus 等監控系統的告警', sender: 'Alertmanager 的 webhook_configs', note: '標題只取第一則告警的名稱，本文列出全部。' },
+  Cloudflare: { name: 'Cloudflare', origin: 'Cloudflare Notifications 的通用 Webhook', sender: 'CueEchoes 的 Webhook 轉送', note: '在 Cloudflare 的 Destinations 新增 Webhook，Secret 填自己產生的專用值，會以 cf-webhook-auth 標頭送出；不要留空，也不要填 ntfy Token。只有這個來源經過後台：後台或 Tunnel 停機時通知會中斷，也不會補送，請另外保留電子郵件通知。' },
 }
 
 export const missingExample = '找不到這個範例，可能已下架。'

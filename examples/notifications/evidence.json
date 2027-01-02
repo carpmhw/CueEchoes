@@ -1,15 +1,17 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "ntfy": "2.41.0",
-  "verifiedAt": "2027-01-01",
+  "verifiedAt": "2027-01-02",
   "layers": {
     "isolated": true,
     "webhook": true,
     "device": false
   },
   "sha256": {
-    "cases.json": "4cb56c5f616fb76476c22ec625a8c3976637577716d7da4830afe717e3892a6a",
+    "cases.json": "6858478e821ca2be5d480dcf01568fa7575768fb9a294033c75932650e6410ad",
     "ce-proxmox.yml": "0f4bcdd4b8a7cbe1386720a95362ce9a9fbc6e8269c1d9d8825c7a019b42af6a",
+    "ce-cloudflare.yml": "4c2ccd2952e5c94a62ff8d8ad9012247c2e9b216be296d7a629b8544146a1de1",
+    "cloudflare-webhook.json": "ca8b083b8e36aa6ab6aaf31ed8446abbca6dc10b6ba211debbde6eb7fdad6e5a",
     "pve-root-body.json": "138fdebb9d7f468e873905ae2f0f2709f03ab9edc7096a0ae33c52ed81f7a69d",
     "pve-template-body.json": "007bd0b80d57563581daa187673ea4e97e89d646cc4837d8013f35e57c5dbc20"
   }

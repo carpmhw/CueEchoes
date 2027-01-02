@@ -1,5 +1,6 @@
 import { vi } from 'vitest'
 import type { AccessList, Capability, Dashboard, NtfyToken, NtfyUser, Reading, Status, TopicNote } from '@/ntfy'
+import type { RelayDelivery, RelayStatus } from '@/relay'
 import type { TokenInventory } from '@/tokenInventory'
 import type { TemplateList, TemplateRevision, TemplateView } from '@/templates'
 
@@ -79,6 +80,10 @@ function healthy() {
       topics: ['lab-alerts', 'lab-home'], deployed: ['lab-alerts', 'lab-home'], accounts: [], credentials: [],
       version: fresh('2.41.0'), health: fresh(true), candidate: null,
     },
+    '/api/relay/status': {
+      deployment: 'disabled', problem: null, readOnly: false, paused: true, pauseSaved: true, resumeProblem: '部署設定 Relay:Enabled 沒有開啟轉送。',
+      path: '/v1/webhooks/cloudflare', topic: null, template: null, history: { lastAccepted: null, lastFailure: null, unresolved: 0 }, refusals: null,
+    } as RelayStatus,
     '/api/audit?unresolved=false': { entries: [] as unknown[], next: null as number | null, retentionDays: 90 },
     '/api/audit?unresolved=true': { entries: [] as unknown[], next: null as number | null, retentionDays: 90 },
     '/api/topics': [topicNote('todo', '待辦提醒')],
@@ -86,6 +91,7 @@ function healthy() {
       editable: true,
       references: [
         { name: 'ce-proxmox', source: 'cueechoes', yaml: "title: '[PVE] {{ .title }}'\n" },
+        { name: 'ce-cloudflare', source: 'cueechoes', yaml: "message: '{{ .text }}'\n" },
         { name: 'github', source: 'ntfy', yaml: 'title: |\n  {{ .action | title }}\n' },
       ],
       items: [], registered: [],
@@ -132,6 +138,10 @@ export function useFakeServer({ authenticated = false, setupRequired = false } =
     drafts: {} as Record<string, TemplateRevision[]>,
     /** 取代模板寫入與驗證的回應；函式可以直接丟出例外來模擬斷線。 */
     rejectTemplate: undefined as (() => Response) | undefined,
+    /** 轉送紀錄，由新到舊；篩選與分頁由替身計算。 */
+    deliveries: [] as RelayDelivery[],
+    /** 取代暫停與恢復的回應。 */
+    rejectRelay: undefined as (() => Response) | undefined,
     generation: 1,
     calls: [] as string[],
     content: healthy(),
@@ -258,6 +268,17 @@ export function useFakeServer({ authenticated = false, setupRequired = false } =
       return new Response(null, { status: 204 })
     }
     if (path.startsWith('/api/notification-templates/') || call === 'POST /api/notification-templates') return templates(call, path.slice('/api/notification-templates'.length), init.body as string | undefined)
+    if (path.startsWith('/api/relay/deliveries?')) {
+      const query = new URLSearchParams(path.split('?')[1])
+      const [result, page] = [query.get('result'), Number(query.get('page'))]
+      const items = server.deliveries.filter((item) => !result || (result === 'unresolved' ? item.unresolved : item.outcome === result))
+      return Response.json({ items: items.slice((page - 1) * 50, page * 50), total: items.length, page, pageSize: 50, retentionDays: 14 })
+    }
+    if (call === 'POST /api/relay/pause' || call === 'POST /api/relay/resume') {
+      if (server.rejectRelay) return server.rejectRelay()
+      server.content['/api/relay/status'] = { ...server.content['/api/relay/status'], paused: path.endsWith('pause'), pauseSaved: true }
+      return new Response(null, { status: 204 })
+    }
     if (path.startsWith('/api/audit/export?')) return server.reply()
     if (init.method === 'GET' && /^\/api\/audit\/\d+$/.test(path) && !(path in server.content)) return problem(404)
     if (init.method !== 'GET' && /^\/api\/(users|acl|test-notifications|audit)/.test(path)) {

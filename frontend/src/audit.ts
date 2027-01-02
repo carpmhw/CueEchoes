@@ -19,6 +19,7 @@ export const actions: Record<string, string> = {
   'admin.setup': '建立管理員', 'admin.password.change': '更換管理員密碼', 'admin.password.recover': '離線復原管理員密碼',
   'users.create': '建立帳號', 'users.password': '重設密碼', 'users.delete': '刪除帳號', 'acl.set': '設定規則', 'acl.remove': '移除規則',
   'tokens.others.create': '建立不到期的 Token', 'tokens.others.create-expiring': '建立會到期的 Token', 'tokens.others.revoke': '撤銷 Token',
+  'relay.pause': '暫停 Webhook 轉送', 'relay.resume': '恢復 Webhook 轉送',
   'message.publish': '發送測試通知',
   'message.publish.custom': '發送自訂通知',
   'message.publish.template': '發送模板測試',

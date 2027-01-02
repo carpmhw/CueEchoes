@@ -31,12 +31,14 @@ export async function startFakeNtfy() {
     delivering: true,
     /** 收到變更後不處理也不回應，後台會等到逾時。 */
     silent: false,
+    /** 拒絕發布時回傳的狀態碼，0 代表接受。 */
+    refusal: 0,
     /** 收到的變更，格式為「方法 路徑」。 */
     writes: [] as string[],
     requests: [] as { path: string; authorization?: string; userAgent?: string }[],
     /** 還原成正常狀態，供下一項測試使用。 */
     reset() {
-      Object.assign(ntfy, { healthy: true, version: '2.41.0', offline: false, silent: false, delivering: true, users, tokens: [], writes: [], requests: [] })
+      Object.assign(ntfy, { healthy: true, version: '2.41.0', offline: false, silent: false, refusal: 0, delivering: true, users, tokens: [], writes: [], requests: [] })
     },
     /** 結束監聽；後台會保留連線，因此主動切斷。 */
     stop: () => new Promise<void>((resolve) => {
@@ -80,6 +82,7 @@ export async function startFakeNtfy() {
       const call = `${request.method} ${request.url}`
       ntfy.writes.push(call)
       if (ntfy.silent) return
+      if (ntfy.refusal && request.url === '/') return void response.writeHead(ntfy.refusal).end()
       const body = JSON.parse(Buffer.concat(await request.toArray()).toString())
       const reply = ['grafana', 'ce-proxmox'].includes(request.headers['x-template'] as string)
         ? publish({ topic: request.url!.slice(1), message: 'CE_TEMPLATE_OUTPUT' })

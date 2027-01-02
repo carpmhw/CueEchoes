@@ -1135,6 +1135,22 @@ public sealed class TestNotificationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task 基本試送只用測試帳號且唯讀時不發布()
+    {
+        await SendAsync("lab-alerts", wait: true);
+        var root = Assert.Single(ntfy.Requests, r => r.Path == "/");
+        Assert.True(root.Authorization == $"Bearer {PublisherToken}");
+        Assert.Single(published);
+
+        lab.Settings["Writes:ReadOnly"] = "true";
+        await SignInAsync();
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(new { topic = "lab-alerts" })).StatusCode);
+        Assert.Single(published);
+        Assert.DoesNotContain(ntfy.Requests, r => r.Path == "/");
+    }
+
+    [Fact]
     public async Task 未登入或沒有防偽權杖時不發布()
     {
         Assert.Equal(HttpStatusCode.Unauthorized, (await lab.Open().SendAsync("GET", "/api/test-notifications")).StatusCode);

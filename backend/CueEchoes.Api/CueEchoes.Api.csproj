@@ -18,5 +18,6 @@
     <EmbeddedResource Include="Templates/references/*.yml" LogicalName="template-%(Filename)%(Extension)" />
     <!-- 專案範例與通知範例、契約測試共用同一個檔案。 -->
     <EmbeddedResource Include="../../examples/notifications/ce-proxmox.yml" LogicalName="template-ce-proxmox.yml" />
+    <EmbeddedResource Include="../../examples/notifications/ce-cloudflare.yml" LogicalName="template-ce-cloudflare.yml" />
   </ItemGroup>
 </Project>

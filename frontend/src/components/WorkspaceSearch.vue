@@ -18,6 +18,7 @@ const emit = defineEmits<{ close: [] }>()
 const router = useRouter()
 const workspace = useWorkspace()
 const id = useId()
+/** 帳號與主題各自的上限。頁面數量固定，全部列出才不會漏掉入口。 */
 const limit = 10
 
 const { data: users, problem: usersProblem, pending: usersPending } = useFetched(() => request<Reading<NtfyUser[]>>('GET', '/api/users'))
@@ -35,7 +36,7 @@ const groups = computed(() => {
     { id: 'topics', label: '已登錄的主題', items: topics.value?.map(({ name }) => ({ name, to: '/topics' as const, entity: true })) ?? [] },
   ].map((group) => {
     const matches = group.items.filter(({ name }) => name.toLowerCase().includes(keyword))
-    return { ...group, total: matches.length, items: matches.slice(0, limit).map((item) => ({ ...item, id: `${id}-${group.id}-${item.name}` })) }
+    return { ...group, total: matches.length, items: matches.slice(0, group.id === 'pages' ? matches.length : limit).map((item) => ({ ...item, id: `${id}-${group.id}-${item.name}` })) }
   }).filter((group) => group.total)
 })
 const items = computed(() => groups.value.flatMap((group) => group.items))
@@ -83,7 +84,7 @@ function handleKey(event: KeyboardEvent) {
   </div>
   <div v-if="items.length" :id="`${id}-list`" role="listbox" aria-label="搜尋結果" class="grid gap-3">
     <div v-for="group in groups" :key="group.id" role="group" :aria-labelledby="`${id}-${group.id}`">
-      <p :id="`${id}-${group.id}`" class="px-3 text-sm text-muted-foreground tabular-nums">{{ group.label }}<template v-if="group.total > limit">：符合 {{ group.total }} 個，只列出前 {{ limit }} 個</template></p>
+      <p :id="`${id}-${group.id}`" class="px-3 text-sm text-muted-foreground tabular-nums">{{ group.label }}<template v-if="group.total > group.items.length">：符合 {{ group.total }} 個，只列出前 {{ group.items.length }} 個</template></p>
       <div
         v-for="item in group.items" :id="item.id" :key="item.id" role="option" :aria-selected="item === active" :translate="item.entity ? 'no' : undefined"
         class="flex min-h-10 cursor-pointer items-center rounded-md px-3 wrap-anywhere hover:bg-accent hover:text-accent-foreground aria-selected:bg-accent aria-selected:font-bold aria-selected:text-accent-foreground pointer-coarse:min-h-11"

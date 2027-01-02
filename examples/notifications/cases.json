@@ -372,5 +372,63 @@
     "expected": {
       "rejectBeforePublish": "empty-alerts"
     }
+  },
+  {
+    "id": "cloudflare-test",
+    "source": "Cloudflare",
+    "label": "最小測試",
+    "template": "ce-cloudflare",
+    "payload": {
+      "text": "Hello World!"
+    },
+    "expected": {
+      "titleIncludes": "Cloudflare",
+      "messageIncludes": "Hello World!",
+      "priority": 3
+    }
+  },
+  {
+    "id": "cloudflare-alert",
+    "source": "Cloudflare",
+    "label": "告警（含政策名稱）",
+    "template": "ce-cloudflare",
+    "payload": {
+      "text": "Tunnel 合成測試：連線中斷。",
+      "policy_name": "Tunnel Health"
+    },
+    "expected": {
+      "titleIncludes": "Cloudflare · Tunnel Health",
+      "messageIncludes": "Tunnel 合成測試：連線中斷。",
+      "priority": 3
+    }
+  },
+  {
+    "id": "cloudflare-root",
+    "source": "Cloudflare",
+    "label": "Relay 送到 ntfy 的內容（純文字）",
+    "template": null,
+    "payload": {
+      "topic": "cueechoes-test",
+      "title": "Cloudflare · Tunnel Health",
+      "message": "Tunnel 合成測試：連線中斷。",
+      "priority": 3
+    },
+    "expected": {
+      "titleIncludes": "Cloudflare · Tunnel Health",
+      "messageIncludes": "Tunnel 合成測試：連線中斷。",
+      "priority": 3
+    }
+  },
+  {
+    "id": "cloudflare-invalid",
+    "source": "Cloudflare",
+    "label": "反例：缺少 text",
+    "template": "ce-cloudflare",
+    "payload": {
+      "policy_name": "Tunnel Health"
+    },
+    "expected": {
+      "rejectBeforePublish": "missing-text"
+    }
   }
 ]

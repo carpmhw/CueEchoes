@@ -84,8 +84,8 @@ public sealed class NotificationTemplateTests : IAsyncLifetime
         var list = await GetAsync("");
 
         var references = list["references"]!.AsArray();
-        Assert.Equal(["alertmanager", "ce-proxmox", "github", "grafana"], references.Select(r => (string?)r!["name"]));
-        Assert.Equal(["ntfy", "cueechoes", "ntfy", "ntfy"], references.Select(r => (string?)r!["source"]));
+        Assert.Equal(["alertmanager", "ce-cloudflare", "ce-proxmox", "github", "grafana"], references.Select(r => (string?)r!["name"]));
+        Assert.Equal(["ntfy", "cueechoes", "cueechoes", "ntfy", "ntfy"], references.Select(r => (string?)r!["source"]));
         Assert.All(references, r => Assert.Contains("title:", (string?)r!["yaml"]));
         Assert.Equal("own", (string?)Assert.Single(list["registered"]!.AsArray())!["name"]);
         Assert.Empty(list["items"]!.AsArray());
@@ -231,6 +231,15 @@ public sealed class NotificationTemplateTests : IAsyncLifetime
         var preview = await PreviewAsync(yaml, $$"""{"severity":"{{severity}}","title":"備份提醒","message":"請檢查測試工作。"}""");
         Assert.Equal(("complete", "[PVE] 備份提醒", "請檢查測試工作。", priority),
             ((string?)preview["state"], (string?)preview["title"], (string?)preview["message"], (string?)preview["priority"]));
+    }
+
+    [Fact]
+    public async Task Cloudflare範例通過檢查但要以ntfy實測結果為準()
+    {
+        var yaml = (string)(await GetAsync(""))["references"]!.AsArray().Single(r => (string?)r!["name"] == "ce-cloudflare")!["yaml"]!;
+        var preview = await PreviewAsync(yaml, """{"text":"Hello World!","policy_name":"Tunnel Health"}""");
+        // with 不在本機預覽的範圍，不猜測輸出。
+        Assert.Equal("unsupported", (string?)preview["state"]);
     }
 
     [Theory]

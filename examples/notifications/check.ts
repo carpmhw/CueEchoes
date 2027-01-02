@@ -26,11 +26,12 @@ const evidence = JSON.parse(read('evidence.json')) as { sha256: Record<string, s
 // 資料改過後，先前的實測紀錄就不再適用；重新執行契約測試後才能更新。
 for (const [name, expected] of Object.entries(evidence.sha256))
   assert.equal(createHash('sha256').update(read(name)).digest('hex'), expected, `${name} 已變更，請重新實測並更新 evidence.json`)
-assert.deepEqual(Object.keys(evidence.sha256), ['cases.json', 'ce-proxmox.yml', 'pve-root-body.json', 'pve-template-body.json'])
+assert.deepEqual(Object.keys(evidence.sha256), ['cases.json', 'ce-proxmox.yml', 'ce-cloudflare.yml', 'cloudflare-webhook.json', 'pve-root-body.json', 'pve-template-body.json'])
 
 const yaml = read('ce-proxmox.yml')
 assert.deepEqual(yaml.trim().split('\n').map((line) => line.split(':')[0]), ['title', 'message', 'priority'])
 for (const term of ['.title', '.message', '.severity', '"error" }}5', '"warning" }}4', '{{ else }}3']) assert.ok(yaml.includes(term), term)
+assert.equal(read('ce-cloudflare.yml'), "title: 'Cloudflare{{ with .policy_name }} · {{ . }}{{ end }}'\nmessage: '{{ .text }}'\npriority: '3'\n")
 
 // 所有檔案只能指向保留給文件使用的網域，不含私人位址、憑證或實際主機。
 for (const name of readdirSync(new URL('.', import.meta.url)).filter((name) => /\.(json|yml|md)$/.test(name))) {
@@ -50,12 +51,13 @@ for (const { id, source, label, template, payload, expected } of cases) {
   const [title, message] = {
     root: () => [payload.title, payload.message],
     'ce-proxmox': () => [`[PVE] ${payload.title}`, payload.message],
+    'ce-cloudflare': () => [payload.policy_name ? `Cloudflare · ${payload.policy_name}` : 'Cloudflare', payload.text],
     grafana: () => [payload.title, payload.message],
     github: () => [`#${payload.issue.number} ${payload.issue.title}`, payload.issue.html_url],
     alertmanager: () => [`${payload.status === 'resolved' ? 'Resolved' : 'Alert'}: ${payload.alerts[0].labels.alertname}`, payload.alerts[0].annotations.summary],
   }[template ?? 'root']()
   assert.ok(title.includes(expected.titleIncludes) && message.includes(expected.messageIncludes), `${id}：預期文字與資料不符`)
-  assert.equal(expected.priority, template === 'ce-proxmox' ? ({ info: 3, warning: 4, error: 5 } as Record<string, number>)[payload.severity] : payload.priority, `${id}：預期優先度`)
+  assert.equal(expected.priority, template === 'ce-proxmox' ? ({ info: 3, warning: 4, error: 5 } as Record<string, number>)[payload.severity] : template === 'ce-cloudflare' ? 3 : payload.priority, `${id}：預期優先度`)
 }
 
 // PVE 的兩種 Body 展開後必須就是範例的資料，說明與實測才不會各走各的。
@@ -64,12 +66,19 @@ assert.deepEqual(expand(read('pve-root-body.json'), payload), cases.find(({ id }
 for (const item of cases.filter(({ id }) => ['pve-info', 'pve-warning', 'pve-error'].includes(id)))
   assert.deepEqual(expand(read('pve-template-body.json'), item.payload), item.payload, item.id)
 
+// Cloudflare 送來的事件有其他欄位，轉送後只留下範例中的兩個；純文字與模板的結果必須相同。
+const webhook = JSON.parse(read('cloudflare-webhook.json')) as Record<string, any>
+assert.deepEqual({ text: webhook.text, policy_name: webhook.policy_name }, cases.find(({ id }) => id === 'cloudflare-alert')!.payload)
+assert.ok(Object.keys(webhook).length > 2, 'Cloudflare：事件要有不採用的欄位')
+const root = cases.find(({ id }) => id === 'cloudflare-root')!.payload
+assert.deepEqual([root.title, root.message, root.priority], [`Cloudflare · ${webhook.policy_name}`, webhook.text, 3])
+
 const sources = Map.groupBy(cases, ({ source }) => source)
-assert.deepEqual([...sources.keys()].sort(), ['Alertmanager', 'GitHub', 'Grafana', 'Proxmox', 'Synology', 'UPS'])
+assert.deepEqual([...sources.keys()].sort(), ['Alertmanager', 'Cloudflare', 'GitHub', 'Grafana', 'Proxmox', 'Synology', 'UPS'])
 for (const [source, items] of sources) {
   const rejected = items.filter(({ expected }) => expected.rejectBeforePublish).length
   assert.ok(items.length - rejected >= 2 && rejected >= 1, `${source}：至少要有兩筆有效狀態與一筆反例`)
-  const states = new Set(items.filter(({ expected }) => !expected.rejectBeforePublish).map(({ payload }) => payload.severity ?? payload.status ?? payload.action))
+  const states = new Set(items.filter(({ expected }) => !expected.rejectBeforePublish).map(({ payload }) => payload.severity ?? payload.status ?? payload.action ?? payload.policy_name))
   assert.ok(states.size >= 2, `${source}：有效範例要有兩種以上的狀態`)
 }
 // 兩種 UPS 的資料來源不同，各自都要能從標題辨認告警與恢復。

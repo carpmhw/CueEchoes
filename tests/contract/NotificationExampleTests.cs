@@ -31,6 +31,7 @@ public sealed class NotificationExampleTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         lab = await NtfyLab.StartAsync();
+        lab.InstallTemplate("ce-cloudflare", File.ReadAllBytes(Path.Combine(Folder, "ce-cloudflare.yml")));
         service = lab.WithToken(await AddAccountAsync("example-service", "write-only"));
         phone = lab.WithToken(await AddAccountAsync("example-phone", "read-only"));
     }
@@ -45,7 +46,7 @@ public sealed class NotificationExampleTests : IAsyncLifetime
     [Fact]
     public async Task 有效範例由服務專用帳號直送並由訂閱者收到預期結果()
     {
-        Assert.Equal((22, 16), (Cases.Length, Valid.Length));
+        Assert.Equal((26, 19), (Cases.Length, Valid.Length));
         Assert.Equal(CueEchoes.Api.Ntfy.CapabilityManifest.Load().Baseline.Version, (string?)JsonNode.Parse(Read("evidence.json"))!["ntfy"]);
         var titles = new Dictionary<string, string>();
         foreach (var item in Valid)
@@ -60,6 +61,9 @@ public sealed class NotificationExampleTests : IAsyncLifetime
             Assert.True(title.StartsWith("🚨") && titles[id.Replace("-firing", "-resolved")].StartsWith("✅"), $"{id}：告警與恢復無法區分");
         Assert.Contains("NUT", titles["ups-nut-firing"]);
         Assert.Contains("SNMP", titles["ups-snmp-firing"]);
+        // 沒有政策名稱時不留下分隔符號或 <no value>；模板與純文字的標題相同。
+        Assert.Equal(("Cloudflare", "Cloudflare · Tunnel Health", "Cloudflare · Tunnel Health"),
+            (titles["cloudflare-test"], titles["cloudflare-alert"], titles["cloudflare-root"]));
 
         // 服務只能寫入自己的主題，匿名與預設權限都不能代替它。
         Assert.Equal("403/40301", (await SendAsync(service, "GET", $"/{Topic}/json?poll=1")).Result);
@@ -118,6 +122,29 @@ public sealed class NotificationExampleTests : IAsyncLifetime
 
         lab.RemoveTemplate("grafana");
         AssertExpected(grafana, await PublishAsync("grafana", grafana["payload"]!.ToJsonString()));
+    }
+
+    [Fact]
+    public async Task Cloudflare模板儲存草稿與預覽都不會安裝或發送()
+    {
+        lab.RemoveTemplate("ce-cloudflare");
+        var item = Example("cloudflare-alert");
+        await using var console = await StartConsoleAsync();
+        var draft = await console.Browser.PostAsJsonAsync("/api/notification-templates",
+            new { name = "ce-cloudflare", displayName = "", description = "", yaml = Read("ce-cloudflare.yml") });
+        draft.EnsureSuccessStatusCode();
+        var catalog = await PostAsync(console, "/templates", new { name = "ce-cloudflare", revision = 0 });
+        var templateId = (string)catalog["items"]!.AsArray().Single(t => (string?)t!["name"] == "ce-cloudflare")!["id"]!;
+        var body = new { topic = Topic, revision = 0, templateId, payload = item["payload"] };
+        // with 不在本機預估的範圍，預覽只說明原因。
+        Assert.Null((await PostAsync(console, "/template/preview", body))["estimate"]);
+        Assert.StartsWith("400", (await SendAsync(service, "POST", $"/{Topic}?template=ce-cloudflare", item["payload"])).Result);
+        Assert.Empty(await ReadAsync());
+
+        // 由管理員安裝後，確認發送才會產生一則通知。
+        lab.InstallTemplate("ce-cloudflare", File.ReadAllBytes(Path.Combine(Folder, "ce-cloudflare.yml")));
+        Assert.True((bool)(await PostAsync(console, "/template", body))["received"]!);
+        AssertExpected(item, Assert.Single(await ReadAsync())!.AsObject());
     }
 
     [Fact]
