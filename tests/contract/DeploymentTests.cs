@@ -479,6 +479,7 @@ public sealed class DeploymentTests(LabImage image) : IClassFixture<LabImage>, I
         using var browser = new AdminBrowser(admin.Entrance);
         await browser.SignInAsync(admin.Password);
         await BindAsync(browser, topic);
+        ntfy.InstallTemplate("ce-cloudflare", File.ReadAllBytes(Path.Combine(LabBase.Root, "examples/notifications/ce-cloudflare.yml")));
 
         await admin.ComposeAsync("stop");
         await Assert.ThrowsAsync<HttpRequestException>(() => browser.GetAsync($"http://127.0.0.1:{admin.Port}/healthz"));
@@ -486,7 +487,7 @@ public sealed class DeploymentTests(LabImage image) : IClassFixture<LabImage>, I
         {
             Assert.Contains("\"open\"", await stream.ReadLineAsync());
             var cases = JsonNode.Parse(File.ReadAllText(Path.Combine(LabBase.Root, "examples/notifications/cases.json")))!.AsArray();
-            foreach (var id in new[] { "pve-root", "pve-error", "grafana-firing" })
+            foreach (var id in new[] { "pve-root", "pve-error", "grafana-firing", "cloudflare-alert" })
             {
                 var item = cases.Single(c => (string?)c!["id"] == id)!;
                 var template = (string?)item["template"];
@@ -551,6 +552,53 @@ public sealed class DeploymentTests(LabImage image) : IClassFixture<LabImage>, I
         Assert.Equal("files", (string?)(await browser.GetFromJsonAsync<JsonNode>(TestPath + "/settings"))!["state"]);
         await SendTestAsync(browser, topic);
         await admin.AssertCleanLogsAsync();
+    }
+
+    /// <summary>從啟用過轉送的正式版升級：轉送消失而其他資料不變，殘留的設定沒有作用，需要時能從備份退回。</summary>
+    [Fact]
+    public async Task 從v1_5升級後移除轉送且可以還原()
+    {
+        const string previous = "ghcr.io/carpmhw/cueechoes:v1.5.0@sha256:9dd76f8b55d02d850dacdf978d82603fd0e56c3ca26e2fb26fa9bc542f27498d";
+        const string topic = "cloudflare";
+        admin = await DeploymentLab.StartAsync(ntfy, previous);
+        await ntfy.AddUserByCliAsync("svc-cloudflare", "user");
+        await ntfy.RunCliAsync("access", "svc-cloudflare", topic, "write-only");
+        var secret = admin.Protect(Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)));
+        File.WriteAllText(Path.Combine(admin.SecretsDirectory, "relay_cloudflare"), secret);
+        File.WriteAllText(Path.Combine(admin.SecretsDirectory, "relay_ntfy_token"), await ntfy.AddTokenByCliAsync("svc-cloudflare", "relay"));
+        await ConfigureAsync("Relay__Enabled=true");
+        using var browser = new AdminBrowser(admin.Entrance);
+        await browser.SignInAsync(admin.Password);
+        (await browser.PutAsJsonAsync($"/api/topics/{topic}", new { description = "升級前登錄" })).EnsureSuccessStatusCode();
+        (await browser.PostAsync("/api/relay/resume", null)).EnsureSuccessStatusCode();
+        await SendEventAsync();
+        Assert.Equal(1, await CountDeliveriesAsync());
+
+        // 手冊要求先停用；這裡刻意留下開關與憑證，確認漏掉清理時也不會收件。
+        var settings = File.ReadAllText(admin.EnvironmentFile);
+        var backup = admin.BackupPath("relay");
+        await admin.DataAsync("backup", backup, "--keep-stopped");
+        File.WriteAllText(admin.EnvironmentFile, settings.Replace(previous, image.Name));
+        await ConfigureAsync();
+        await browser.SignInAsync(admin.Password);
+        Assert.Equal(HttpStatusCode.NotFound, (await browser.GetAsync("/api/relay/status")).StatusCode);
+        Assert.Contains("Connection refused", (await Assert.ThrowsAsync<InvalidOperationException>(SendEventAsync)).Message);
+        Assert.Contains("升級前登錄", (await browser.GetFromJsonAsync<JsonArray>("/api/topics"))!.Select(item => (string?)item!["description"]));
+        var resumed = Assert.Single((await browser.GetFromJsonAsync<JsonNode>("/api/audit?action=relay.resume"))!["entries"]!.AsArray())!;
+        Assert.Equal((topic, "succeeded"), ((string?)resumed["topic"], (string?)resumed["outcome"]));
+
+        // 依手冊還原後以唯讀核對，投遞紀錄跟著回來。
+        File.WriteAllText(admin.EnvironmentFile, settings);
+        await admin.DataAsync("restore", backup);
+        await browser.SignInAsync(admin.Password);
+        Assert.Equal(1, await CountDeliveriesAsync());
+        await admin.AssertCleanLogsAsync();
+
+        // 從容器內送到轉送的埠，不必另外準備轉送網路。
+        Task<string> SendEventAsync() => admin.ComposeAsync("exec", "-T", "cueechoes", "wget", "-Y", "off", "-T", "5", "-O", "-", "--header", $"cf-webhook-auth: {secret}",
+            "--header", "Content-Type: application/json", "--post-data", """{"text":"Hello World!"}""", "http://127.0.0.1:8081/v1/webhooks/cloudflare");
+
+        async Task<int> CountDeliveriesAsync() => (int)(await browser.GetFromJsonAsync<JsonNode>("/api/relay/deliveries?page=1"))!["total"]!;
     }
 
     private const string TestPath = "/api/test-notifications";

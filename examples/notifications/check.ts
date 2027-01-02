@@ -26,12 +26,12 @@ const evidence = JSON.parse(read('evidence.json')) as { sha256: Record<string, s
 // 資料改過後，先前的實測紀錄就不再適用；重新執行契約測試後才能更新。
 for (const [name, expected] of Object.entries(evidence.sha256))
   assert.equal(createHash('sha256').update(read(name)).digest('hex'), expected, `${name} 已變更，請重新實測並更新 evidence.json`)
-assert.deepEqual(Object.keys(evidence.sha256), ['cases.json', 'ce-proxmox.yml', 'ce-cloudflare.yml', 'cloudflare-webhook.json', 'pve-root-body.json', 'pve-template-body.json'])
+assert.deepEqual(Object.keys(evidence.sha256), ['cases.json', 'ce-proxmox.yml', 'ce-cloudflare.yml', 'pve-root-body.json', 'pve-template-body.json'])
 
 const yaml = read('ce-proxmox.yml')
 assert.deepEqual(yaml.trim().split('\n').map((line) => line.split(':')[0]), ['title', 'message', 'priority'])
 for (const term of ['.title', '.message', '.severity', '"error" }}5', '"warning" }}4', '{{ else }}3']) assert.ok(yaml.includes(term), term)
-assert.equal(read('ce-cloudflare.yml'), "title: 'Cloudflare{{ with .policy_name }} · {{ . }}{{ end }}'\nmessage: '{{ .text }}'\npriority: '3'\n")
+assert.equal(read('ce-cloudflare.yml'), "title: 'Cloudflare{{ with .policy_name }} · {{ . }}{{ end }}'\nmessage: '{{ trunc 3900 .text }}'\npriority: '3'\n")
 
 // 所有檔案只能指向保留給文件使用的網域，不含私人位址、憑證或實際主機。
 for (const name of readdirSync(new URL('.', import.meta.url)).filter((name) => /\.(json|yml|md)$/.test(name))) {
@@ -77,12 +77,9 @@ assert.deepEqual(expand(read('pve-root-body.json'), payload), cases.find(({ id }
 for (const item of cases.filter(({ id }) => ['pve-info', 'pve-warning', 'pve-error'].includes(id)))
   assert.deepEqual(expand(read('pve-template-body.json'), item.payload), item.payload, item.id)
 
-// Cloudflare 送來的事件有其他欄位，轉送後只留下範例中的兩個；純文字與模板的結果必須相同。
-const webhook = JSON.parse(read('cloudflare-webhook.json')) as Record<string, any>
-assert.deepEqual({ text: webhook.text, policy_name: webhook.policy_name }, cases.find(({ id }) => id === 'cloudflare-alert')!.payload)
-assert.ok(Object.keys(webhook).length > 2, 'Cloudflare：事件要有不採用的欄位')
-const root = cases.find(({ id }) => id === 'cloudflare-root')!.payload
-assert.deepEqual([root.title, root.message, root.priority], [`Cloudflare · ${webhook.policy_name}`, webhook.text, 3])
+// 正式事件有模板不採用的欄位，範例要保留它們，才測得到不會影響結果。
+const alert = cases.find(({ id }) => id === 'cloudflare-alert')!.payload
+assert.ok(alert.data.severity && Object.keys(alert).length > 2, 'Cloudflare：事件要有不採用的欄位')
 
 const sources = Map.groupBy(cases, ({ source }) => source)
 assert.deepEqual([...sources.keys()].sort(), ['Alertmanager', 'Cloudflare', 'GitHub', 'Grafana', 'Proxmox', 'Synology', 'UPS'])

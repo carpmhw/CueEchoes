@@ -1,8 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { createServer, type AddressInfo } from 'node:net'
 import { createInterface } from 'node:readline'
 import { expect, test as base, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { startFakeNtfy, type FakeNtfy } from './fakeNtfy'
@@ -33,21 +31,10 @@ async function serveAdmin(name: string, settings: Record<string, string>, use: (
   }
 }
 
-/** 找一個目前沒有使用的埠。轉送的埠要寫在設定裡，不能交給系統在監聽時才決定。 */
-async function findFreePort() {
-  const server = createServer().listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const { port } = server.address() as AddressInfo
-  server.close()
-  await once(server, 'close')
-  return port
-}
-
 interface TestFixtures {
   consoleErrors: string[]
   isolatedAdmin: string
   notificationAdmin: string
-  relayAdmin: { address: string; post: (body: string, secret?: string) => Promise<number> }
   freshAdmin: { address: string; setupCode: string }
 }
 
@@ -57,15 +44,6 @@ export const test = base.extend<TestFixtures, { signedIn: Awaited<ReturnType<Bro
   isolatedAdmin: ({}, use) => serveAdmin('password', {}, ({ address }) => use(address)),
   // 綁定與每分鐘試送配額都會跨分頁保留，每個驗收情境使用獨立資料庫。
   notificationAdmin: ({}, use) => serveAdmin('notifications', { E2E_WRITES: 'true' }, ({ address }) => use(address)),
-  // 開啟轉送的後台；post 代替 Cloudflare 送出事件，不經過瀏覽器，傳回狀態碼。
-  relayAdmin: async ({}, use) => {
-    const port = await findFreePort()
-    const secret = randomBytes(32).toString('base64url')
-    await serveAdmin('relay', { E2E_RELAY_PORT: String(port), E2E_RELAY_SECRET: secret }, ({ address }) => use({
-      address,
-      post: async (body, value = secret) => (await fetch(`http://127.0.0.1:${port}/v1/webhooks/cloudflare`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'cf-webhook-auth': value }, body })).status,
-    }))
-  },
   // 還沒有管理員的後台。
   freshAdmin: ({}, use) => serveAdmin('setup', { E2E_FIRST_SETUP: 'true' }, use),
   ntfy: [async ({}, use) => {

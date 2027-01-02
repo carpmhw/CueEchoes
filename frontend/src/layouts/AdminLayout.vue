@@ -21,7 +21,7 @@ const sections = [
   { label: '', paths: ['/'] },
   { label: '資源', paths: ['/accounts', '/topics', '/tokens', '/templates', '/examples'] },
   { label: '診斷', paths: ['/permissions', '/test'] },
-  { label: '管理', paths: ['/relay', '/audit', '/settings'] },
+  { label: '管理', paths: ['/audit', '/settings'] },
 ].map(({ paths, ...section }) => ({ ...section, pages: paths.map((path) => ({ path, label: router.resolve(path).meta.title! })) }))
 /** 部署停用模板編輯時不列出入口，直接開啟網址仍可查看草稿。只有側欄、選單與搜尋帶上先前的條件；其他連結依自己寫明的條件開啟，不會被暫存的篩選藏起內容。 */
 const groups = computed(() => sections.map((section) => ({ ...section, pages: section.pages.filter(({ path }) => path !== '/templates' || session.templatesEnabled).map((page) => ({ ...page, query: workspace.queries[page.path] })) })))

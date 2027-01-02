@@ -437,25 +437,17 @@
     "label": "告警（含政策名稱）",
     "template": "ce-cloudflare",
     "payload": {
+      "name": "Tunnel Health",
       "text": "Tunnel 合成測試：連線中斷。",
-      "policy_name": "Tunnel Health"
-    },
-    "expected": {
-      "titleIncludes": "Cloudflare · Tunnel Health",
-      "messageIncludes": "Tunnel 合成測試：連線中斷。",
-      "priority": 3
-    }
-  },
-  {
-    "id": "cloudflare-root",
-    "source": "Cloudflare",
-    "label": "Relay 送到 ntfy 的內容（純文字）",
-    "template": null,
-    "payload": {
-      "topic": "cueechoes-test",
-      "title": "Cloudflare · Tunnel Health",
-      "message": "Tunnel 合成測試：連線中斷。",
-      "priority": 3
+      "data": {
+        "severity": "CRITICAL"
+      },
+      "ts": 1798800000,
+      "account_id": "synthetic",
+      "policy_id": "synthetic",
+      "policy_name": "Tunnel Health",
+      "alert_type": "tunnel_health_event",
+      "alert_event": "ALERT_STATE_EVENT_START"
     },
     "expected": {
       "titleIncludes": "Cloudflare · Tunnel Health",

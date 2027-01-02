@@ -1,5 +1,5 @@
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "ntfy": "2.41.0",
   "verifiedAt": "2027-01-02",
   "layers": {
@@ -8,10 +8,9 @@
     "device": false
   },
   "sha256": {
-    "cases.json": "4820042122b214bba5f5c04ee6701dd08bebcfda2ae295b06179b381e3c498e9",
+    "cases.json": "916e95cf1f9749988d7d75229c0b07663f34e4a0f8ff69e7a274e9609fc61d7b",
     "ce-proxmox.yml": "0f4bcdd4b8a7cbe1386720a95362ce9a9fbc6e8269c1d9d8825c7a019b42af6a",
-    "ce-cloudflare.yml": "4c2ccd2952e5c94a62ff8d8ad9012247c2e9b216be296d7a629b8544146a1de1",
-    "cloudflare-webhook.json": "ca8b083b8e36aa6ab6aaf31ed8446abbca6dc10b6ba211debbde6eb7fdad6e5a",
+    "ce-cloudflare.yml": "7795863f53eba948584fb56d23024474cfb137db042d7124fcc43a4d1d5ea049",
     "pve-root-body.json": "138fdebb9d7f468e873905ae2f0f2709f03ab9edc7096a0ae33c52ed81f7a69d",
     "pve-template-body.json": "007bd0b80d57563581daa187673ea4e97e89d646cc4837d8013f35e57c5dbc20"
   }

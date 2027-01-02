@@ -1,8 +1,12 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace CueEchoes.Api.Tests;
 
@@ -60,19 +64,37 @@ public sealed class DeploymentTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task 格式錯誤的請求不會把標頭寫進日誌()
+    {
+        // 測試伺服器不解析原始位元組，必須使用真正的連線。
+        await using var real = new AdminLab { RealServer = true };
+        real.Settings["Kestrel:Endpoints:Http:Url"] = "http://127.0.0.1:0";
+        Assert.Null(await real.StartAsync());
+        using var client = new TcpClient();
+        var address = real.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+        await client.ConnectAsync(IPAddress.Loopback, new Uri(address).Port);
+
+        // 名稱與冒號之間有空白時，錯誤訊息會附上整行標頭；其他錯誤不一定會。
+        await client.GetStream().WriteAsync("GET / HTTP/1.1\r\nHost: x\r\nCookie : zqmarker-cookie\r\n\r\n"u8.ToArray());
+
+        Assert.StartsWith("HTTP/1.1 400", await new StreamReader(client.GetStream()).ReadToEndAsync());
+        Assert.DoesNotContain("zqmarker", real.Log.Text);
+    }
+
+    [Fact]
     public async Task 偽造主機與轉送埠不能繞過來源限制()
     {
         lab.Settings["Access:AllowedSources"] = "private";
         Assert.Null(await lab.StartAsync());
 
-        foreach (var path in new[] { "/", "/api/session", "/healthz", "/v1/webhooks/cloudflare" })
+        foreach (var path in new[] { "/", "/api/session", "/healthz" })
         {
             var response = await lab.SendRawAsync(context =>
             {
                 Prepare(context, "GET", path, "203.0.113.9", "192.168.1.20", "https");
                 context.Request.Host = new HostString("hooks.example.com");
                 context.Request.Headers["X-Forwarded-Host"] = "hooks.example.com";
-                context.Request.Headers["X-Forwarded-Port"] = "8081";
+                context.Request.Headers["X-Forwarded-Port"] = "8088";
             });
             Assert.Equal(403, response.Response.StatusCode);
             Assert.Equal(0, response.Response.Headers.SetCookie.Count);

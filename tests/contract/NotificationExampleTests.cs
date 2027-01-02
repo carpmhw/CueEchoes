@@ -46,7 +46,7 @@ public sealed class NotificationExampleTests : IAsyncLifetime
     [Fact]
     public async Task 有效範例由服務專用帳號直送並由訂閱者收到預期結果()
     {
-        Assert.Equal((28, 21), (Cases.Length, Valid.Length));
+        Assert.Equal((27, 20), (Cases.Length, Valid.Length));
         Assert.Equal(CueEchoes.Api.Ntfy.CapabilityManifest.Load().Baseline.Version, (string?)JsonNode.Parse(Read("evidence.json"))!["ntfy"]);
         var titles = new Dictionary<string, string>();
         foreach (var item in Valid)
@@ -61,9 +61,8 @@ public sealed class NotificationExampleTests : IAsyncLifetime
             Assert.True(title.StartsWith("🚨") && titles[id.Replace("-firing", "-resolved")].StartsWith("✅"), $"{id}：告警與恢復無法區分");
         Assert.Contains("NUT", titles["ups-nut-firing"]);
         Assert.Contains("SNMP", titles["ups-snmp-firing"]);
-        // 沒有政策名稱時不留下分隔符號或 <no value>；模板與純文字的標題相同。
-        Assert.Equal(("Cloudflare", "Cloudflare · Tunnel Health", "Cloudflare · Tunnel Health"),
-            (titles["cloudflare-test"], titles["cloudflare-alert"], titles["cloudflare-root"]));
+        // 沒有政策名稱時不留下分隔符號或 <no value>。
+        Assert.Equal(("Cloudflare", "Cloudflare · Tunnel Health"), (titles["cloudflare-test"], titles["cloudflare-alert"]));
 
         // 服務只能寫入自己的主題，匿名與預設權限都不能代替它。
         Assert.Equal("403/40301", (await SendAsync(service, "GET", $"/{Topic}/json?poll=1")).Result);
@@ -145,6 +144,40 @@ public sealed class NotificationExampleTests : IAsyncLifetime
         lab.InstallTemplate("ce-cloudflare", File.ReadAllBytes(Path.Combine(Folder, "ce-cloudflare.yml")));
         Assert.True((bool)(await PostAsync(console, "/template", body))["received"]!);
         AssertExpected(item, Assert.Single(await ReadAsync())!.AsObject());
+    }
+
+    /// <summary>模擬 Cloudflare 的請求：沒有 User-Agent，另有 ntfy 不使用的 cf-webhook-auth。標頭直接取自說明文件。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cloudflare依說明直送且過長時截斷(bool installed)
+    {
+        var separator = installed ? "·" : "-";
+        foreach (var (payload, title, message) in new[] {
+            ((JsonNode)new JsonObject { ["text"] = "Hello World!" }, "Cloudflare", "Hello World!"),
+            (Example("cloudflare-alert")["payload"]!, $"Cloudflare {separator} Tunnel Health", "Tunnel 合成測試：連線中斷。"),
+            (new JsonObject { ["text"] = new string('a', 5000) }, "Cloudflare", new string('a', 3900)),
+            // 3900 位元組剛好是 1300 個中文字；前面多一個字元時，最後一個字會被切斷。
+            (new JsonObject { ["text"] = new string('測', 3000) }, "Cloudflare", new string('測', 1300)),
+            (new JsonObject { ["text"] = "a" + new string('測', 3000) }, "Cloudflare", "a" + new string('測', 1299) + "\uFFFD") })
+        {
+            using var request = CloudflareRequest(installed, payload);
+            Assert.Empty(request.Headers.UserAgent);
+            using var response = await service.SendAsync(request);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var received = (await ReadAsync()).Last()!;
+            Assert.Equal((title, message, 3), ((string?)received["title"], (string?)received["message"], (int?)received["priority"] ?? 3));
+            Assert.Null(received["attachment"]);
+            Assert.Null(received["tags"]);
+        }
+        Assert.Equal(5, (await ReadAsync()).Count);
+
+        // 沒有帶 Token 時，cf-webhook-auth 不能代替它。
+        using var anonymous = CloudflareRequest(installed, new JsonObject { ["text"] = "Hello World!" });
+        using var refused = await lab.Anonymous.SendAsync(anonymous);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Contains("40301", await refused.Content.ReadAsStringAsync());
+        Assert.Equal(5, (await ReadAsync()).Count);
     }
 
     [Fact]
@@ -256,6 +289,22 @@ public sealed class NotificationExampleTests : IAsyncLifetime
         (await service.SendAsync(request)).EnsureSuccessStatusCode();
         var marked = (await ReadAsync()).Last()!;
         Assert.Equal((text, "text/markdown", "https://cdn.example.com/icons/proxmox.png"), ((string?)marked["message"], (string?)marked["content_type"], (string?)marked["icon"]));
+    }
+
+    /// <summary>依說明組成請求。Authorization 由用戶端以當次的 Token 帶入，不使用文件中的占位文字。</summary>
+    private static HttpRequestMessage CloudflareRequest(bool installed, JsonNode payload)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/{Topic}" + (installed ? "?template=ce-cloudflare" : ""))
+        {
+            Content = new StringContent(payload.ToJsonString(), System.Text.Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Add("cf-webhook-auth", "synthetic");
+        var headers = PortainerGuide.Block("自訂標頭", language: "text", file: "../examples/notifications/cloudflare.md")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.Split(": ", 2)).ToDictionary(pair => pair[0], pair => pair[1]);
+        Assert.True(headers.Remove("Authorization"));
+        foreach (var (name, value) in installed ? [] : headers)
+            request.Headers.Add(name, value);
+        return request;
     }
 
     /// <summary>讀取範例目錄的檔案。</summary>
