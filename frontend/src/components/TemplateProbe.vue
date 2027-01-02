@@ -4,15 +4,18 @@ import { ApiError, describeError, TemplateBody } from '@/api'
 import { Button } from '@/components/ui/button'
 import { describeIncompatibility, formatPayload, nameOf, type NotificationExample } from '@/examples'
 import { useFetched } from '@/fetched'
+import { iconHint, parseIcon } from '@/icon'
 import { request } from '@/session'
 
 interface Catalog {
   revision: number
   items: { id: string; name: string }[]
   examples: { templateId: string; label: string; payload: object }[]
+  /** 已實測可由發送端指定的選項，沒有列出的停用。 */
+  options: string[]
 }
 interface Preview {
-  name: string; bytes: number; reason: string | null
+  name: string; bytes: number; reason: string | null; markdown: boolean; icon: string | null
   estimate: { title: string; message: string; priority: number } | null
 }
 const props = defineProps<{ topic: string; revision: number; sending: boolean; preferred?: string; example?: NotificationExample }>()
@@ -25,7 +28,12 @@ const examples = computed(() => catalog.value?.examples.filter(e => e.templateId
 const names = computed(() => catalog.value?.items.filter(t => !t.id.startsWith('builtin-')) ?? [])
 const payload = ref('')
 const name = ref('')
+/** 送出時以標頭指定，不寫入事件或模板。 */
+const markdown = ref(false)
+const icon = ref('')
 const error = ref('')
+/** 錯誤屬於哪個欄位，沒有指明時是 JSON。 */
+const invalid = ref<'payload' | 'icon' | 'markdown'>('payload')
 const notice = ref('')
 const missing = ref(false)
 /** 等待登錄模板後帶入的範例。 */
@@ -68,15 +76,24 @@ function invalidate() {
   error.value = ''
   emit('invalidate')
 }
-watch([payload, () => props.topic, () => props.revision, catalog], invalidate, { flush: 'sync' })
+watch([payload, markdown, icon, () => props.topic, () => props.revision, catalog], invalidate, { flush: 'sync' })
 watch(id, () => { payload.value = ''; loaded.value = undefined; invalidate() }, { flush: 'sync' })
 
-// 範例只從目錄取用，重設和載入都不觸發上游讀取。
+// 範例只從目錄取用，重設和載入都不觸發上游讀取。重設時格式與圖示一併清空，載入範例則保留。
 function load(sample?: object) {
   invalidate()
   loaded.value = undefined
+  if (!sample) [markdown.value, icon.value] = [false, '']
   payload.value = sample ? JSON.stringify(sample, null, 2) : ''
   editor.value?.focus()
+}
+
+/** 顯示原因並移到有問題的欄位。 */
+async function refuse(field: typeof invalid.value, reason: string) {
+  invalid.value = field
+  error.value = reason
+  await nextTick()
+  document.getElementById(field === 'payload' ? 'template-json' : `template-${field}`)?.focus()
 }
 
 // 回傳的行數含一行請求欄位，欄位位置以 UTF-8 位元組計。
@@ -84,18 +101,18 @@ async function showPreview() {
   if (busy.value || props.sending || !props.topic) return
   invalidate()
   const incompatible = loaded.value && describeIncompatibility(loaded.value, payload.value)
-  if (incompatible) {
-    error.value = `與範例不相容：${incompatible}。沒有送出；這是範例的規則，不代表 ntfy 也會拒絕。要改測其他資料，請先按「重設內容」。`
-    await nextTick()
-    editor.value?.focus()
-    return
-  }
+  if (incompatible) return refuse('payload', `與範例不相容：${incompatible}。沒有送出；這是範例的規則，不代表 ntfy 也會拒絕。要改測其他資料，請先按「重設內容」。`)
+  const address = parseIcon(icon.value)
+  if (address === undefined) return refuse('icon', iconHint)
   const current = generation
-  const body = new TemplateBody(props.topic, props.revision, id.value, payload.value)
+  const body = new TemplateBody(props.topic, props.revision, id.value, payload.value,
+    { ...(markdown.value && { markdown: true }), ...(address && { icon: address }) })
   busy.value = true
   try {
     const result = await request<Preview>('POST', path + '/preview', body)
     if (left || current !== generation) return
+    // 事件文字原樣嵌入請求，多餘的括號可能把內容變成選項；後台讀到的和表單不同時就不是單一物件。
+    if (!!result.markdown !== markdown.value || (result.icon ?? '') !== address) return await refuse('payload', '只能是一個 JSON 物件，請檢查結尾是否有多餘的內容。')
     preview.value = result
     confirmed.value = body
     await nextTick()
@@ -103,9 +120,8 @@ async function showPreview() {
   } catch (e) {
     if (left || current !== generation) return
     const position = e instanceof ApiError && e.line && e.column ? `第 ${Math.max(1, e.line - 1)} 行，第 ${e.column} 欄（UTF-8 位元組）。` : ''
-    error.value = position + describeError(e)
-    await nextTick()
-    editor.value?.focus()
+    const field = e instanceof ApiError && (e.field === 'icon' || e.field === 'markdown') ? e.field : 'payload'
+    await refuse(field, position + describeError(e))
   } finally {
     busy.value = false
   }
@@ -181,7 +197,17 @@ async function change(remove?: string) {
     </div>
     <label for="template-json">Webhook JSON</label>
     <p id="json-hint">請使用合成資料，不要貼入憑證。限 32 KiB 的物件，最多 16 層。</p>
-    <textarea id="template-json" name="payload" ref="editor" v-model="payload" rows="9" required wrap="off" spellcheck="false" class="w-full min-w-0 overflow-x-auto rounded-md border bg-background p-3 font-mono" :aria-invalid="!!error" :aria-describedby="error ? 'json-hint json-error' : 'json-hint'" />
+    <textarea id="template-json" name="payload" ref="editor" v-model="payload" rows="9" required wrap="off" spellcheck="false" class="w-full min-w-0 overflow-x-auto rounded-md border bg-background p-3 font-mono" :aria-invalid="!!error && invalid === 'payload'" :aria-describedby="error && invalid === 'payload' ? 'json-hint json-error' : 'json-hint'" />
+    <fieldset id="template-options" class="grid min-w-0 grid-cols-1 gap-2">
+      <legend class="font-medium">格式與圖示（選填）</legend>
+      <p>只套用到這次試送。ntfy 從發送端的標頭讀取這兩項，寫在模板或事件裡都沒有作用；正式服務要自行加上標頭。</p>
+      <label class="flex min-h-11 w-fit items-center gap-2"><input id="template-markdown" v-model="markdown" name="markdown" type="checkbox" :disabled="!catalog.options.includes('markdown')" :aria-describedby="error && invalid === 'markdown' ? 'json-error' : undefined">本文使用 Markdown</label>
+      <p v-if="!catalog.options.includes('markdown')">尚未確認這個 ntfy 版本能套用 Markdown，因此停用。</p>
+      <label for="template-icon">圖示網址</label>
+      <p id="template-icon-hint" class="text-sm">請填 https:// 開頭的 PNG 或 JPEG 直接連結，手機也要能連線。ntfy 官方只列出 Android App 支援圖示。後台不會下載圖片，請勿填入含有憑證的網址。</p>
+      <input id="template-icon" v-model="icon" name="icon" inputmode="url" autocapitalize="off" spellcheck="false" class="min-h-11 min-w-0 rounded-md border bg-background px-3" :disabled="!catalog.options.includes('icon')" :aria-invalid="!!error && invalid === 'icon'" :aria-describedby="error && invalid === 'icon' ? 'template-icon-hint json-error' : 'template-icon-hint'">
+      <p v-if="!catalog.options.includes('icon')">尚未確認這個 ntfy 版本能套用圖示，因此停用。</p>
+    </fieldset>
     <p v-if="error" id="json-error" role="alert" class="text-destructive">{{ error }}</p>
     <Button variant="outline" type="submit" class="justify-self-start" :disabled="busy">預覽模板</Button>
     <section v-if="preview" class="space-y-2 border-s-4 border-primary ps-3 wrap-anywhere">
@@ -193,6 +219,8 @@ async function change(remove?: string) {
         <p>優先度 {{ preview.estimate.priority }}。同名檔案可能覆蓋內建模板，以 ntfy 實際結果為準。</p>
       </template>
       <p v-else>{{ preview.reason }}</p>
+      <p>格式：{{ preview.markdown ? 'Markdown' : '純文字' }}</p>
+      <p>圖示：<span translate="no">{{ preview.icon ?? '無' }}</span></p>
       <p v-if="confirmed">確認後會真的通知訂閱者。</p>
       <Button v-if="confirmed" id="template-send" type="button" @click="confirm">確認發送</Button>
     </section>

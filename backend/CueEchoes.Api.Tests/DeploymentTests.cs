@@ -59,6 +59,26 @@ public sealed class DeploymentTests : IAsyncLifetime
         Assert.Equal(204, await LoginAsync("192.168.1.21", AdminLab.Password));
     }
 
+    [Fact]
+    public async Task 偽造主機與轉送埠不能繞過來源限制()
+    {
+        lab.Settings["Access:AllowedSources"] = "private";
+        Assert.Null(await lab.StartAsync());
+
+        foreach (var path in new[] { "/", "/api/session", "/healthz", "/v1/webhooks/cloudflare" })
+        {
+            var response = await lab.SendRawAsync(context =>
+            {
+                Prepare(context, "GET", path, "203.0.113.9", "192.168.1.20", "https");
+                context.Request.Host = new HostString("hooks.example.com");
+                context.Request.Headers["X-Forwarded-Host"] = "hooks.example.com";
+                context.Request.Headers["X-Forwarded-Port"] = "8081";
+            });
+            Assert.Equal(403, response.Response.StatusCode);
+            Assert.Equal(0, response.Response.Headers.SetCookie.Count);
+        }
+    }
+
     [Theory]
     [InlineData("nginx")]
     [InlineData("0.0.0.0/0")]

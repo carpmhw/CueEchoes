@@ -21,7 +21,9 @@ public sealed class WebAppTests : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains("CueEchoes", await response.Content.ReadAsStringAsync());
-        Assert.Contains("frame-ancestors 'none'", response.Headers.GetValues("Content-Security-Policy").Single());
+        // 只有圖片可以來自外部 HTTPS，供使用者載入通知圖示；腳本、樣式與連線仍限本站。
+        Assert.Equal("default-src 'self'; img-src 'self' https:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+            response.Headers.GetValues("Content-Security-Policy").Single());
         // 頁面引用的檔名含雜湊，更新版本後必須重新確認。
         Assert.True(response.Headers.CacheControl!.NoCache);
     }

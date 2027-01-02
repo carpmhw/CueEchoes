@@ -68,6 +68,28 @@
     }
   },
   {
+    "id": "pve-root-markdown",
+    "source": "Proxmox",
+    "label": "備份完成（自訂通知，Markdown 與圖示）",
+    "template": null,
+    "payload": {
+      "topic": "cueechoes-test",
+      "title": "Proxmox VE",
+      "message": "**備份成功**\n\n- 主機：`pve01`\n- VM：`101`\n- 耗時：3 分 12 秒",
+      "priority": 3,
+      "tags": [
+        "white_check_mark"
+      ],
+      "markdown": true,
+      "icon": "https://cdn.example.com/icons/proxmox.png"
+    },
+    "expected": {
+      "titleIncludes": "Proxmox VE",
+      "messageIncludes": "**備份成功**",
+      "priority": 3
+    }
+  },
+  {
     "id": "pve-invalid",
     "source": "Proxmox",
     "label": "反例：缺少 message",
@@ -108,6 +130,28 @@
     "expected": {
       "titleIncludes": "[RESOLVED] 監控節點",
       "messageIncludes": "測試節點連線恢復"
+    }
+  },
+  {
+    "id": "grafana-root-markdown",
+    "source": "Grafana",
+    "label": "節點告警（自訂通知，Markdown 與圖示）",
+    "template": null,
+    "payload": {
+      "topic": "cueechoes-test",
+      "title": "Grafana",
+      "message": "**節點離線，告警中**\n\n- 節點：`node01`\n- 持續時間：5 分鐘\n- 面板：[查看節點狀態](https://grafana.example.com/d/node)",
+      "priority": 4,
+      "tags": [
+        "warning"
+      ],
+      "markdown": true,
+      "icon": "https://cdn.example.com/icons/grafana.png"
+    },
+    "expected": {
+      "titleIncludes": "Grafana",
+      "messageIncludes": "**節點離線，告警中**",
+      "priority": 4
     }
   },
   {
@@ -371,6 +415,64 @@
     },
     "expected": {
       "rejectBeforePublish": "empty-alerts"
+    }
+  },
+  {
+    "id": "cloudflare-test",
+    "source": "Cloudflare",
+    "label": "最小測試",
+    "template": "ce-cloudflare",
+    "payload": {
+      "text": "Hello World!"
+    },
+    "expected": {
+      "titleIncludes": "Cloudflare",
+      "messageIncludes": "Hello World!",
+      "priority": 3
+    }
+  },
+  {
+    "id": "cloudflare-alert",
+    "source": "Cloudflare",
+    "label": "告警（含政策名稱）",
+    "template": "ce-cloudflare",
+    "payload": {
+      "text": "Tunnel 合成測試：連線中斷。",
+      "policy_name": "Tunnel Health"
+    },
+    "expected": {
+      "titleIncludes": "Cloudflare · Tunnel Health",
+      "messageIncludes": "Tunnel 合成測試：連線中斷。",
+      "priority": 3
+    }
+  },
+  {
+    "id": "cloudflare-root",
+    "source": "Cloudflare",
+    "label": "Relay 送到 ntfy 的內容（純文字）",
+    "template": null,
+    "payload": {
+      "topic": "cueechoes-test",
+      "title": "Cloudflare · Tunnel Health",
+      "message": "Tunnel 合成測試：連線中斷。",
+      "priority": 3
+    },
+    "expected": {
+      "titleIncludes": "Cloudflare · Tunnel Health",
+      "messageIncludes": "Tunnel 合成測試：連線中斷。",
+      "priority": 3
+    }
+  },
+  {
+    "id": "cloudflare-invalid",
+    "source": "Cloudflare",
+    "label": "反例：缺少 text",
+    "template": "ce-cloudflare",
+    "payload": {
+      "policy_name": "Tunnel Health"
+    },
+    "expected": {
+      "rejectBeforePublish": "missing-text"
     }
   }
 ]

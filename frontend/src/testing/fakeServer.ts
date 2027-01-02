@@ -1,5 +1,7 @@
+import { parseIcon } from '../icon'
 import { vi } from 'vitest'
 import type { AccessList, Capability, Dashboard, NtfyToken, NtfyUser, Reading, Status, TopicNote } from '@/ntfy'
+import type { RelayDelivery, RelayStatus } from '@/relay'
 import type { TokenInventory } from '@/tokenInventory'
 import type { TemplateList, TemplateRevision, TemplateView } from '@/templates'
 
@@ -73,12 +75,17 @@ function healthy() {
     '/api/test-notifications/templates': {
       revision: 0, items: ['github', 'grafana', 'alertmanager'].map(name => ({ id: `builtin-${name}`, name })),
       examples: [{ templateId: 'builtin-grafana', label: '告警', payload: { status: 'firing', title: '節點', message: '離線' } }],
+      options: ['markdown', 'icon'],
     },
     '/api/test-notifications/settings': {
       source: 'files', state: 'files', revision: 0, enabled: true, hasKeys: true, canVerify: true, canCustom: false, canTemplate: false, restrictions: {},
       topics: ['lab-alerts', 'lab-home'], deployed: ['lab-alerts', 'lab-home'], accounts: [], credentials: [],
       version: fresh('2.41.0'), health: fresh(true), candidate: null,
     },
+    '/api/relay/status': {
+      deployment: 'disabled', problem: null, readOnly: false, paused: true, pauseSaved: true, resumeProblem: '部署設定 Relay:Enabled 沒有開啟轉送。',
+      path: '/v1/webhooks/cloudflare', topic: null, template: null, history: { lastAccepted: null, lastFailure: null, unresolved: 0 }, refusals: null,
+    } as RelayStatus,
     '/api/audit?unresolved=false': { entries: [] as unknown[], next: null as number | null, retentionDays: 90 },
     '/api/audit?unresolved=true': { entries: [] as unknown[], next: null as number | null, retentionDays: 90 },
     '/api/topics': [topicNote('todo', '待辦提醒')],
@@ -86,6 +93,7 @@ function healthy() {
       editable: true,
       references: [
         { name: 'ce-proxmox', source: 'cueechoes', yaml: "title: '[PVE] {{ .title }}'\n" },
+        { name: 'ce-cloudflare', source: 'cueechoes', yaml: "message: '{{ .text }}'\n" },
         { name: 'github', source: 'ntfy', yaml: 'title: |\n  {{ .action | title }}\n' },
       ],
       items: [], registered: [],
@@ -132,9 +140,20 @@ export function useFakeServer({ authenticated = false, setupRequired = false } =
     drafts: {} as Record<string, TemplateRevision[]>,
     /** 取代模板寫入與驗證的回應；函式可以直接丟出例外來模擬斷線。 */
     rejectTemplate: undefined as (() => Response) | undefined,
+    /** 轉送紀錄，由新到舊；篩選與分頁由替身計算。 */
+    deliveries: [] as RelayDelivery[],
+    /** 取代暫停與恢復的回應。 */
+    rejectRelay: undefined as (() => Response) | undefined,
     generation: 1,
     calls: [] as string[],
     content: healthy(),
+  }
+  const unspecified = server.reply
+  /** 依 CustomNotification 的規則回傳自訂通知的預覽：沒有啟用的格式與圖示不出現在回應中。 */
+  function previewCustom({ revision: _, tags = [], title = '', priority = 3, markdown, icon, ...rest }: Record<string, unknown> & { tags?: string[] }) {
+    const url = typeof icon === 'string' ? parseIcon(icon) : ''
+    if (url === undefined) return Response.json({ field: 'icon', code: 'invalid-input', title: '圖示網址必須是 https:// 開頭的完整網址。' }, { status: 400 })
+    return Response.json({ title, priority, ...rest, tags: [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))], ...(markdown ? { markdown } : {}), ...(url ? { icon: url } : {}) })
   }
   /** 依 TemplateDrafts 的規則維護草稿：修改核對修訂、回復追加新修訂、封存後唯讀。格式檢查與預覽由測試指定結果。 */
   function templates(call: string, path: string, json?: string) {
@@ -258,6 +277,17 @@ export function useFakeServer({ authenticated = false, setupRequired = false } =
       return new Response(null, { status: 204 })
     }
     if (path.startsWith('/api/notification-templates/') || call === 'POST /api/notification-templates') return templates(call, path.slice('/api/notification-templates'.length), init.body as string | undefined)
+    if (path.startsWith('/api/relay/deliveries?')) {
+      const query = new URLSearchParams(path.split('?')[1])
+      const [result, page] = [query.get('result'), Number(query.get('page'))]
+      const items = server.deliveries.filter((item) => !result || (result === 'unresolved' ? item.unresolved : item.outcome === result))
+      return Response.json({ items: items.slice((page - 1) * 50, page * 50), total: items.length, page, pageSize: 50, retentionDays: 14 })
+    }
+    if (call === 'POST /api/relay/pause' || call === 'POST /api/relay/resume') {
+      if (server.rejectRelay) return server.rejectRelay()
+      server.content['/api/relay/status'] = { ...server.content['/api/relay/status'], paused: path.endsWith('pause'), pauseSaved: true }
+      return new Response(null, { status: 204 })
+    }
     if (path.startsWith('/api/audit/export?')) return server.reply()
     if (init.method === 'GET' && /^\/api\/audit\/\d+$/.test(path) && !(path in server.content)) return problem(404)
     if (init.method !== 'GET' && /^\/api\/(users|acl|test-notifications|audit)/.test(path)) {
@@ -270,6 +300,7 @@ export function useFakeServer({ authenticated = false, setupRequired = false } =
         // 保留原文。
       }
       server.changes.push({ call, body })
+      if (path === '/api/test-notifications/custom/preview' && server.reply === unspecified) return previewCustom(body as Record<string, unknown>)
       return server.reply()
     }
     return Response.json(content)

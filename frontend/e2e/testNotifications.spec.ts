@@ -115,6 +115,15 @@ test('命名模板只在確認後送出並清除失效回應', async ({ page, no
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
   await page.locator('#template-example').press('Enter')
   await expect(page.locator('#template-send')).toHaveCount(0)
+  // 格式與圖示獨立於事件；不合規時在本機擋下，不取圖。
+  const icon = page.locator('#template-icon')
+  await page.getByRole('checkbox', { name: '本文使用 Markdown' }).press('Space')
+  await icon.fill('http://cdn.example.com/a.png')
+  await preview.press('Enter')
+  await expect(icon).toBeFocused()
+  await expect(icon).toHaveAccessibleDescription(/不可包含帳號密碼/)
+  await expectAccessible(page)
+  await icon.fill('https://cdn.example.com/icon.png')
   await preview.press('Enter')
   await expect(page.getByRole('heading', { name: '本機預估' })).toBeFocused()
   await expectAccessible(page)
@@ -126,8 +135,10 @@ test('命名模板只在確認後送出並清除失效回應', async ({ page, no
   await expect(page.getByRole('heading', { name: 'ntfy 實際結果' })).toBeVisible()
   await expect(page.getByText('已收到相同識別碼的通知')).toBeVisible()
   expect(ntfy.writes).toEqual(['POST /lab-alerts'])
+  expect(ntfy.requests.filter(({ path }) => path === '/lab-alerts').map(({ options }) => options)).toEqual([['grafana', 'true', 'https://cdn.example.com/icon.png']])
   await expectAccessible(page)
   await page.locator('#template-reset').press('Enter')
+  await expect(icon).toHaveValue('')
   await expect(page.getByRole('heading', { name: 'ntfy 實際結果' })).toHaveCount(0)
   await page.locator('#template-example').press('Enter')
   let release!: () => void
@@ -288,6 +299,185 @@ test.describe('自訂通知', () => {
     await expect(page.getByLabel('管理員密碼')).toBeVisible()
     await expect(page.locator('#custom-message')).toHaveCount(0)
   })
+})
+
+// 1×1 的 PNG，只用來確認瀏覽器成功顯示。
+const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+
+test('Markdown 預覽不執行內容也不自動連外，圖示按下才載入', async ({ page, notificationAdmin, ntfy, consoleErrors }, info) => {
+  // 圖片主機由測試攔截，不會真的連外；記下每個離開後台的請求。
+  const outside: { url: string; referer?: string }[] = []
+  await page.context().route((url) => url.hostname !== '127.0.0.1', async (route) => {
+    const request = route.request()
+    outside.push({ url: request.url(), referer: (await request.allHeaders()).referer })
+    const name = new URL(request.url()).pathname
+    if (name.startsWith('/icon')) return route.fulfill({ contentType: 'image/png', body: pixel })
+    if (name === '/login.png') return route.fulfill({ status: 401, contentType: 'text/html', body: '登入' })
+    if (name === '/broken.png') return route.fulfill({ contentType: 'image/png', body: 'not an image' })
+    return route.fulfill({ status: 404 })
+  })
+  const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  await page.goto(`${notificationAdmin}/test`)
+  await page.getByLabel('管理員密碼').fill(password)
+  await page.getByRole('button', { name: '登入' }).click()
+  await page.getByRole('radio', { name: '自訂通知' }).check()
+  await page.getByRole('radio', { name: 'lab-alerts' }).check()
+  await page.getByRole('radio', { name: 'Markdown' }).check()
+
+  const message = page.locator('#custom-message')
+  const body = page.locator('#custom-panel-preview [data-body]')
+  const tabs = page.getByRole('tab')
+  const narrow = await page.getByRole('tablist').isVisible()
+  expect(narrow).toBe(info.project.name === '窄螢幕')
+  /** 窄螢幕以鍵盤切換頁籤；寬螢幕兩邊並排，不需要切換。 */
+  const showPanel = async (name: '原文' | '預覽') => {
+    if (!narrow || await tabs.filter({ hasText: name }).getAttribute('aria-selected') === 'true') return
+    await page.locator('[role=tab][aria-selected=true]').press(name === '預覽' ? 'ArrowRight' : 'ArrowLeft')
+    await expect(tabs.filter({ hasText: name })).toBeFocused()
+  }
+
+  const hostile = '<script>window.hacked = 1</script>\n\n<img src="https://cdn.example.com/html.png" onerror="window.hacked = 1">\n\n[壞連結](javascript:window.hacked=1) ![內文圖](https://cdn.example.com/body.png)\n\n[好連結](https://example.com/docs)'
+  await message.fill(hostile)
+  await showPanel('預覽')
+  await expect(message).toBeVisible({ visible: !narrow })
+  await expect(body).toContainText('<script>window.hacked = 1</script>')
+  await expect(body).toContainText('［圖片：內文圖］')
+  await expect(body.getByRole('link')).toHaveCount(1)
+  await expect(body.locator('img, script')).toHaveCount(0)
+  expect(await page.evaluate(() => 'hacked' in window)).toBe(false)
+  await expectAccessible(page)
+
+  // 長網址、長單字與程式碼都留在預覽區內。
+  await showPanel('原文')
+  await message.fill(`**備份失敗**\n\n- 主機：\`pve01\`\n\n\`\`\`\n${'  long_command --flag '.repeat(20)}\n${'x'.repeat(200)}\n\`\`\`\n\n<https://example.com/${'a'.repeat(200)}>`)
+  await showPanel('預覽')
+  await expect(body.locator('strong')).toHaveText('備份失敗')
+  expect(await overflow()).toBeLessThanOrEqual(0)
+  await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-自訂通知-Markdown.png`, fullPage: true })
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
+  expect(await overflow()).toBeLessThanOrEqual(0)
+  await page.evaluate(() => { document.documentElement.style.fontSize = '' })
+
+  const icon = page.locator('#custom-icon')
+  const load = page.getByRole('button', { name: '載入圖示' })
+  const image = page.getByRole('img', { name: '通知圖示' })
+  await icon.fill('https://cdn.example.com/icon.png?v=1')
+  await expect(load).toBeVisible()
+  expect(outside).toEqual([])
+  await load.press('Enter')
+  await expect(image).toBeVisible()
+  await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(1)
+  await expect(page.getByRole('button', { name: '收起圖示' })).toBeFocused()
+  await expectAccessible(page)
+  expect(outside).toEqual([{ url: 'https://cdn.example.com/icon.png?v=1', referer: undefined }])
+
+  // 換址後不自動重取；失效、需登入與不是圖片的網址都只影響圖示。
+  for (const name of ['missing.png', 'login.png', 'broken.png']) {
+    await icon.fill(`https://cdn.example.com/${name}`)
+    await expect(image).toHaveCount(0)
+    const before = outside.length
+    await page.waitForTimeout(200)
+    expect(outside).toHaveLength(before)
+    await load.press('Enter')
+    await expect(page.getByText('圖示無法載入')).toBeVisible()
+    await expect(body.locator('strong')).toHaveText('備份失敗')
+    expect(outside.slice(before)).toEqual([{ url: `https://cdn.example.com/${name}`, referer: undefined }])
+  }
+  await expectAccessible(page)
+  for (const error of consoleErrors.splice(0)) expect(error).toMatch(/Failed to load resource.*(404|401)/)
+
+  // 本機預覽不會解鎖發送；確認後只送一次，內容與格式和確認畫面相同。
+  await expect(page.getByRole('button', { name: '確認發送' })).toHaveCount(0)
+  await icon.fill('https://cdn.example.com/icon.png')
+  await page.getByRole('button', { name: '預覽通知' }).press('Enter')
+  await expect(page.getByRole('heading', { name: '自訂通知預覽' })).toBeFocused()
+  await expect(page.locator('#custom-preview')).toContainText('https://cdn.example.com/icon.png')
+  await expectAccessible(page)
+  expect(ntfy.writes).toEqual([])
+  await page.getByRole('button', { name: '確認發送' }).press('Enter')
+  await expect(page.getByText('已收到相同識別碼的通知')).toBeVisible()
+  expect(ntfy.writes).toEqual(['POST /'])
+  expect(ntfy.messages).toEqual([expect.objectContaining({ markdown: true, icon: 'https://cdn.example.com/icon.png' })])
+
+  // 離頁後再回來，不留下圖示也不重新連線。
+  const before = outside.length
+  await visit(page, '操作紀錄')
+  await visit(page, '測試通知')
+  await page.getByRole('radio', { name: '自訂通知' }).check()
+  await expect(icon).toHaveValue('')
+  await expect(page.getByRole('radio', { name: '純文字' })).toBeChecked()
+  expect(outside).toHaveLength(before)
+})
+
+test('鍵盤使用 Markdown 快捷鍵，焦點與選取留在本文', async ({ page, notificationAdmin, ntfy }) => {
+  await page.goto(`${notificationAdmin}/test`)
+  await page.getByLabel('管理員密碼').fill(password)
+  await page.getByRole('button', { name: '登入' }).click()
+  await page.getByRole('radio', { name: '自訂通知' }).check()
+  await page.getByRole('radio', { name: 'Markdown' }).check()
+  const message = page.locator('#custom-message')
+  await message.fill('備份成功')
+  await message.press('ControlOrMeta+a')
+  await page.getByRole('button', { name: '粗體' }).press('Enter')
+  await expect(message).toBeFocused()
+  await expect(message).toHaveValue('**備份成功**')
+  // 選取留在文字上，可以直接改寫；復原會回到套用之前。
+  await page.keyboard.insertText('備份失敗')
+  await expect(message).toHaveValue('**備份失敗**')
+  await message.press('ControlOrMeta+z')
+  await message.press('ControlOrMeta+z')
+  await expect(message).toHaveValue('備份成功')
+  await message.press('End')
+  await page.getByRole('button', { name: '連結' }).press('Enter')
+  await page.keyboard.insertText('https://example.com')
+  await expect(message).toHaveValue('備份成功[說明文字](https://example.com)')
+  await message.press('ControlOrMeta+a')
+  await page.getByRole('button', { name: '清單' }).press('Enter')
+  await expect(message).toHaveValue('- 備份成功[說明文字](https://example.com)')
+  expect(ntfy.writes).toEqual([])
+})
+
+test('鍵盤套用清單與行內程式碼，可一次復原且舊確認失效', async ({ page, notificationAdmin, ntfy }) => {
+  const outside: string[] = []
+  await page.route('https://cdn.example.com/**', (route) => { outside.push(route.request().url()); return route.abort() })
+  await page.goto(`${notificationAdmin}/test`)
+  await page.getByLabel('管理員密碼').fill(password)
+  await page.getByRole('button', { name: '登入' }).click()
+  await page.getByRole('radio', { name: '自訂通知' }).check()
+  await page.getByRole('radio', { name: 'lab-alerts' }).check()
+  await page.getByRole('radio', { name: 'Markdown' }).check()
+  await page.locator('#custom-icon').fill('https://cdn.example.com/icon.png')
+  const message = page.locator('#custom-message')
+  const confirm = page.getByRole('button', { name: '確認發送' })
+  const selected = () => message.evaluate((field: HTMLTextAreaElement) => field.value.slice(field.selectionStart, field.selectionEnd))
+
+  // 第一項連同換行一起選取，第二項只選取到行尾。
+  for (const [label, keys, after, selection] of [
+    ['清單', ['Shift+ArrowDown'], '- 執行 echo `date`\n第二行', '- 執行 echo `date`'],
+    ['行內程式碼', ['Shift+End'], '`` 執行 echo `date` ``\n第二行', '執行 echo `date`'],
+  ] as const) {
+    const before = '執行 echo `date`\n第二行'
+    await message.fill(before)
+    await page.getByRole('button', { name: '預覽通知' }).press('Enter')
+    await expect(page.getByRole('heading', { name: '自訂通知預覽' })).toBeFocused()
+    await expect(confirm).toBeVisible()
+
+    await message.press('ControlOrMeta+Home')
+    for (const key of keys) await message.press(key)
+    await tabTo(page, page.getByRole('button', { name: label, exact: true }), 'Shift+Tab')
+    await page.keyboard.press('Enter')
+    await expect(message).toBeFocused()
+    await expect(message).toHaveValue(after)
+    expect(await selected()).toBe(selection)
+    await expect(confirm).toHaveCount(0)
+
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(message).toBeFocused()
+    await expect(message).toHaveValue(before)
+    await expect(confirm).toHaveCount(0)
+  }
+  expect(ntfy.writes).toEqual([])
+  expect(outside).toEqual([])
 })
 
 test('確認後逐題驗證，離頁再回來只讀取作業', async ({ page, notificationAdmin, ntfy }) => {

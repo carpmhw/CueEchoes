@@ -7,6 +7,7 @@ using CueEchoes.Api.Audit;
 using CueEchoes.Api.Identity;
 using CueEchoes.Api.Monitoring;
 using CueEchoes.Api.Ntfy;
+using CueEchoes.Api.Relay;
 using CueEchoes.Api.Templates;
 using CueEchoes.Api.Topics;
 using Microsoft.AspNetCore.Antiforgery;
@@ -30,6 +31,8 @@ public static class AdminHost
         var builder = WebApplication.CreateBuilder(args);
         // 框架的請求起訖訊息含完整查詢字串，即使開啟詳細診斷也不記錄。
         builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+        // 格式錯誤的請求會連同整行標頭寫進日誌，可能帶有 Cookie 或 Webhook 的 Secret。
+        builder.Logging.AddFilter("Microsoft.AspNetCore.Server.Kestrel.BadRequests", LogLevel.Warning);
         var services = builder.Services;
         // 資料庫被其他程式鎖定時預設等 30 秒，期間所有變更都會排隊，因此縮短。
         services.AddDbContextFactory<AdminDbContext>(options => options.UseSqlite($"Data Source={builder.Configuration["Database:Path"]};Default Timeout=5"));
@@ -92,6 +95,9 @@ public static class AdminHost
         services.AddSingleton<RequestMetrics>();
         services.AddSingleton<MetricsServer>();
         services.AddHostedService(provider => provider.GetRequiredService<MetricsServer>());
+        services.AddSingleton<RelayStore>();
+        services.AddSingleton<RelayServer>();
+        services.AddHostedService(provider => provider.GetRequiredService<RelayServer>());
         services.AddProblemDetails();
         // 缺少欄位或傳入 null 時在解析階段就回 400，端點不必逐一檢查。
         services.ConfigureHttpJsonOptions(options =>
@@ -135,6 +141,9 @@ public static class AdminHost
         {
             if (context.Request.Path == "/healthz")
                 context.Response.StatusCode = await CanReadDatabaseAsync(app.Services) ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable;
+            // Webhook 只由轉送入口的專用埠處理。在這裡結束，才不會被當成頁面網址而回傳前端。
+            else if (context.Request.Path.StartsWithSegments("/v1/webhooks"))
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
             else
                 await next(context);
         });
@@ -145,7 +154,8 @@ public static class AdminHost
         app.Use((context, next) =>
         {
             var headers = context.Response.Headers;
-            headers.ContentSecurityPolicy = "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+            // 外部 HTTPS 圖片只供使用者按下「載入圖示」時顯示；其他來源仍限本站。
+            headers.ContentSecurityPolicy = "default-src 'self'; img-src 'self' https:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
             headers.XContentTypeOptions = "nosniff";
             headers["Referrer-Policy"] = "same-origin";
             // 新建 Token 的明文只能出現一次，不可留在瀏覽器或代理的快取；其他管理資料也不需要快取。
@@ -175,6 +185,7 @@ public static class AdminHost
         app.MapTestNotificationEndpoints();
         app.MapTemplateEndpoints();
         app.MapAuditEndpoints();
+        app.MapRelayEndpoints();
         app.MapTopicEndpoints();
         app.MapFallback("/api/{**path}", () => Results.NotFound());
         app.MapFallbackToFile("index.html", webApp).AllowAnonymous();
@@ -200,7 +211,11 @@ public static class AdminHost
             return "無法獨占後台資料，請確認沒有其他服務或復原命令正在執行。";
         }
         await using var scope = app.Services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<AdminDbContext>().Database.MigrateAsync();
+        var db = scope.ServiceProvider.GetRequiredService<AdminDbContext>();
+        await db.Database.MigrateAsync();
+        // 還原備份時以唯讀啟動核對資料。備份可能停在已恢復轉送的狀態，先改回暫停，解除唯讀後才不會自動開始發布。
+        if (app.Configuration.GetValue<bool>("Writes:ReadOnly"))
+            await db.RelayStates.ExecuteUpdateAsync(state => state.SetProperty(s => s.Paused, true));
         return await AdminAccount.EnsureCreatedAsync(
             scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>(), app.Configuration["Admin:PasswordFile"],
             app.Services.GetRequiredService<AdminSetup>(), app.Logger);

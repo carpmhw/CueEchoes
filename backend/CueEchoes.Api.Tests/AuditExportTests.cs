@@ -40,7 +40,7 @@ public class AuditExportTests
                 foreach (var row in JsonNode.Parse(text)!.AsArray())
                 {
                     Assert.True((bool)row!["unresolved"]!);
-                    Assert.Equal(15, row.AsObject().Count);
+                    Assert.Equal(17, row.AsObject().Count);
                     ids.Add((int)row["id"]!);
                 }
             }
@@ -48,7 +48,7 @@ public class AuditExportTests
             {
                 using var parser = new TextFieldParser(new StringReader(text));
                 parser.SetDelimiters(",");
-                Assert.Equal(15, parser.ReadFields()!.Length);
+                Assert.Equal(17, parser.ReadFields()!.Length);
                 while (!parser.EndOfData) ids.Add(int.Parse(parser.ReadFields()![0]));
             }
             Assert.Equal(Enumerable.Range(1, count).Reverse(), ids);

@@ -9,6 +9,7 @@ import ExamplesPage from './pages/ExamplesPage.vue'
 import HomePage from './pages/HomePage.vue'
 import LoginPage from './pages/LoginPage.vue'
 import PermissionsPage from './pages/PermissionsPage.vue'
+import RelayPage from './pages/RelayPage.vue'
 import SettingsPage from './pages/SettingsPage.vue'
 import SetupPage from './pages/SetupPage.vue'
 import TemplatesPage from './pages/TemplatesPage.vue'
@@ -48,6 +49,7 @@ export function createAppRouter(history: RouterHistory) {
           { path: 'topics', component: TopicsPage, meta: { title: '主題與規則', wide: true } },
           { path: 'permissions', component: PermissionsPage, meta: { title: '權限檢查' } },
           { path: 'test', component: TestPage, meta: { title: '測試通知' } },
+          { path: 'relay', component: RelayPage, meta: { title: 'Webhook 轉送' } },
           { path: 'audit', component: AuditPage, meta: { title: '操作紀錄', wide: true } },
           { path: 'audit/:id(\\d+)', component: AuditDetailPage, meta: { title: '操作詳情', parent: '/audit' } },
           { path: 'settings', component: SettingsPage, meta: { title: '設定' } },

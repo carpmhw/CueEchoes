@@ -36,7 +36,7 @@ const published = (calls: string[]) => calls.filter((call) => /^(POST|PUT|DELETE
 
 describe('相容性規則', () => {
   test('每個來源至少兩筆有效狀態與一筆反例，標示與檢查結果一致', () => {
-    expect(Object.keys(sources).sort()).toEqual(['Alertmanager', 'GitHub', 'Grafana', 'Proxmox', 'Synology', 'UPS'])
+    expect(Object.keys(sources).sort()).toEqual(['Alertmanager', 'Cloudflare', 'GitHub', 'Grafana', 'Proxmox', 'Synology', 'UPS'])
     for (const source of Object.keys(sources)) {
       const items = examples.filter((item) => item.source === source)
       const reasons = items.map((item) => findIncompatibility((item.template ?? 'root') as ExampleFormat, item.payload))
@@ -65,8 +65,15 @@ describe('相容性規則', () => {
     ['留言事件', 'github', () => ({ ...payload('github-opened'), comment: { id: 1 } }), 'unsupported-demo-event'],
     ['issue 缺少網址', 'github', () => { const data = payload('github-opened'); delete data.issue.html_url; return data }, 'missing-issue.html_url'],
     ['原型上的名稱', 'github', () => ({ action: 'constructor', issue: { number: 1, title: 'a', html_url: 'b', user: {} }, repository: {} }), 'missing-issue.user.html_url'],
+    ['沒有政策名稱', 'ce-cloudflare', () => ({ text: 'Hello World!' }), null],
+    ['空白的內容', 'ce-cloudflare', () => ({ text: ' ', policy_name: 'Tunnel Health' }), 'missing-text'],
     ['不是物件', 'grafana', () => [], 'missing-status'],
     ['是 null', 'root', () => null, 'missing-topic'],
+    ['格式與圖示', 'root', () => payload('pve-root-markdown'), null],
+    ['格式是文字', 'root', () => ({ ...payload('pve-root-markdown'), markdown: 'true' }), 'invalid-markdown'],
+    ['圖示是 null', 'root', () => ({ ...payload('pve-root-markdown'), icon: null }), 'invalid-icon'],
+    ['圖示不是 HTTPS', 'root', () => ({ ...payload('pve-root-markdown'), icon: 'http://cdn.example.com/a.png' }), 'invalid-icon'],
+    ['模板事件有同名鍵', 'grafana', () => ({ ...payload('grafana-firing'), markdown: 'x', icon: 1 }), null],
   ])('%s（%s）', (_, format, data, reason) => expect(findIncompatibility(format, data())).toBe(reason))
 })
 
@@ -143,6 +150,24 @@ describe('範例頁', () => {
     vi.unstubAllGlobals()
   })
 
+  test('Cloudflare 範例分開說明收件網址與模板測試，並提醒停機會中斷', async () => {
+    const server = openTests()
+    const { app } = await open('/examples')
+    await press(app, '載入 Cloudflare：告警（含政策名稱）')
+    const shown = text(app)
+    for (const part of ['cf-webhook-auth', '不會補送', '電子郵件', 'Relay__Cloudflare__Template', '優先度 3，由模板固定', '真實來源：未驗證']) expect(shown).toContain(part)
+    // 收件網址屬於轉送入口，curl 只用來測試 ntfy 上的模板，兩者的憑證不同。
+    expect(shown).toContain('https://hooks.example.com/v1/webhooks/cloudflare')
+    expect(shown).toContain('curl -H "Authorization: Bearer $NTFY_TOKEN"')
+    expect(shown).not.toContain('severity')
+    expect(links(app)).toContain('/relay')
+
+    await press(app, '載入 Cloudflare：Relay 送到 ntfy 的內容（純文字）')
+    expect(text(app)).toContain('優先度 3，固定值')
+    expect(text(app)).not.toContain('Relay__Cloudflare__Template')
+    expect(server.changes).toEqual([])
+  })
+
   test('根路徑範例說明固定優先度，並帶到自訂通知', async () => {
     openTests()
     const { app } = await open('/examples')
@@ -151,6 +176,22 @@ describe('範例頁', () => {
     expect(text(app)).toContain('標籤 warning')
     expect(links(app)).toContain('/test?example=pve-root')
     expect(links(app).some((href) => href.startsWith('/templates'))).toBe(false)
+  })
+
+  test.each([['pve-root-markdown', 'Proxmox VE：備份完成（自訂通知，Markdown 與圖示）'], ['grafana-root-markdown', 'Grafana：節點告警（自訂通知，Markdown 與圖示）']])('%s 說明格式與要替換的圖示，不載入圖片', async (id, name) => {
+    const server = openTests()
+    const { app } = await open('/examples')
+    await press(app, `載入 ${name}`)
+    for (const part of ['格式 Markdown', payload(id).icon, '請換成自己的']) expect(text(app)).toContain(part)
+    expect(JSON.parse(app.get('#example-payload').text())).toEqual(payload(id))
+    // 服務不會送出這種格式，不能引導使用者把它設成 Webhook。
+    expect(text(app)).toContain('不是 Proxmox VE 或 Grafana 的設定')
+    expect(text(app)).not.toContain('Webhook 網址')
+    expect(text(app)).toContain('curl')
+    expect(text(app)).not.toContain('PVE 的 Body')
+    expect(app.find('#example-card img').exists()).toBe(false)
+    expect(links(app)).toContain(`/test?example=${id}`)
+    expect(server.changes).toEqual([])
   })
 
   test.each(cases.filter((item) => item.expected.rejectBeforePublish).map((item) => [item.id, item.source, item.label] as const))('反例 %s 說明原因且不提供試送', async (id, source, label) => {
@@ -247,6 +288,51 @@ describe('載入至測試通知', () => {
     expect([field('title'), field('message'), field('priority'), field('tags')]).toEqual(['[PVE][warning] 備份提醒', '請檢查測試工作。', '4', 'warning'])
     expect(app.findAll<HTMLInputElement>('input[name=topic]').some((input) => input.element.checked)).toBe(false)
     expect(server.changes).toEqual([])
+  })
+
+  test.each(['pve-root-markdown', 'grafana-root-markdown'])('%s 帶入全部欄位，退出保留輸入，重設後清空', async (id) => {
+    const server = openTests()
+    const { app } = await open(`/test?example=${id}`)
+    const sample = payload(id)
+    const value = (name: string) => app.get<HTMLInputElement>(`[name=${name}]`).element.value
+    const values = () => [value('title'), value('message'), value('priority'), value('tags'), app.get<HTMLInputElement>('input[name=format]:checked').element.value, value('icon')]
+    expect(values()).toEqual([sample.title, sample.message, String(sample.priority), sample.tags.join(', '), 'markdown', sample.icon])
+    expect(app.findAll<HTMLInputElement>('input[name=topic]').some((input) => input.element.checked)).toBe(false)
+    expect(app.find('main img').exists()).toBe(false)
+    expect(server.changes).toEqual([])
+
+    await app.get('input[value=lab-home]').setValue()
+    const preview = async () => {
+      await app.get('main form').trigger('submit')
+      await settle()
+      expect(app.find('#custom-send').exists()).toBe(true)
+    }
+    await preview()
+    expect(server.changes.at(-1)!.body).toMatchObject({ topic: 'lab-home', markdown: true, icon: sample.icon })
+    await press(app, '載入圖示')
+    expect(app.find('main img').exists()).toBe(true)
+    const before = values()
+    await press(app, '改用一般自訂通知')
+    expect(app.find('#custom-send').exists()).toBe(false)
+    expect(app.find('main img').exists()).toBe(false)
+    expect(values()).toEqual(before)
+
+    await preview()
+    await press(app, '載入圖示')
+    await press(app, '重設內容')
+    expect(app.find('#custom-send').exists()).toBe(false)
+    expect(app.find('main img').exists()).toBe(false)
+    expect(values()).toEqual(['', '', '3', '', 'plain', ''])
+    expect(app.get<HTMLInputElement>('input[value=lab-home]').element.checked).toBe(true)
+    expect(published(server.calls)).toEqual([])
+  })
+
+  test('沒有標籤的根路徑範例也能帶入', async () => {
+    openTests()
+    const { app } = await open('/test?example=cloudflare-root')
+    expect(app.get<HTMLInputElement>('input[value=custom]').element.checked).toBe(true)
+    expect(app.get<HTMLInputElement>('[name=message]').element.value).toBe(payload('cloudflare-root').message)
+    expect(app.get<HTMLInputElement>('[name=tags]').element.value).toBe('')
   })
 
   test.each([

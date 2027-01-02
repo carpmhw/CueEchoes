@@ -12,6 +12,8 @@ var app = AdminHost.Build(AdminHost.CreateBuilder(args));
 if (await app.InitializeAsync() is { } problem)
 {
     app.Logger.LogCritical("無法啟動：{Problem}", problem);
+    // 日誌由背景執行緒輸出，釋放時才會等它寫完；直接結束偶爾會遺失上面這一行。
+    await app.DisposeAsync();
     return 1;
 }
 await app.RunAsync();

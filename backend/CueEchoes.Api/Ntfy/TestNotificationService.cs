@@ -70,7 +70,7 @@ public sealed partial class TestNotificationService
     }
 
     internal bool AllowsCustom => sources.AllowCustom && switches.DescribeClosed(Operation) == null
-        && manifest[Operation].Request.SequenceEqual(["topic", "title", "message", "priority", "tags"]);
+        && manifest[Operation].Request.SequenceEqual(["topic", "title", "message", "priority", "tags", "markdown", "icon"]);
 
     // 預覽在取得本機快照後即返回，不查詢上游、不扣配額。
     internal async Task<IResult> CustomAsync(HttpContext context, System.Text.Json.JsonElement body, bool preview)
@@ -83,7 +83,7 @@ public sealed partial class TestNotificationService
         try
         {
             if (CustomNotification.Parse(body, out revision, out input) is { } field)
-                return Results.BadRequest(new { field, code = "invalid-input", title = "請檢查欄位格式與長度，完整通知不得超過 4096 位元組。" });
+                return Results.BadRequest(new { field, code = "invalid-input", title = field == "icon" ? CustomNotification.IconHint : "請檢查欄位格式與長度，完整通知不得超過 4096 位元組。" });
         }
         catch (InvalidOperationException)
         {
@@ -146,7 +146,11 @@ public sealed partial class TestNotificationService
             var custom = request?.Content;
             var matchId = custom != null || template != null;
             var action = template != null ? "message.publish.template" : custom == null ? Operation : "message.publish.custom";
-            if (await audit.BeginAsync(actor, action, new AuditTarget(publisher, topic)) is not { } entry)
+            // 基本測試與停用的選項記為未知，不記成關閉。
+            var options = template != null ? CapabilityEvaluator.TemplateOptions(manifest) : custom != null ? ["markdown", "icon"] : [];
+            if (await audit.BeginAsync(actor, action, new AuditTarget(publisher, topic,
+                Markdown: options.Contains("markdown") ? custom?.Markdown ?? template!.Markdown : null,
+                HasIcon: options.Contains("icon") ? (custom?.Icon ?? template?.Icon) != null : null)) is not { } entry)
                 return ChangeService.Refuse(new Refusal(StatusCodes.Status503ServiceUnavailable, "audit-unavailable", "無法寫入稽核紀錄，因此沒有送出測試。請檢查後台的資料庫。"));
 
             var text = $"測試碼 {entry.TrackingId}";

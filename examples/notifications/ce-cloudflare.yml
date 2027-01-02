@@ -1,0 +1,3 @@
+title: 'Cloudflare{{ with .policy_name }} · {{ . }}{{ end }}'
+message: '{{ .text }}'
+priority: '3'

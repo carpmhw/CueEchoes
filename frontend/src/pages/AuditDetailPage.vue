@@ -76,6 +76,8 @@ watch(() => route.params.id, () => {
     <p>結束（台北）：{{ entry.completedAt ? clock.format(new Date(entry.completedAt)) : '尚無紀錄' }}</p>
     <p>原始結果：{{ outcomeLabel(entry) }}</p>
     <p v-if="entry.received !== null">{{ entry.received ? '測試接收端已收到' : '未驗證送達' }}</p>
+    <p v-if="typeof entry.markdown === 'boolean'">格式：{{ entry.markdown ? 'Markdown' : '純文字' }}</p>
+    <p v-if="typeof entry.hasIcon === 'boolean'">圖示：{{ entry.hasIcon ? '有' : '無' }}</p>
     <h2 class="border-t pt-4 text-lg font-bold">人工核對</h2>
     <p v-if="entry.review" role="status">{{ decisions[entry.review.decision] }} · {{ entry.review.reviewer }} · {{ clock.format(new Date(entry.review.reviewedAt)) }}（台北）</p>
     <p v-else>尚無核對結論</p>

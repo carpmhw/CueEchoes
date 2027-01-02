@@ -18,7 +18,7 @@ COPY backend/Directory.Build.props backend/
 COPY backend/CueEchoes.Api/CueEchoes.Api.csproj backend/CueEchoes.Api/packages.lock.json backend/CueEchoes.Api/
 RUN dotnet restore backend/CueEchoes.Api --locked-mode
 COPY backend/CueEchoes.Api backend/CueEchoes.Api
-COPY examples/notifications/ce-proxmox.yml examples/notifications/
+COPY examples/notifications/ce-proxmox.yml examples/notifications/ce-cloudflare.yml examples/notifications/
 COPY --from=frontend /src/backend/CueEchoes.Api/wwwroot backend/CueEchoes.Api/wwwroot
 # 顯示在總覽的版本。建置環境沒有 .git，要由外部傳入；沒有傳入時總覽顯示無法辨識。
 ARG CUEECHOES_VERSION=

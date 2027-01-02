@@ -130,7 +130,7 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
     internal Task<ProbeResult> PublishAsync(ProbeCredential tokenSetting, string topic, string title, string message, CustomNotification? custom) =>
         SendWithTokenAsync(tokenSetting, token => SendAsync(HttpMethod.Post, "/", custom is null ? new { topic, title, message } : custom, token));
 
-    // 命名模板只接受原始物件，內部同名選項不可參與路徑或標頭組合。
+    // 命名模板只接受原始物件，內部同名選項不可參與路徑或標頭組合；格式與圖示只來自試送表單。
     internal Task<ProbeResult> PublishTemplateAsync(ProbeCredential publisher, string topic, TemplateProbe template) =>
         SendWithTokenAsync(publisher, token => SendAsync(HttpMethod.Post, $"/{topic}", template, token));
 
@@ -202,7 +202,14 @@ public sealed partial class NtfyAdminClient(IConfiguration configuration, TimePr
                 _ => JsonContent.Create(body),
             },
         };
-        if (body is TemplateProbe template) request.Headers.Add("X-Template", template.Item.Name);
+        if (body is TemplateProbe template)
+        {
+            request.Headers.Add("X-Template", template.Item.Name);
+            if (template.Markdown) request.Headers.Add("X-Markdown", "true");
+            // 標頭只能是 ASCII，其餘網址以 RFC 2047 編碼，由 ntfy 還原。
+            if (template.Icon is { } icon)
+                request.Headers.Add("X-Icon", System.Text.Ascii.IsValid(icon) ? icon : $"=?UTF-8?B?{Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(icon))}?=");
+        }
         if (token is not null)
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         try

@@ -441,6 +441,29 @@ public sealed class TestNotificationTests : IAsyncLifetime
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task 自訂與模板的兩種來源都要登入防偽及核准主題(bool local)
+    {
+        lab.Settings["TestNotifications:AllowCustom"] = lab.Settings["TestNotifications:AllowTemplates"] = "true";
+        if (local) await SeedLocalAsync();
+        else await SignInAsync();
+        foreach (var suffix in new[] { "", "/preview" })
+        foreach (var (path, body) in new (string, Func<string, object>)[] {
+            (Custom, topic => new { topic, revision = 0, message = "a" }),
+            (Template, topic => new { topic, revision = 0, templateId = "builtin-grafana", payload = new { } }) })
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, (await lab.Open().SendAsync("POST", path + suffix, token, body(Topics[0]))).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await browser.SendAsync("POST", path + suffix, null, body(Topics[0]))).StatusCode);
+            var refused = await browser.SendAsync("POST", path + suffix, token, body("outside"));
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.Equal("topic", (string?)(await refused.Content.ReadFromJsonAsync<JsonNode>())!["field"]);
+        }
+        Assert.Empty(ntfy.Requests);
+        Assert.Empty(published);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task 自訂預覽不扣次且實送共用滾動配額(bool local)
     {
         lab.Settings["TestNotifications:AllowCustom"] = "true";
@@ -585,6 +608,299 @@ public sealed class TestNotificationTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.BadRequest, (await browser.SendAsync("POST", Custom, token,
                 new { topic = Topics[0], revision = 0, message })).StatusCode);
         Assert.Empty(ntfy.Requests);
+    }
+
+    private const string Icon = "https://cdn.example.com/icon.png?size=64&v=2";
+
+    /// <summary>以原始 JSON 送出自訂通知，才能測試重複鍵與省略的欄位。</summary>
+    private async Task<HttpResponseMessage> PostRawAsync(string path, string json)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json"),
+            Headers = { { "X-CSRF-TOKEN", token } },
+        };
+        return await browser.Http.SendAsync(request);
+    }
+
+    [Theory]
+    [InlineData("", "")]
+    [InlineData(",\"markdown\":false,\"icon\":\"\"", "")]
+    [InlineData(",\"icon\":\"  \"", "")]
+    [InlineData(",\"markdown\":true", ",\"markdown\":true")]
+    [InlineData(",\"icon\":\" " + Icon + " \"", ",\"icon\":\"" + Icon + "\"")]
+    [InlineData(",\"icon\":\"" + Icon + "\",\"markdown\":true", ",\"markdown\":true,\"icon\":\"" + Icon + "\"")]
+    public async Task 格式與圖示只在啟用時加入上游內容(string options, string expected)
+    {
+        lab.Settings["TestNotifications:AllowCustom"] = "true";
+        await SignInAsync();
+        var (body, type) = ("", "");
+        string[] headers = [];
+        overrides["/"] = async c =>
+        {
+            (body, type, headers) = ((string)c.Items["body"]!, c.Request.ContentType!, [.. c.Request.Headers.Keys.Order()]);
+            await c.Response.WriteAsync("""{"id":"x","time":1,"event":"message","topic":"lab-alerts","message":"m"}""");
+        };
+        const string text = """**粗體** *斜體* 🙂\n  ```\n  a `b`\n  ```""";
+        var json = $$"""{"topic":"lab-alerts","revision":0,"title":"*標題*","message":"{{text}}"{{options}}}""";
+
+        var preview = await ReadAsync(await PostRawAsync(Custom + "/preview", json));
+        var result = await ReadAsync(await PostRawAsync(Custom, json));
+
+        // 既有的編碼方式會跳脫 Emoji，位元組上限也依此計算。
+        var wire = text.Replace("🙂", "\\uD83D\\uDE42");
+        Assert.Equal($$"""{"topic":"lab-alerts","title":"*標題*","message":"{{wire}}","priority":3,"tags":[]{{expected}}}""", body);
+        Assert.Equal("application/json; charset=utf-8", type);
+        Assert.Equal(["Authorization", "Content-Type", "Host", "traceparent", "Transfer-Encoding"], headers);
+        // 預覽與上游內容一致，使用者確認的就是送出的內容。
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(body), preview));
+        Assert.Equal("accepted", (string?)result["published"]);
+        Assert.Single(published);
+    }
+
+    [Fact]
+    public async Task 圖示網址與前端使用相同測例()
+    {
+        lab.Settings["TestNotifications:AllowCustom"] = "true";
+        await SignInAsync();
+        foreach (var item in JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "iconUrls.json")))!.AsArray())
+        {
+            var response = await browser.SendAsync("POST", Custom + "/preview", token,
+                new { topic = Topics[0], revision = 0, message = "a", icon = (string)item!["input"]! });
+            var body = (await response.Content.ReadFromJsonAsync<JsonNode>())!;
+            var expected = (string?)item["icon"];
+            Assert.True((expected is null ? HttpStatusCode.BadRequest : HttpStatusCode.OK, expected is null ? "icon" : null, expected)
+                == (response.StatusCode, (string?)body["field"], (string?)body["icon"]), item.ToJsonString());
+        }
+        Assert.Empty(ntfy.Requests);
+    }
+
+    [Fact]
+    public async Task 兩端點拒絕錯誤的格式與圖示且不連線到圖片來源()
+    {
+        lab.Settings["TestNotifications:AllowCustom"] = "true";
+        await SignInAsync();
+        using var images = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        images.Start();
+        var local = $"https://127.0.0.1:{((IPEndPoint)images.LocalEndpoint).Port}/a.png";
+        foreach (var suffix in new[] { "", "/preview" })
+        {
+            foreach (var (extra, field) in new[] {
+                ("\"markdown\":null", "markdown"), ("\"markdown\":\"true\"", "markdown"), ("\"markdown\":1", "markdown"),
+                ("\"markdown\":true,\"markdown\":true", "body"), ("\"Markdown\":true", "body"),
+                ("\"icon\":null", "icon"), ("\"icon\":1", "icon"), ("\"icon\":[]", "icon"), ("\"icon\":\"\",\"icon\":\"\"", "body"),
+                ("\"icon\":\"http://cdn.example.com/a.png\"", "icon"), ("\"icon\":\"https://a:b@cdn.example.com/a.png\"", "icon"),
+                ("\"icon\":\"https:///a.png\"", "icon"), ("\"icon\":\"https://cdn.example.com/a\\u0000.png\"", "icon") })
+            {
+                var response = await PostRawAsync(Custom + suffix, $$"""{"topic":"lab-alerts","revision":0,"message":"a",{{extra}}}""");
+                Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+                var problem = (await response.Content.ReadFromJsonAsync<JsonNode>())!;
+                Assert.Equal(field, (string?)problem["field"]);
+                Assert.Equal(field == "icon", ((string?)problem["title"])!.Contains("https://"));
+                Assert.DoesNotContain("example.com", problem.ToJsonString());
+            }
+        }
+        Assert.Empty(ntfy.Requests);
+
+        var accepted = new { topic = Topics[0], revision = 0, message = "a", icon = local };
+        await ReadAsync(await browser.SendAsync("POST", Custom + "/preview", token, accepted));
+        await ReadAsync(await browser.SendAsync("POST", Custom, token, accepted));
+        Assert.Single(published);
+        Assert.False(images.Pending());
+    }
+
+    [Fact]
+    public async Task 含圖示與跳脫的完整內容以四千零九十六位元組為界()
+    {
+        lab.Settings["TestNotifications:AllowCustom"] = "true";
+        await SignInAsync();
+        const string text = "**繁中** 🙂\n```\n\"a\\b\"\n```\n";
+        var options = new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        var size = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+            new { topic = Topics[0], title = "", message = text, priority = 3, tags = Array.Empty<string>(), markdown = true, icon = Icon }, options).Length;
+        foreach (var (extra, status) in new[] { (0, HttpStatusCode.OK), (1, HttpStatusCode.BadRequest) })
+        foreach (var suffix in new[] { "/preview", "" })
+        {
+            var response = await browser.SendAsync("POST", Custom + suffix, token,
+                new { topic = Topics[0], revision = 0, message = text + new string('a', 4096 - size + extra), markdown = true, icon = Icon });
+            Assert.Equal(status, response.StatusCode);
+            if (extra == 1) Assert.Equal("message", (string?)(await response.Content.ReadFromJsonAsync<JsonNode>())!["field"]);
+        }
+        Assert.Single(published);
+    }
+
+    [Theory]
+    [InlineData("succeeded")]
+    [InlineData("failed")]
+    [InlineData("unknown")]
+    public async Task 稽核只記格式與有無圖示(string outcome)
+    {
+        lab.Settings["TestNotifications:AllowCustom"] = "true";
+        await SignInAsync();
+        var marker = Guid.NewGuid().ToString("N");
+        overrides["/"] = async c =>
+        {
+            if (outcome == "failed") c.Response.StatusCode = 403;
+            if (outcome == "unknown") c.Response.StatusCode = 502;
+            await c.Response.WriteAsync(outcome == "succeeded" ? """{"id":"x","time":1,"event":"message","topic":"lab-alerts","message":"m"}""" : "{}");
+        };
+        var surfaces = new List<string>();
+        foreach (var (markdown, icon) in new (bool, string)[] { (true, $"https://{marker}.example.com/a.png"), (false, "") })
+        {
+            var result = await ReadAsync(await FinishAsync(browser.SendAsync("POST", Custom, token,
+                new { topic = Topics[0], revision = 0, title = marker, message = marker, markdown, icon })));
+            surfaces.Add(result.ToJsonString());
+            var list = await browser.Http.GetFromJsonAsync<JsonNode>($"/api/audit?trackingId={result["trackingId"]}");
+            var entry = Assert.Single(list!["entries"]!.AsArray())!;
+            Assert.Equal((outcome, markdown, icon != ""), ((string?)entry["outcome"], (bool?)entry["markdown"], (bool?)entry["hasIcon"]));
+            surfaces.Add(await browser.Http.GetStringAsync($"/api/audit/{entry["id"]}"));
+        }
+        await FinishAsync(PostAsync(new { topic = Topics[0] }));
+        var json = await browser.Http.GetStringAsync("/api/audit/export?format=json");
+        var csv = await browser.Http.GetStringAsync("/api/audit/export?format=csv");
+        // 基本通知沒有這兩個選項，不記成關閉。
+        Assert.Equal([(null, null), (false, false), (true, true)], JsonNode.Parse(json)!.AsArray().Select(r => ((bool?)r!["markdown"], (bool?)r["hasIcon"])));
+        Assert.Equal(["\"markdown\",\"hasIcon\"", "\"\",\"\"", "\"false\",\"false\"", "\"true\",\"true\""],
+            csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Select(line => string.Join(',', line.Split(',')[^2..])));
+        foreach (var surface in surfaces.Concat([json, csv, lab.ReadDatabase(), lab.Log.Text]))
+            Assert.False(surface.Contains(marker), "找得到通知內容或圖示網址");
+    }
+
+    [Fact]
+    public async Task 舊稽核升級後格式與圖示維持未知()
+    {
+        await using var db = await lab.Services.GetRequiredService<IDbContextFactory<AdminDbContext>>().CreateDbContextAsync();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync("20270101221701_AddRelay");
+        Assert.Equal(0L, lab.Scalar("SELECT count(*) FROM pragma_table_info('AuditEntries') WHERE name IN ('Markdown','HasIcon')"));
+        var now = lab.Time.GetUtcNow().ToUnixTimeMilliseconds();
+        lab.ExecuteSql($"INSERT INTO AuditEntries(Id,TrackingId,Actor,Action,Username,Topic,StartedAt,CompletedAt,Outcome,Received) VALUES(1,'OLD','admin','message.publish.custom','sender','lab-alerts',{now},{now},'Succeeded',1)");
+        await migrator.MigrateAsync();
+
+        var entry = (await browser.Http.GetFromJsonAsync<JsonNode>("/api/audit/1"))!;
+        Assert.Equal(("OLD", "succeeded", true), ((string?)entry["trackingId"], (string?)entry["outcome"], (bool?)entry["received"]));
+        Assert.True(entry.AsObject().ContainsKey("markdown") && entry["markdown"] is null && entry["hasIcon"] is null);
+        // 舊版程式不認得新欄位，寫入時省略也要成功。
+        lab.ExecuteSql($"INSERT INTO AuditEntries(TrackingId,Actor,Action,Username,StartedAt,Outcome) VALUES('BACK','admin','message.publish','sender',{now},'Pending')");
+        Assert.Equal(2L, lab.Scalar("SELECT count(*) FROM AuditEntries WHERE Markdown IS NULL AND HasIcon IS NULL"));
+    }
+
+    private const string TemplatePayload = """{"status":"firing","title":"節點", "message":"1.0","markdown":false,"icon":"https://event.example.com/a.png","X-Icon":"b"}""";
+
+    /// <summary>組合模板請求，選項放在事件之外。</summary>
+    private static string TemplateJson(string options, string payload = TemplatePayload) =>
+        $$"""{"topic":"lab-alerts","revision":0,"templateId":"builtin-grafana"{{options}},"payload":{{payload}}}""";
+
+    [Theory]
+    [InlineData("", null, null)]
+    [InlineData(",\"markdown\":false,\"icon\":\" \"", null, null)]
+    [InlineData(",\"markdown\":true", "true", null)]
+    [InlineData(",\"icon\":\" " + Icon + " \"", null, Icon)]
+    [InlineData(",\"markdown\":true,\"icon\":\"" + Icon + "\"", "true", Icon)]
+    public async Task 模板的格式與圖示只以固定標頭送出(string options, string? markdown, string? icon)
+    {
+        lab.Settings["TestNotifications:AllowTemplates"] = "true";
+        await SignInAsync();
+        var (body, headers) = ("", new Dictionary<string, string>());
+        var calls = 0;
+        overrides["/lab-alerts"] = async c =>
+        {
+            calls++;
+            (body, headers) = ((string)c.Items["body"]!, c.Request.Headers.ToDictionary(h => h.Key, h => h.Value.ToString()));
+            await c.Response.WriteAsync("""{"id":"abc","time":1,"event":"message","topic":"lab-alerts","message":"ok"}""");
+        };
+        var preview = await ReadAsync(await PostRawAsync(Template + "/preview", TemplateJson(options)));
+        Assert.Equal((markdown != null, icon), ((bool)preview["markdown"]!, (string?)preview["icon"]));
+        Assert.Equal(0, calls);
+
+        var result = await ReadAsync(await FinishAsync(PostRawAsync(Template, TemplateJson(options))));
+        Assert.Equal(1, calls);
+        // 事件逐字保留，內含的同名鍵不會成為標頭。
+        Assert.Equal(TemplatePayload, body);
+        Assert.Equal((markdown, icon, "grafana"), (headers.GetValueOrDefault("X-Markdown"), headers.GetValueOrDefault("X-Icon"), headers["X-Template"]));
+        string[] added = [.. markdown is null ? Array.Empty<string>() : ["X-Markdown"], .. icon is null ? Array.Empty<string>() : ["X-Icon"]];
+        Assert.Equal(new[] { "Authorization", "Content-Type", "Host", "traceparent", "Content-Length", "X-Template" }.Concat(added).Order(), headers.Keys.Order());
+
+        var entry = (await browser.Http.GetFromJsonAsync<JsonNode>($"/api/audit?trackingId={result["trackingId"]}"))!["entries"]![0]!;
+        Assert.Equal((markdown != null, icon != null), ((bool?)entry["markdown"], (bool?)entry["hasIcon"]));
+        foreach (var surface in new[] { result.ToJsonString(), lab.ReadDatabase(), lab.Log.Text })
+            Assert.False(surface.Contains("cdn.example.com") || surface.Contains("event.example.com"), "找得到圖示網址");
+    }
+
+    [Fact]
+    public async Task 模板的圖示沿用相同測例且非ASCII網址編碼後送出()
+    {
+        lab.Settings["TestNotifications:AllowTemplates"] = "true";
+        await SignInAsync();
+        foreach (var item in JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "iconUrls.json")))!.AsArray())
+        {
+            var response = await browser.SendAsync("POST", Template + "/preview", token,
+                new { topic = Topics[0], revision = 0, templateId = "builtin-grafana", payload = new { }, icon = (string)item!["input"]! });
+            var body = (await response.Content.ReadFromJsonAsync<JsonNode>())!;
+            var expected = (string?)item["icon"];
+            Assert.True((expected is null ? HttpStatusCode.BadRequest : HttpStatusCode.OK, expected is null ? "icon" : null, expected)
+                == (response.StatusCode, (string?)body["field"], (string?)body["icon"]), item.ToJsonString());
+        }
+        Assert.Empty(ntfy.Requests);
+
+        var sent = "";
+        overrides["/lab-alerts"] = async c =>
+        {
+            sent = c.Request.Headers["X-Icon"].ToString();
+            await c.Response.WriteAsync("""{"id":"abc","time":1,"event":"message","topic":"lab-alerts","message":"ok"}""");
+        };
+        const string icon = "https://例え.example.com/圖.png";
+        await ReadAsync(await FinishAsync(PostRawAsync(Template, TemplateJson($",\"icon\":\"{icon}\""))));
+        Assert.Equal($"=?UTF-8?B?{Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(icon))}?=", sent);
+    }
+
+    [Fact]
+    public async Task 模板選項錯型或未經實測時兩端點都拒絕()
+    {
+        lab.Settings["TestNotifications:AllowTemplates"] = "true";
+        await SignInAsync();
+        foreach (var suffix in new[] { "", "/preview" })
+        foreach (var (options, field) in new[] {
+            (",\"markdown\":null", "markdown"), (",\"markdown\":\"true\"", "markdown"), (",\"markdown\":1", "markdown"),
+            (",\"icon\":null", "icon"), (",\"icon\":1", "icon"), (",\"icon\":\"http://cdn.example.com/a.png\"", "icon"),
+            (",\"markdown\":true,\"markdown\":true", "payload"), (",\"Markdown\":true", "payload"), (",\"X-Icon\":\"a\"", "payload"), (",\"click\":\"a\"", "payload") })
+        {
+            var response = await PostRawAsync(Template + suffix, TemplateJson(options));
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var problem = (await response.Content.ReadFromJsonAsync<JsonNode>())!;
+            Assert.Equal(field, (string?)problem["field"]);
+            Assert.DoesNotContain("example.com", problem.ToJsonString());
+        }
+        Assert.Equal(["markdown", "icon"], (await ReadAsync(await browser.Http.GetAsync(Templates)))["options"]!.AsArray().Select(o => (string)o!));
+        Assert.Empty(ntfy.Requests);
+    }
+
+    [Fact]
+    public async Task 未經實測的選項停用時仍可試送模板()
+    {
+        lab.Settings["TestNotifications:AllowTemplates"] = "true";
+        var baseline = CapabilityManifest.Load();
+        lab.Configure = services => services.AddSingleton(baseline with
+        {
+            Templates = baseline.Templates! with { OptionHeaders = new Dictionary<string, string> { ["markdown"] = "X-Markdown" } },
+        });
+        await SignInAsync();
+        Assert.Equal(["markdown"], (await ReadAsync(await browser.Http.GetAsync(Templates)))["options"]!.AsArray().Select(o => (string)o!));
+        foreach (var suffix in new[] { "", "/preview" })
+        {
+            var response = await PostRawAsync(Template + suffix, TemplateJson($",\"icon\":\"{Icon}\""));
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var problem = (await response.Content.ReadFromJsonAsync<JsonNode>())!;
+            Assert.Equal("icon", (string?)problem["field"]);
+            Assert.Contains("尚未確認", (string?)problem["title"]);
+        }
+        Assert.Empty(ntfy.Requests);
+        overrides["/lab-alerts"] = c => c.Response.WriteAsync("""{"id":"abc","time":1,"event":"message","topic":"lab-alerts","message":"ok"}""");
+        var result = await ReadAsync(await FinishAsync(PostRawAsync(Template, TemplateJson(",\"markdown\":true"))));
+        Assert.Equal("accepted", (string?)result["published"]);
+        // 停用的選項沒有紀錄可言，不記成關閉。
+        var entry = (await browser.Http.GetFromJsonAsync<JsonNode>($"/api/audit?trackingId={result["trackingId"]}"))!["entries"]![0]!;
+        Assert.Equal((true, null), ((bool?)entry["markdown"], (bool?)entry["hasIcon"]));
     }
 
     /// <summary>設定四個測試主題、兩個一般帳號並登入。</summary>
@@ -753,6 +1069,8 @@ public sealed class TestNotificationTests : IAsyncLifetime
     [InlineData("{\"topic\":\"lab-alerts\",\"click\":\"https://example.com\"}")]
     [InlineData("{\"topic\":\"lab-alerts\",\"attach\":\"https://example.com/a.png\"}")]
     [InlineData("{\"topic\":\"lab-alerts\",\"actions\":[]}")]
+    [InlineData("{\"topic\":\"lab-alerts\",\"markdown\":true}")]
+    [InlineData("{\"topic\":\"lab-alerts\",\"icon\":\"https://example.com/a.png\"}")]
     [InlineData("{\"topic\":\"lab-alerts\",\"url\":\"http://169.254.169.254\"}")]
     [InlineData("[]")]
     public async Task 非清單主題或額外欄位都拒絕且不連到上游(string body)
@@ -1132,6 +1450,22 @@ public sealed class TestNotificationTests : IAsyncLifetime
         lab.Settings["TestNotifications:Topics:0"] = topic;
 
         Assert.Contains("TestNotifications:Topics", (await Assert.ThrowsAsync<InvalidOperationException>(lab.StartAsync)).Message);
+    }
+
+    [Fact]
+    public async Task 基本試送只用測試帳號且唯讀時不發布()
+    {
+        await SendAsync("lab-alerts", wait: true);
+        var root = Assert.Single(ntfy.Requests, r => r.Path == "/");
+        Assert.True(root.Authorization == $"Bearer {PublisherToken}");
+        Assert.Single(published);
+
+        lab.Settings["Writes:ReadOnly"] = "true";
+        await SignInAsync();
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(new { topic = "lab-alerts" })).StatusCode);
+        Assert.Single(published);
+        Assert.DoesNotContain(ntfy.Requests, r => r.Path == "/");
     }
 
     [Fact]

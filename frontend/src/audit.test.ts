@@ -87,3 +87,18 @@ test('下載排除游標，草稿不可下載，超量與登入失效都不產�
   await settle()
   expect(router.currentRoute.value.name).toBe('login')
 })
+
+test.each([
+  [{ markdown: true, hasIcon: true }, '格式：Markdown，圖示：有'],
+  [{ markdown: false, hasIcon: false }, '格式：純文字，圖示：無'],
+  [{ markdown: true, hasIcon: null }, '格式：Markdown'],
+  [{ markdown: null, hasIcon: true }, '圖示：有'],
+  [{ markdown: null, hasIcon: null }, undefined],
+  [{}, undefined],
+])('操作詳情只列出發送時指定的格式與有無圖示：%o', async (options, expected) => {
+  const server = useFakeServer({ authenticated: true })
+  Object.assign(server.content, { '/api/audit/3': { id: 3, action: 'message.publish.custom', trackingId: 'ABC', outcome: 'succeeded', received: true,
+    startedAt: '2027-01-02T06:03:00Z', unresolved: false, ...options } })
+  const { app } = await open('/audit/3')
+  expect(app.text().match(/格式：(Markdown|純文字)|圖示：[有無]/g)?.join('，')).toBe(expected)
+})

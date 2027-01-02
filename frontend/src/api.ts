@@ -19,8 +19,9 @@ export class ApiError extends Error {
 export class TemplateBody {
   readonly json: string
   // 保留重複鍵與數字精度，讓後端判定原文。獨立一行使編輯器可對齊解析位置。
-  constructor(topic: string, revision: number, templateId: string, payload: string) {
-    this.json = `${JSON.stringify({ topic, revision, templateId }).slice(0, -1)},"payload":\n${payload}}`
+  // 格式與圖示放在事件之外，事件內的同名鍵不受影響；沒有啟用時不送出。
+  constructor(topic: string, revision: number, templateId: string, payload: string, options: { markdown?: true; icon?: string } = {}) {
+    this.json = `${JSON.stringify({ topic, revision, templateId, ...options }).slice(0, -1)},"payload":\n${payload}}`
   }
 }
 

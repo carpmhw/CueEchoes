@@ -228,13 +228,19 @@ test('只用鍵盤收合側欄並切換頁面，跳到主要內容仍可用', as
   await page.keyboard.press('Enter')
   await expect(page.getByRole('button', { name: '展開導覽' })).toBeFocused()
   const nav = page.getByRole('navigation', { name: '主要功能' })
-  await expect(nav.getByRole('link')).toHaveCount(10)
+  await expect(nav.getByRole('link')).toHaveCount(11)
   await expect(nav.getByRole('link', { name: '主題與規則' })).toHaveAttribute('aria-current', 'page')
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme })
     await expectAccessible(page)
     await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-收合導覽-${colorScheme}.png` })
   }
+  // 入口超過畫面高度時，最後一個入口捲動後仍要完整露出，不被收合與登出蓋住。
+  await nav.getByRole('link', { name: '設定' }).focus()
+  await expect(nav.getByRole('link', { name: '設定' })).toBeInViewport({ ratio: 1 })
+  await expect(page.getByRole('button', { name: '登出' })).toBeInViewport({ ratio: 1 })
+  await expectAccessible(page)
+  await page.screenshot({ path: `../artifacts/e2e/${info.project.name}-收合導覽-最後入口.png` })
   await page.reload()
   await expect(page.getByRole('button', { name: '展開導覽' })).toBeVisible()
   await tabTo(page, nav.getByRole('link', { name: '帳號', exact: true }))

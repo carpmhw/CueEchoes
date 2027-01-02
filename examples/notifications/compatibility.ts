@@ -1,5 +1,5 @@
 /** 範例使用的模板；root 是不套模板、直接 POST 到 ntfy 根路徑的 JSON。 */
-export type ExampleFormat = 'root' | 'ce-proxmox' | 'grafana' | 'github' | 'alertmanager'
+export type ExampleFormat = 'root' | 'ce-proxmox' | 'ce-cloudflare' | 'grafana' | 'github' | 'alertmanager'
 
 type FieldType = 'string' | 'number' | 'array' | 'object'
 
@@ -7,6 +7,7 @@ type FieldType = 'string' | 'number' | 'array' | 'object'
 export const requiredFields: Record<ExampleFormat, Readonly<Record<string, FieldType>>> = {
   root: { topic: 'string', title: 'string', message: 'string' },
   'ce-proxmox': { severity: 'string', title: 'string', message: 'string' },
+  'ce-cloudflare': { text: 'string' },
   grafana: { status: 'string', title: 'string', message: 'string' },
   github: { action: 'string', 'issue.number': 'number', 'issue.title': 'string', 'issue.html_url': 'string', 'issue.user.html_url': 'string', 'repository.html_url': 'string' },
   alertmanager: { status: 'string', receiver: 'string', alerts: 'array', 'alerts[].labels.alertname': 'string', 'alerts[].annotations': 'object', 'alerts[].startsAt': 'string' },
@@ -39,6 +40,12 @@ export function findIncompatibility(format: ExampleFormat, payload: unknown): st
     const [list, rest] = field.split('[].') as [string, string?]
     const value = read(payload, list)
     if (rest ? !(Array.isArray(value) && value.every((item) => isValid(read(item, rest), type))) : !isValid(value, type)) return `missing-${field}`
+  }
+  // 只有根路徑 JSON 的這兩個鍵是 ntfy 的選項；模板事件中的同名鍵只是一般資料。
+  if (format === 'root') {
+    const [markdown, icon] = [read(payload, 'markdown'), read(payload, 'icon')]
+    if (markdown !== undefined && typeof markdown !== 'boolean') return 'invalid-markdown'
+    if (icon !== undefined && !(typeof icon === 'string' && /^https:\/\/[^\s/]/.test(icon))) return 'invalid-icon'
   }
   const status = read(payload, 'status')
   return (format === 'grafana' || format === 'alertmanager') && !alertStates.includes(status as string) ? 'unsupported-demo-event' : null

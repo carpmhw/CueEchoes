@@ -1,5 +1,6 @@
 using CueEchoes.Api.Audit;
 using CueEchoes.Api.Ntfy;
+using CueEchoes.Api.Relay;
 using CueEchoes.Api.Templates;
 using CueEchoes.Api.Topics;
 using Microsoft.AspNetCore.Identity;
@@ -24,6 +25,9 @@ public sealed class AdminDbContext(DbContextOptions<AdminDbContext> options) : I
 
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
     public DbSet<AuditReview> AuditReviews => Set<AuditReview>();
+
+    public DbSet<RelayState> RelayStates => Set<RelayState>();
+    public DbSet<RelayDelivery> RelayDeliveries => Set<RelayDelivery>();
 
     /// <summary>SQLite 不能直接比較 DateTimeOffset，因此以 UTC 毫秒保存；結果存成文字，直接查看資料庫時也看得懂。</summary>
     protected override void OnModelCreating(ModelBuilder builder)
@@ -67,6 +71,12 @@ public sealed class AdminDbContext(DbContextOptions<AdminDbContext> options) : I
             review.HasKey(r => r.AuditEntryId);
             review.HasOne<AuditEntry>().WithOne().HasForeignKey<AuditReview>(r => r.AuditEntryId).OnDelete(DeleteBehavior.Cascade);
             review.Property(r => r.ReviewedAt).HasConversion(utc);
+        });
+        builder.Entity<RelayState>().Property(s => s.Id).ValueGeneratedNever();
+        builder.Entity<RelayDelivery>(delivery =>
+        {
+            delivery.Property(d => d.StartedAt).HasConversion(utc);
+            delivery.Property(d => d.Outcome).HasConversion<string>();
         });
         builder.Entity<AuditEntry>(entry =>
         {

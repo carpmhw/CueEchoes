@@ -19,6 +19,7 @@ const icons: Record<string, string> = {
   '/examples': 'M4 5.5h6.5V12H4zM13.5 5.5H20M13.5 9H18M4 15.5h16M4 19h11',
   '/permissions': 'M12 3.5 5 6v5.5c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6zM9 12l2.25 2.25L15.25 10',
   '/test': 'M20.5 4 3.5 10.5l7 3 3 7zM10.5 13.5 20.5 4',
+  '/relay': 'M4 12h11M11 7.5 15.5 12 11 16.5M20 5v14',
   '/audit': 'M6 3.5h12v17H6zM9 8h6M9 12h6M9 16h3.5',
   '/settings': 'M4 7.5h8.5M17.5 7.5H20M4 16.5h2.5M11.5 16.5H20M15 10a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM9 19a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z',
 }
@@ -36,7 +37,7 @@ const current = (path: string) => route.path === path ? 'page' : route.meta.pare
           <RouterLink
             :to="{ path: page.path, query: page.query }" :aria-current="current(page.path)"
             class="flex min-h-10 items-center rounded-md hover:bg-accent hover:text-accent-foreground aria-[current]:bg-accent aria-[current]:font-bold aria-[current]:text-accent-foreground pointer-coarse:min-h-11"
-            :class="compact ? 'flex-col justify-center gap-0.5 px-1 py-1.5 text-center text-xs' : 'gap-2.5 px-3'"
+            :class="compact ? 'flex-col justify-center gap-0.5 px-1 py-1.5 text-center text-xs break-keep wrap-anywhere' : 'gap-2.5 px-3'"
             @click="$emit('navigate')"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="size-5 shrink-0"><path :d="icons[page.path]" /></svg>

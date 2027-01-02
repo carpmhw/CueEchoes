@@ -143,6 +143,19 @@ public sealed class SessionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ntfy無法連線時仍可登入且缺少防偽權杖的操作不執行()
+    {
+        // 9 是 discard 埠，測試主機不會有服務監聽。
+        lab.Settings["Ntfy:Url"] = "http://127.0.0.1:9";
+        var browser = await lab.SignInAsync();
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await browser.SendAsync("POST", "/api/probe")).StatusCode);
+        Assert.Equal(0, lab.Operations);
+        Assert.Equal(HttpStatusCode.OK, (await browser.SendAsync("POST", "/api/probe", await browser.GetTokenAsync())).StatusCode);
+        Assert.Equal(1, lab.Operations);
+    }
+
+    [Fact]
     public async Task 登入後可執行受保護的操作()
     {
         var browser = await lab.SignInAsync();

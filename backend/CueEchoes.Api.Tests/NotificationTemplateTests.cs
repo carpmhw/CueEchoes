@@ -84,8 +84,8 @@ public sealed class NotificationTemplateTests : IAsyncLifetime
         var list = await GetAsync("");
 
         var references = list["references"]!.AsArray();
-        Assert.Equal(["alertmanager", "ce-proxmox", "github", "grafana"], references.Select(r => (string?)r!["name"]));
-        Assert.Equal(["ntfy", "cueechoes", "ntfy", "ntfy"], references.Select(r => (string?)r!["source"]));
+        Assert.Equal(["alertmanager", "ce-cloudflare", "ce-proxmox", "github", "grafana"], references.Select(r => (string?)r!["name"]));
+        Assert.Equal(["ntfy", "cueechoes", "cueechoes", "ntfy", "ntfy"], references.Select(r => (string?)r!["source"]));
         Assert.All(references, r => Assert.Contains("title:", (string?)r!["yaml"]));
         Assert.Equal("own", (string?)Assert.Single(list["registered"]!.AsArray())!["name"]);
         Assert.Empty(list["items"]!.AsArray());
@@ -95,6 +95,10 @@ public sealed class NotificationTemplateTests : IAsyncLifetime
     [InlineData("title: MARK\ntitle: b", 2, 1, "重複")]
     [InlineData("title: MARK\nurl: MARK", 2, 1, "只能使用")]
     [InlineData("title: a\n<<: {title: MARK}", 2, 1, "只能使用")]
+    [InlineData("title: a\nmarkdown: 'true'", 2, 1, "X-Markdown")]
+    [InlineData("markdown: true\ntitle: MARK", 1, 1, "X-Markdown")]
+    [InlineData("title: a\nicon: https://MARK.example.com/a.png", 2, 1, "X-Icon")]
+    [InlineData("title: a\ncontent_type: text/markdown", 2, 1, "只能使用")]
     [InlineData("title: 5", 1, 8, "引號")]
     [InlineData("title: a\nmessage: yes", 2, 10, "引號")]
     [InlineData("message: ~", 1, 10, "引號")]
@@ -231,6 +235,15 @@ public sealed class NotificationTemplateTests : IAsyncLifetime
         var preview = await PreviewAsync(yaml, $$"""{"severity":"{{severity}}","title":"備份提醒","message":"請檢查測試工作。"}""");
         Assert.Equal(("complete", "[PVE] 備份提醒", "請檢查測試工作。", priority),
             ((string?)preview["state"], (string?)preview["title"], (string?)preview["message"], (string?)preview["priority"]));
+    }
+
+    [Fact]
+    public async Task Cloudflare範例通過檢查但要以ntfy實測結果為準()
+    {
+        var yaml = (string)(await GetAsync(""))["references"]!.AsArray().Single(r => (string?)r!["name"] == "ce-cloudflare")!["yaml"]!;
+        var preview = await PreviewAsync(yaml, """{"text":"Hello World!","policy_name":"Tunnel Health"}""");
+        // with 不在本機預覽的範圍，不猜測輸出。
+        Assert.Equal("unsupported", (string?)preview["state"]);
     }
 
     [Theory]

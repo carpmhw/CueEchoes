@@ -158,6 +158,11 @@ describe('編輯', () => {
     expect(document.getElementById(editor.attributes('aria-describedby')!.split(' ').at(-1)!)?.textContent).toContain('第 2 行，第 1 欄。只能使用 title')
   })
 
+  test('提示格式與圖示由發送端指定，不寫入模板', async () => {
+    const { app } = await openDraft('title: a')
+    for (const part of ['X-Markdown', 'X-Icon']) expect(app.get('#template-yaml-hint').text()).toContain(part)
+  })
+
   test('其他視窗先更新時保留輸入，可比對、另存或載入最新', async () => {
     const { app, server } = await openDraft('title: a')
     await app.get('#template-yaml').setValue('title: mine')
