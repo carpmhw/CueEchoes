@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using CueEchoes.Api.Identity;
@@ -94,6 +95,32 @@ public sealed class RelayDeliveryTests : IAsyncLifetime
         await AssertUnavailableAsync();
         // 只有無法核對 Secret 時才一律回 503，其餘情況沒有通過驗證的人看不出內部狀態。
         Assert.Equal(problem == "Secret" ? 503 : 403, (await lab.SendAsync("POST", RelayLab.Path, "cf-webhook-auth: wrong\r\n")).Status);
+    }
+
+    [Theory]
+    [InlineData("Ntfy:TokenFile")]
+    [InlineData("TestNotifications:PublisherTokenFile")]
+    [InlineData("TestNotifications:SubscriberTokenFile")]
+    public async Task 執行中輪替成管理或測試憑證時不發布(string other)
+    {
+        var shared = "tk_" + RandomNumberGenerator.GetString("abcdefghijklmnopqrstuvwxyz0123456789", 29);
+        lab.Admin.Settings[other] = lab.Admin.WriteSecret("other-token", shared);
+        await lab.StartAsync();
+        Assert.Equal(200, (await lab.PostAsync()).Status);
+
+        lab.Admin.WriteSecret("relay-token", shared);
+        await AssertUnavailableAsync(1);
+        var response = await lab.PostAsync();
+        foreach (var secret in new[] { shared, lab.Token, lab.Secret })
+        {
+            Assert.DoesNotContain(secret, response.Headers + response.Body);
+            Assert.DoesNotContain(secret, lab.Admin.Log.Text);
+        }
+
+        // 換回專用憑證後不必重新啟動。
+        lab.Admin.WriteSecret("relay-token", lab.Token);
+        Assert.Equal(200, (await lab.PostAsync()).Status);
+        Assert.Equal(2, lab.Published);
     }
 
     [Fact]

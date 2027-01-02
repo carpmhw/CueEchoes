@@ -156,7 +156,7 @@ ntfy 恢復後，後台會自動重新連線，不必重啟。離線期間發送
 |---|---|
 | 開放修改 ntfy | `Writes__CreateUser=true` 等，見[開放修改功能](../README.md#開放修改功能) |
 | 停用模板草稿編輯 | `NotificationTemplates__Enabled=false`，草稿仍可查看與匯出，見[安裝通知模板](../README.md#安裝通知模板) |
-| 暫停 ntfy 寫入、測試通知與 Webhook 轉送 | `Writes__ReadOnly=true`，本機資料仍可修改。解除後 Webhook 轉送要手動恢復 |
+| 暫停 ntfy 寫入、測試通知與 Webhook 轉送 | `Writes__ReadOnly=true`，本機資料仍可修改。解除後 Webhook 轉送要先[核對](../cloudflare-relay.md#6-恢復前核對)再手動恢復 |
 | 接收 Cloudflare 的 Webhook | 改用 [`compose.relay.yaml`](compose.relay.yaml)，先完成 [Cloudflare Webhook 轉送](../cloudflare-relay.md)的準備步驟 |
 | 限制或加入來源 | `CUEECHOES_ALLOWED_SOURCES`，見[直接 HTTPS](../README.md#直接-https) |
 | 使用自己的憑證 | `CUEECHOES_TLS_CERTIFICATE` 與 `CUEECHOES_TLS_KEY`，見[直接 HTTPS](../README.md#直接-https) |
@@ -332,7 +332,7 @@ backup=~/cueechoes-backup-20270101-120000
 1. 在 Stack 的環境變數將 `CUEECHOES_IMAGE` 設為指令列出的映像，並加入 `Writes__ReadOnly=true`。已有這一項時改成 `true`。
 2. 按 **Update the stack**，以備份版本啟動並暫停 ntfy 寫入。核對前請勿修改本機資料。
 3. 登入並核對總覽、帳號與操作紀錄。備份之後對 ntfy 做過的變更仍在 ntfy，但不在還原後的操作紀錄中。
-4. 將 `Writes__ReadOnly` 改回原本的設定，並再次更新 Stack。有使用 [Webhook 轉送](../cloudflare-relay.md)時，還原後會改為暫停，核對後再手動恢復。
+4. 將 `Writes__ReadOnly` 改回原本的設定，並再次更新 Stack。有使用 [Webhook 轉送](../cloudflare-relay.md)時，還原後會改為暫停，完成[恢復前核對](../cloudflare-relay.md#6-恢復前核對)後再手動恢復。
 
 還原會帶回備份當時的管理員密碼。中途失敗時，排除原因後重新執行相同的指令。`replaced-*` 也是完整的備份，還原錯了可以用同樣的方式找回。
 

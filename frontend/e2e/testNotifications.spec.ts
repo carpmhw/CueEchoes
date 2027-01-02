@@ -437,6 +437,49 @@ test('鍵盤使用 Markdown 快捷鍵，焦點與選取留在本文', async ({ p
   expect(ntfy.writes).toEqual([])
 })
 
+test('鍵盤套用清單與行內程式碼，可一次復原且舊確認失效', async ({ page, notificationAdmin, ntfy }) => {
+  const outside: string[] = []
+  await page.route('https://cdn.example.com/**', (route) => { outside.push(route.request().url()); return route.abort() })
+  await page.goto(`${notificationAdmin}/test`)
+  await page.getByLabel('管理員密碼').fill(password)
+  await page.getByRole('button', { name: '登入' }).click()
+  await page.getByRole('radio', { name: '自訂通知' }).check()
+  await page.getByRole('radio', { name: 'lab-alerts' }).check()
+  await page.getByRole('radio', { name: 'Markdown' }).check()
+  await page.locator('#custom-icon').fill('https://cdn.example.com/icon.png')
+  const message = page.locator('#custom-message')
+  const confirm = page.getByRole('button', { name: '確認發送' })
+  const selected = () => message.evaluate((field: HTMLTextAreaElement) => field.value.slice(field.selectionStart, field.selectionEnd))
+
+  // 第一項連同換行一起選取，第二項只選取到行尾。
+  for (const [label, keys, after, selection] of [
+    ['清單', ['Shift+ArrowDown'], '- 執行 echo `date`\n第二行', '- 執行 echo `date`'],
+    ['行內程式碼', ['Shift+End'], '`` 執行 echo `date` ``\n第二行', '執行 echo `date`'],
+  ] as const) {
+    const before = '執行 echo `date`\n第二行'
+    await message.fill(before)
+    await page.getByRole('button', { name: '預覽通知' }).press('Enter')
+    await expect(page.getByRole('heading', { name: '自訂通知預覽' })).toBeFocused()
+    await expect(confirm).toBeVisible()
+
+    await message.press('ControlOrMeta+Home')
+    for (const key of keys) await message.press(key)
+    await tabTo(page, page.getByRole('button', { name: label, exact: true }), 'Shift+Tab')
+    await page.keyboard.press('Enter')
+    await expect(message).toBeFocused()
+    await expect(message).toHaveValue(after)
+    expect(await selected()).toBe(selection)
+    await expect(confirm).toHaveCount(0)
+
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(message).toBeFocused()
+    await expect(message).toHaveValue(before)
+    await expect(confirm).toHaveCount(0)
+  }
+  expect(ntfy.writes).toEqual([])
+  expect(outside).toEqual([])
+})
+
 test('確認後逐題驗證，離頁再回來只讀取作業', async ({ page, notificationAdmin, ntfy }) => {
   await page.goto(`${notificationAdmin}/test`)
   await page.getByLabel('管理員密碼').fill(password)

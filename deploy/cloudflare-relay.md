@@ -42,7 +42,7 @@ ntfy token add --label=cueechoes-relay svc-cloudflare
 
 也可以從後台的「帳號」完成。手機使用另一個帳號，對 `cloudflare` 只給 `read-only`。
 
-在「權限檢查」核對：`svc-cloudflare` 只能寫入 `cloudflare`，不能讀取，也不能寫入其他主題；匿名使用者兩者都不行。不要使用後台的管理 Token 或測試帳號，轉送會拒絕啟用。
+`svc-cloudflare` 只供轉送使用，只能寫入 `cloudflare`，不能讀取，也不能存取其他主題；匿名使用者兩者都不行。**不要使用管理員或測試帳號的任何 Token。** 後台只擋得下檔案內容相同的 Token，恢復前要依[步驟 6](#6-恢復前核對) 人工核對。
 
 ## 3. 建立網路
 
@@ -97,6 +97,8 @@ networks:
 )
 ```
 
+**只更換 Token 時，略過 `openssl` 那一行**，否則 Secret 也會換掉，Cloudflare 的通知會全部得到 403。
+
 Secret 只交給 Cloudflare，Token 只留在這台主機。不要放進網址、環境變數、Git、截圖或工單。
 
 ## 5. 啟用
@@ -113,10 +115,10 @@ Secret 只交給 Cloudflare，Token 只留在這台主機。不要放進網址�
 | `Relay__Enabled` | `true`（選用上述檔案時） | 後台本身的預設是 `false`。設為 `false` 時不監聽，也不讀取憑證 |
 | `Relay__Port` | `8081` | 不能與後台、監控相同 |
 | `Relay__Cloudflare__Topic` | `cloudflare` | 唯一的目的地，事件不能改變它 |
-| `Relay__Cloudflare__Template` | 空白 | 空白是純文字。填 `ce-cloudflare` 前要先[安裝模板](README.md#安裝通知模板)並試送，缺少時 ntfy 會拒絕，不會改用純文字 |
+| `Relay__Cloudflare__Template` | 空白 | 空白是純文字。填 `ce-cloudflare` 前要先[安裝模板](README.md#安裝通知模板)並試送，缺少時 ntfy 會拒絕，不會改用純文字。更換前先暫停，並重做[長訊息測試](#訊息上限) |
 | `Relay__Cloudflare__SecretFile` | `/run/secrets/relay_cloudflare` | 至少 32 個隨機位元組的 Base64URL 值 |
 | `Relay__Cloudflare__PublisherTokenFile` | `/run/secrets/relay_ntfy_token` | `svc-cloudflare` 的 Token |
-| `Relay__MaxBodyBytes` | `65536` | 收到的內容上限 |
+| `Relay__MaxBodyBytes` | `65536` | 收到的內容上限，不影響送往 ntfy 的 [4096 位元組](#訊息上限) |
 | `Relay__TimeoutSeconds` | `5` | 等候 ntfy 的時間 |
 | `Relay__SourcePerMinute` | `60` | 通過驗證的請求上限 |
 | `Relay__GlobalPerMinute` | `120` | 所有請求的上限，包含驗證失敗 |
@@ -127,16 +129,143 @@ Secret 只交給 Cloudflare，Token 只留在這台主機。不要放進網址�
 | 畫面 | 意義 |
 |---|---|
 | 部署沒有開啟轉送 | 沒有選用轉送的 Compose，或 `Relay__Enabled=false` |
-| 轉送沒有啟動 | 設定、憑證或埠有誤，依畫面修正後重新部署 |
-| 目前不能轉送 | 執行中憑證失效，或 `Writes__ReadOnly=true`。補回憑證檔後不必重啟 |
-| 已暫停 | 首次啟用、手動暫停、曾以唯讀方式啟動或還原備份。按「恢復轉送」才會送出 |
+| 轉送沒有啟動 | 設定、憑證或埠有誤，依畫面修正後重新部署。修正前先按「暫停轉送」 |
+| 目前不能轉送 | 執行中憑證失效，或 `Writes__ReadOnly=true`。先按「暫停轉送」再補回憑證檔，不必重啟 |
+| 已暫停 | 首次啟用、手動暫停、曾以唯讀方式啟動或還原備份。[核對](#6-恢復前核對)之後按「恢復轉送」才會送出 |
 | 轉送中 | 通過驗證的事件會送到 ntfy |
 
 測試通知的開關不影響轉送。`Writes__ReadOnly=true` 啟動過一次就會改回暫停，解除唯讀後仍要按「恢復轉送」。一般重新啟動會沿用原本的狀態。
 
-## 6. 隔離測試
+**更換憑證或模板之前，一律先按「暫停轉送」。** 沒有暫停時，憑證檔補回或重新部署之後會立刻繼續轉送，不會等您核對。
 
-**通過之前不要建立公開路由。** 先在「Webhook 轉送」按「恢復轉送」，再從 `cueechoes_hooks` 網路測試。這會送出一則真的通知：
+## 6. 恢復前核對
+
+每次按「恢復轉送」之前都要核對，包括首次啟用、輪替憑證、還原備份、更換模板，以及更動 ntfy 的版本或設定。只輪替憑證，而且上次測試後 ntfy 與模板都沒有變動時，可以沿用[訊息上限](#訊息上限)的結果。**任何一項不符或無法確認，就維持暫停。** 核對時只記下時間、帳號名稱與結果，不要保存 Token 或 Secret。
+
+### 專用身分
+
+後台只會比對檔案：轉送的 Token 與 `Ntfy__TokenFile`、`TestNotifications__PublisherTokenFile`、`TestNotifications__SubscriberTokenFile` 其中一份相同時，拒絕轉送。以下情況它都看不出來，因此**顯示「轉送中」不能證明使用的是專用帳號**：
+
+- 從「測試通知」頁面設定、加密存在資料庫的測試憑證。
+- 同一個管理或測試帳號的另一枚 Token。
+- 後台讀不到的憑證檔。
+- 帳號在 ntfy 的實際權限。
+
+先確認掛載的 Token 屬於哪個帳號。這段指令只讀取帳號名稱與角色，不會發送通知：
+
+```bash
+docker exec -i cueechoes-cueechoes-1 sh <<'SH'
+token=$(cat "${Relay__Cloudflare__PublisherTokenFile:-/run/secrets/relay_ntfy_token}")
+wget -Y off -q -T 10 -O - --header "Authorization: Bearer $token" "${Ntfy__Url%/}/v1/account" \
+  | grep -oE '"(username|role)":"[^"]*"' | head -n 2
+SH
+```
+
+再到 ntfy 容器列出這個帳號與匿名使用者的權限：
+
+```bash
+ntfy access svc-cloudflare
+ntfy access everyone
+```
+
+| 核對 | 可以繼續 | 維持暫停 |
+|---|---|---|
+| Token 的帳號 | `"username":"svc-cloudflare"` 與 `"role":"user"` | 其他帳號、`"role":"admin"`，或沒有輸出 |
+| 發行紀錄 | 能說明這枚 Token 何時、為了轉送而建立，只用在這裡 | 來源不明，或其他服務也在使用 |
+| `svc-cloudflare` 的權限 | 只有一條：`write-only access to topic cloudflare` | 可以讀取，或還有其他主題與萬用規則 |
+| 匿名使用者 | `no topic-specific permissions` 與 `no access to any (other) topics` | 有任何讀取或寫入權限 |
+
+- **來源不明**：不要沿用。以[步驟 2](#2-建立-ntfy-帳號) 為 `svc-cloudflare` 建立新的 Token，依[輪替 ntfy Token](#輪替憑證) 的步驟換掉，不要連 Secret 一起重新產生。
+- **權限過寬**：先修正 ntfy 的規則並重新核對。管理員角色不受規則限制，不能用在這裡，要改用一般帳號。
+
+`ntfy token list` 會列出完整的 Token，不要把輸出貼到紀錄或工單。
+
+### 訊息上限
+
+三個上限各自獨立：
+
+| 上限 | 由誰決定 | 作用 |
+|---|---|---|
+| 收件上限 | `Relay__MaxBodyBytes`，預設 65536 | Cloudflare 送來的內容過大時回 413 |
+| 轉送上限 | 固定 4096 位元組，不能調整 | 送往 ntfy 的整份 JSON，包含標題與跳脫字元；超過時截斷並加上 `…（已截斷）` |
+| ntfy 的訊息上限 | ntfy 的 `message-size-limit`，預設 4096 位元組 | 本文，以及模板展開後的標題與本文 |
+
+調低收件上限**不會**縮小轉送上限，也不會提早截斷，只會讓較長的事件收到 413 而遺失。ntfy 的上限比較低時，長通知會被拒絕；ntfy 有開啟附件時則會變成附件，而且投遞紀錄照樣顯示「ntfy 已接受」。短訊息都不受影響，因此**短訊息成功不代表長訊息安全**。
+
+在主機執行以下指令，讀取 ntfy 目前採用的設定：
+
+```bash
+ntfy=shared-ntfy-ntfy-1   # 換成 ntfy 的容器名稱
+docker exec -i "$ntfy" sh <<'SH'
+echo "版本：$(ntfy --version 2>&1)"
+echo "啟動參數：$(tr '\0' '\n' < /proc/1/cmdline | awk 'value { print; value = 0 } /^--?(message[-_]size[-_]limit|config|c)(=|$)/ { print; value = !/=/ }' | tr '\n' ' ')"
+echo "環境變數：$(tr '\0' '\n' < /proc/1/environ | grep -E '^NTFY_(MESSAGE_SIZE_LIMIT|CONFIG_FILE)=' | tr '\n' ' ')"
+echo "設定檔：$(grep -E '^ *message[-_]size[-_]limit' /etc/ntfy/server.yml 2>&1)"
+SH
+```
+
+同時設定時，啟動參數優先，其次是環境變數，最後是設定檔。三者都沒有時是預設的 4096，`4K` 也是 4096。設定檔顯示 `No such file or directory` 代表沒有使用設定檔；顯示 `Permission denied` 則是無法確認。`config` 或 `NTFY_CONFIG_FILE` 指定了其他設定檔時，改查那一份。設定檔在 ntfy 啟動之後改過時，先重新啟動再核對。
+
+| ntfy 的上限 | 判定 |
+|---|---|
+| 低於 4096 | **停止**。這個版本不支援較小的上限，請調整 ntfy，或不要使用轉送 |
+| 無法確認，例如讀不到設定，或版本不是 v2.41.0 而沒有該版的文件可查 | **停止**。查明之前不要恢復 |
+| 等於 4096 | 繼續下方的長訊息測試 |
+| 高於 4096 | 同樣要測試。轉送仍然最多送 4096；ntfy 不建議提高，部分手機 App 可能無法處理 |
+
+接著以相同的映像、上限與模板，在沒有網路的臨時 ntfy 測試最長的訊息。正式的 ntfy 只會被讀取模板，不會收到通知：
+
+```bash
+ntfy=shared-ntfy-ntfy-1   # 換成 ntfy 的容器名稱
+limit=4096                # 上面核對到的上限
+template=$(docker exec cueechoes-cueechoes-1 printenv Relay__Cloudflare__Template)   # 後台目前的模式；準備換成別的模板時，直接填新的名稱
+(
+  echo "模式：${template:-純文字}，ntfy 上限：$limit"
+  check=cueechoes-limit-check-$$
+  trap 'docker rm -f "$check" > /dev/null 2>&1' EXIT
+  docker run -d --name "$check" --network none --tmpfs /tmp --tmpfs /etc/ntfy/templates \
+    -e NTFY_MESSAGE_SIZE_LIMIT="$limit" -e NTFY_BASE_URL=http://127.0.0.1 -e NTFY_ATTACHMENT_CACHE_DIR=/tmp/attachments \
+    "$(docker inspect -f '{{.Image}}' "$ntfy")" serve > /dev/null || exit 1
+  if [ -n "$template" ]; then
+    content=$(docker exec "$ntfy" cat "/etc/ntfy/templates/$template.yml") || exit 1
+    printf '%s\n' "$content" | docker exec -i "$check" sh -c 'cat > /etc/ntfy/templates/check.yml' || exit 1
+  fi
+  docker exec -i "$check" sh -s "$template" <<'SH'
+for _ in 1 2 3 4 5 6 7 8 9 10; do wget -Y off -q -O /dev/null http://127.0.0.1/v1/health 2> /dev/null && break; sleep 1; done
+mark='…（已截斷）'
+policy=$(printf '策%.0s' $(seq 80))
+send() {
+  size=$((4096 - $(printf '%s' "$2$mark$3" | wc -c)))
+  body="$2$(head -c "$size" /dev/zero | tr '\0' a)$mark$3"
+  reply=$(wget -Y off -q -T 10 -O - --header 'Content-Type: application/json' --post-data "$body" "http://127.0.0.1/$path" 2>&1)
+  case "$reply" in
+    *'"attachment"'*) result='停止，變成附件' ;;
+    *'"topic":"cloudflare"'*"$mark"*) result="通過，訊息 ID $(printf '%s' "$reply" | grep -oE '"id":"[^"]*"' | head -n 1 | cut -d '"' -f 4)" ;;
+    *'HTTP/1.1 4'*) result='停止，ntfy 拒絕' ;;
+    *) result='停止，結果不明' ;;
+  esac
+  echo "$1：$result"
+}
+if [ -n "$1" ]; then
+  path='cloudflare?template=check'
+  send '沒有政策名稱' '{"text":"' '"}'
+  send '最長的政策名稱' '{"text":"' "\",\"policy_name\":\"$policy\"}"
+else
+  path=
+  send '沒有政策名稱' '{"topic":"cloudflare","title":"Cloudflare","message":"' '","priority":3}'
+  send '最長的政策名稱' "{\"topic\":\"cloudflare\",\"title\":\"Cloudflare · $policy\",\"message\":\"" '","priority":3}'
+fi
+SH
+)
+```
+
+先確認第一行的模式與上限正確。接下來兩行都是「通過」才可以恢復。通過代表主題正確、保留截斷標記，而且沒有變成附件。出現「停止」或沒有輸出時維持暫停，不要重送，也不要改用另一種模式來避開。
+
+**使用模板時**，長度以展開後計算。`ce-cloudflare` 的本文只有事件內容，因此放得下；自行加上固定文字，或重複使用 `{{ .text }}`，都會讓最長的事件超過 4096 而被拒絕，平常的短通知卻看不出來。ntfy 每次發送都會重新讀取模板，新檔案放進去就生效，因此修改時依序暫停轉送、安裝模板、重做這個測試，再恢復。ntfy 的 `template-dir` 不是 `/etc/ntfy/templates` 時，修改指令中讀取模板的路徑。
+
+## 7. 隔離測試
+
+**通過之前不要建立公開路由。** 完成[步驟 6](#6-恢復前核對) 後，在「Webhook 轉送」按「恢復轉送」，再從 `cueechoes_hooks` 網路測試。這會送出一則真的短通知，不能代替步驟 6 的長訊息測試：
 
 ```bash
 secret=/srv/cueechoes/secrets/relay_cloudflare   # 一般部署改成 "$PWD/secrets/cueechoes/relay_cloudflare"
@@ -160,7 +289,7 @@ SH
 
 確認手機收到標題為 `Cloudflare` 的 `Hello World!`，而且「投遞紀錄」多一筆「ntfy 已接受」。
 
-## 7. 建立公開路由
+## 8. 建立公開路由
 
 以下會公開入口，需要有權限變更 Cloudflare 設定的人同意。
 
@@ -182,7 +311,7 @@ SH
 
    得到 403 但次數沒有增加，代表是 Access 或 WAF 擋下的，請看[排查](#排查)。
 
-## 8. 設定 Cloudflare
+## 9. 設定 Cloudflare
 
 到 **Alerts → Destinations → Webhooks → Create**：
 
@@ -231,6 +360,8 @@ SH
 | 得到 403，「入口拒絕」的 403 增加 | Secret 不符。核對是否留空、多了空白或換行、輪替只改了一邊，或代理重複加上標頭。不要把值印到日誌 |
 | 得到 502，投遞紀錄是「ntfy 拒絕（HTTP 401 或 403）」 | 401 是 Token 無效或到期；403 是 `svc-cloudflare` 對主題沒有寫入權限，核對主題拼字與規則 |
 | 得到 502，投遞紀錄沒有增加 | cloudflared 連不到 8081。核對兩個容器都在 `cueechoes_hooks`、服務是 `http://cueechoes:8081`，以及「Webhook 轉送」顯示的部署狀態 |
+| 得到 502，投遞紀錄是「ntfy 拒絕（HTTP 400）」 | 找不到模板、模板有誤，或展開後超過上限。短通知正常而長通知失敗時，先暫停並重做[長訊息測試](#訊息上限) |
+| 手機收到的是附件，不是文字 | ntfy 的訊息上限低於 4096。立即暫停，再核對[訊息上限](#訊息上限) |
 | 得到 200，手機沒有通知 | 以訊息 ID 在 ntfy 核對，再檢查手機訂閱的伺服器與主題、讀取權限，以及系統的通知設定 |
 
 沒有投遞紀錄，也沒有增加次數時，只能說後台沒有看到它，不能斷定 Cloudflare 沒有送出。
@@ -245,11 +376,17 @@ ntfy 回應的 JSON 含有 `40301` 時是 ntfy 的權限問題，代表網址直
 
 1. 在「Webhook 轉送」按「暫停轉送」。
 2. 重新產生 `relay_cloudflare`（只執行[步驟 4](#4-準備憑證) 的 `openssl` 那一行）。不必重新啟動，舊值立即失效。
-3. 按「恢復轉送」，重做[隔離測試](#6-隔離測試)，確認新值得到 200。
+3. 重新核對[專用身分](#專用身分)，按「恢復轉送」，再做[隔離測試](#7-隔離測試)，確認新值得到 200。
 4. 在 Cloudflare 以新的 Secret 建立目的地，按 Save and Test。
 5. 把通知政策改到新的目的地，再刪除舊的。從舊的目的地測試應該得到 403。
 
-**ntfy Token**：先按「暫停轉送」，為 `svc-cloudflare` 建立新的 Token 並覆寫 `relay_ntfy_token`，恢復後重做隔離測試。成功後在 ntfy 執行 `ntfy token remove svc-cloudflare <舊 Token>`。
+**ntfy Token**：
+
+1. 在「Webhook 轉送」按「暫停轉送」。
+2. 為 `svc-cloudflare` 建立新的 Token，以[步驟 4](#4-準備憑證) 的指令覆寫 `relay_ntfy_token`，略過 `openssl` 那一行。不要拿其他帳號現有的 Token 代替。
+3. 重新核對[專用身分](#專用身分)。身分、來源或權限有任何疑問就維持暫停。
+4. 按「恢復轉送」，重做[隔離測試](#7-隔離測試)。
+5. 成功後在 ntfy 執行 `ntfy token remove svc-cloudflare <舊 Token>`。
 
 ## 停用與回復
 
@@ -264,6 +401,6 @@ ntfy 回應的 JSON 含有 `40301` 時是 ntfy 的權限問題，代表網址直
 
 投遞紀錄留在後台的資料庫，再次啟用時仍可查看。
 
-**還原備份**：還原後以唯讀方式啟動，轉送會改回暫停，即使備份當時正在轉送。解除唯讀、核對主題與憑證後，再按「恢復轉送」。兩份憑證檔不在備份內，請另外保管。
+**還原備份**：還原後以唯讀方式啟動，轉送會改回暫停，即使備份當時正在轉送。解除唯讀並完成[恢復前核對](#6-恢復前核對)後，再按「恢復轉送」。兩份憑證檔不在備份內，請另外保管。
 
 **退回舊版**：不要只改映像版本。先完成上面的停用步驟，再依部署方式從升級前的備份還原（[一般部署](README.md#升級失敗時回復)、[Portainer](portainer/README.md#升級與回退)）。升級後的資料，包含投遞紀錄，會存在備份目錄的 `replaced-*`。

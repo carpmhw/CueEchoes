@@ -25,6 +25,9 @@ public sealed class NtfyLab : LabBase
     /// <summary>ntfy 所在的網路，部署後台時由外部加入。</summary>
     public string Network => $"cueechoes-lab-{RunId}_lab";
 
+    /// <summary>ntfy 的容器，供手冊中需要填寫容器名稱的指令使用。</summary>
+    public string ContainerName => $"cueechoes-lab-{RunId}-ntfy-1";
+
     public HttpClient User { get; private set; } = null!;
 
     public HttpClient Admin { get; private set; } = null!;

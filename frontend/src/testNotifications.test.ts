@@ -538,6 +538,15 @@ test.each<[string, string, [number, number], string, string]>([
   ['連結', '', [0, 0], '[說明文字](https://)', 'https://'],
   ['清單', '第一\n第二\n第三', [1, 4], '- 第一\n- 第二\n第三', '- 第一\n- 第二'],
   ['清單', '一\n二', [3, 3], '一\n- 二', '- 二'],
+  // 選取剛好停在下一行行首時，下一行不算在內。
+  ['清單', '第一行\n第二行', [0, 3], '- 第一行\n第二行', '- 第一行'],
+  ['清單', '第一行\n第二行', [0, 4], '- 第一行\n第二行', '- 第一行'],
+  ['清單', '第一行\n第二行', [0, 5], '- 第一行\n- 第二行', '- 第一行\n- 第二行'],
+  ['清單', '第一行\n第二行', [4, 4], '第一行\n- 第二行', '- 第二行'],
+  ['清單', '\n第二行', [0, 0], '- \n第二行', '- '],
+  ['清單', '\n第二行', [0, 1], '- \n第二行', '- '],
+  ['清單', '  縮排\n', [0, 5], '-   縮排\n', '-   縮排'],
+  ['清單', '第一行\n', [4, 4], '第一行\n- ', '- '],
 ])('%s快捷鍵套用到選取範圍：%j', async (label, before, [start, end], after, selected) => {
   const { server, app } = await openCustom()
   expect(app.find('#custom-tools').exists()).toBe(false)
@@ -555,6 +564,56 @@ test.each<[string, string, [number, number], string, string]>([
   await app.get('main form').trigger('submit')
   await settle()
   expect(server.changes.at(-1)!.body).toMatchObject({ message: after, markdown: true })
+})
+
+test('反向選取也不會改到下一行', async () => {
+  const { app } = await openCustom()
+  await app.get('input[name=format][value=markdown]').setValue()
+  const field = app.get<HTMLTextAreaElement>('#custom-message')
+  await field.setValue('第一行\n第二行')
+  field.element.setSelectionRange(0, 4, 'backward')
+  await tool(app, '清單').trigger('click')
+  expect(field.element.value).toBe('- 第一行\n第二行')
+})
+
+test.each([
+  ['單個反引號', 'echo `date`'],
+  ['連續反引號', 'a``b'],
+  ['不同長度的反引號', '`a` ```b'],
+  ['以反引號開始', '`a'],
+  ['以反引號結束', 'a`'],
+  ['全是反引號', '```'],
+  ['兩端都有空格', ' a '],
+  ['反引號開始、空格結束', '`a '],
+  ['只有前端有空格', ' a'],
+  ['全是空格', '  '],
+])('行內程式碼保留%s，預覽只有一個片段：%j', async (_, content) => {
+  const { app } = await openCustom()
+  await app.get('input[name=format][value=markdown]').setValue()
+  const field = app.get<HTMLTextAreaElement>('#custom-message')
+  for (const [before, after] of [['', ''], ['執行 ', ' 之後']] as const) {
+    await field.setValue(before + content + after)
+    field.element.setSelectionRange(before.length, before.length + content.length)
+    await tool(app, '行內程式碼').trigger('click')
+    await settle()
+    const { value, selectionStart, selectionEnd } = field.element
+    expect(value.slice(selectionStart, selectionEnd)).toBe(content)
+    expect(document.activeElement?.id).toBe('custom-message')
+    const body = app.get('#custom-panel-preview [data-body]')
+    expect(body.findAll('code').map((code) => code.element.textContent)).toEqual([content])
+    expect(body.find('pre').exists()).toBe(false)
+    expect(body.element.textContent).toBe(before + content + after)
+  }
+})
+
+test('沒有選取時插入行內程式碼的示例', async () => {
+  const { app } = await openCustom()
+  await app.get('input[name=format][value=markdown]').setValue()
+  const field = app.get<HTMLTextAreaElement>('#custom-message')
+  await field.setValue('')
+  await tool(app, '行內程式碼').trigger('click')
+  const { value, selectionStart, selectionEnd } = field.element
+  expect([value, value.slice(selectionStart, selectionEnd)]).toEqual(['`程式碼`', '程式碼'])
 })
 
 test('切換格式與頁籤不改原文，本機預覽不會解鎖發送', async () => {

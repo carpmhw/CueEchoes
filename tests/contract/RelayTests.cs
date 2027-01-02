@@ -62,7 +62,9 @@ public sealed class RelayTests : IAsyncLifetime
         Assert.Equal("200", (await PublishAsync(publisher, Topic)).Result);
         Assert.Equal("403/40301", (await SendAsync(publisher, "GET", $"/{Topic}/json?poll=1")).Result);
         Assert.Equal("403/40301", (await PublishAsync(publisher, "cloudflare-other")).Result);
+        Assert.Equal("403/40301", (await SendAsync(publisher, "GET", "/cloudflare-other/json?poll=1")).Result);
         Assert.Equal("403/40301", (await PublishAsync(lab.Anonymous, Topic)).Result);
+        Assert.Equal("403/40301", (await SendAsync(lab.Anonymous, "GET", $"/{Topic}/json?poll=1")).Result);
         Assert.Equal("403/40301", (await PublishAsync(phone, Topic)).Result);
         Assert.Single(await ReadAsync());
     }
@@ -94,12 +96,36 @@ public sealed class RelayTests : IAsyncLifetime
         lab.InstallTemplate("ce-cloudflare", Template);
         await StartAsync(template);
 
-        Assert.Equal(200, (await PostAsync(new JsonObject { ["text"] = string.Concat(Enumerable.Repeat("通道🚨\"\\", 1000)), ["policy_name"] = new string('策', 300) }.ToJsonString())).Status);
+        // 單一位元組的文字展開後最長，跳脫字元則是送出的 JSON 最長。
+        var units = new[] { "a", "通道中斷", "🚨", "\"\\\t", "通道🚨\"\\" };
+        foreach (var unit in units)
+            Assert.Equal(200, (await PostAsync(new JsonObject { ["text"] = string.Concat(Enumerable.Repeat(unit, 5000 / unit.Length)), ["policy_name"] = new string('策', 300) }.ToJsonString())).Status);
 
-        var message = Assert.Single(await ReadAsync())!.AsObject();
-        Assert.Null(message["attachment"]);
-        Assert.EndsWith("…（已截斷）", (string?)message["message"]);
-        Assert.StartsWith("Cloudflare · 策", (string?)message["title"]);
+        var received = await ReadAsync();
+        Assert.Equal(units.Length, received.Count);
+        foreach (var (message, unit) in received.Select(message => message!.AsObject()).Zip(units))
+        {
+            Assert.Null(message["attachment"]);
+            Assert.Equal(Topic, (string?)message["topic"]);
+            Assert.StartsWith(unit, (string?)message["message"]);
+            Assert.EndsWith("…（已截斷）", (string?)message["message"]);
+            Assert.StartsWith("Cloudflare · 策", (string?)message["title"]);
+        }
+        Assert.Equal(received.Select(message => (string?)message!["id"]).Reverse(), (await ReadDeliveriesAsync()).Select(item => (string?)item!["messageId"]));
+    }
+
+    [Fact]
+    public async Task 模板放大內容而超過上限時拒絕且不改送()
+    {
+        lab.InstallTemplate("ce-cloudflare", Encoding.UTF8.GetBytes("message: '固定說明：{{ .text }}'\n"));
+        await StartAsync("ce-cloudflare");
+
+        // 短訊息成功，不能推定長訊息也可以。
+        Assert.Equal(200, (await PostAsync("""{"text":"Hello World!"}""")).Status);
+        Assert.Equal(502, (await PostAsync(new JsonObject { ["text"] = new string('a', 5000) }.ToJsonString())).Status);
+
+        Assert.Equal(["固定說明：Hello World!"], (await ReadAsync()).Select(message => (string?)message!["message"]));
+        Assert.Equal([("rejected", 400), ("accepted", 200)], (await ReadDeliveriesAsync()).Select(item => ((string)item!["outcome"]!, (int)item["upstreamStatus"]!)));
     }
 
     [Fact]

@@ -14,6 +14,21 @@ namespace CueEchoes.ContractTests;
 public sealed class RelayDeploymentTests(LabImage image) : IClassFixture<LabImage>, IAsyncLifetime
 {
     private const string Topic = "cloudflare";
+
+    /// <summary>手冊列為可以繼續的權限：專用帳號只有一條唯寫規則，匿名使用者沒有任何權限。</summary>
+    private const string DedicatedAccess = """
+        user svc-cloudflare (role: user, tier: none)
+        - write-only access to topic cloudflare
+        user * (role: anonymous, tier: none)
+        - no topic-specific permissions
+        - no access to any (other) topics (server config)
+        """;
+
+    /// <summary>手冊中讀取目前模板的片段，測試其他模板時換掉。</summary>
+    private string CurrentTemplate => $"template=$(docker exec {admin.ContainerName} printenv Relay__Cloudflare__Template)";
+
+    private const string Passed = "\\A模式：.+\n沒有政策名稱：通過，訊息 ID \\w+\n最長的政策名稱：通過，訊息 ID \\w+\n\\z";
+
     private NtfyLab ntfy = null!;
     private DeploymentLab admin = null!;
     private AdminBrowser browser = null!;
@@ -88,10 +103,15 @@ public sealed class RelayDeploymentTests(LabImage image) : IClassFixture<LabImag
         Assert.Equal("disabled", (string?)(await ReadStatusAsync())["deployment"]);
 
         var secret = await EnableAsync();
-        // 首次啟用是暫停，確認後才送得出去。
+        // 首次啟用是暫停，依手冊核對身分、權限與上限後才恢復，核對時不發送通知。
         Assert.Equal(503, (await admin.PostWebhookAsync(secret)).Status);
+        Assert.Equal(("\"username\":\"svc-cloudflare\"\n\"role\":\"user\"", DedicatedAccess), await CheckIdentityAsync());
+        var output = await admin.RunCommandAsync(LimitCommand(1));
+        Assert.StartsWith("模式：純文字，ntfy 上限：4096\n", output);
+        Assert.Matches(Passed, output);
+        Assert.Empty(await ReadAsync());
         await ResumeAsync();
-        var output = await admin.RunCommandAsync(admin.RelayCommand("6. 隔離測試"));
+        output = await admin.RunCommandAsync(admin.RelayCommand("7. 隔離測試"));
         Assert.Equal(["沒有 Secret：HTTP/1.1 403", "正確的 Secret：HTTP/1.1 200", "管理路徑：HTTP/1.1 404"], output.Split('\n', StringSplitOptions.RemoveEmptyEntries));
         var message = Assert.Single(await ReadAsync())!;
         Assert.Equal(("Cloudflare", "Hello World!"), ((string?)message["title"], (string?)message["message"]));
@@ -276,6 +296,98 @@ public sealed class RelayDeploymentTests(LabImage image) : IClassFixture<LabImag
         await admin.AssertCleanLogsAsync();
     }
 
+    /// <summary>檔案內容不同時，後台會接受管理帳號的 Token 與過寬的權限，只有手冊的核對看得出來。</summary>
+    [Fact]
+    public async Task 檔案比對看不出的身分與權限由手冊核對()
+    {
+        await StartAsync(portainer: false);
+        await EnableAsync();
+
+        await admin.SaveRelayCredentialsAsync(await ntfy.AddTokenByCliAsync(NtfyLab.AdminName, "another"));
+        Assert.Null((string?)(await ReadStatusAsync())["problem"]);
+        Assert.Equal($"\"username\":\"{NtfyLab.AdminName}\"\n\"role\":\"admin\"", (await CheckIdentityAsync()).Identity);
+
+        await admin.SaveRelayCredentialsAsync(token);
+        await ntfy.RunCliAsync("access", "svc-cloudflare", Topic, "read-write");
+        await ntfy.RunCliAsync("access", "everyone", "other-*", "read-only");
+        Assert.Null((string?)(await ReadStatusAsync())["problem"]);
+        var (identity, access) = await CheckIdentityAsync();
+        Assert.Contains("svc-cloudflare", identity);
+        Assert.Contains("- read-write access to topic cloudflare", access);
+        Assert.Contains("- read-only access to topic other-*", access);
+
+        // 撤銷後沒有輸出，同樣要維持暫停。
+        await ntfy.RunCliAsync("token", "remove", "svc-cloudflare", token);
+        Assert.Equal("", (await CheckIdentityAsync()).Identity);
+        Assert.Empty(await ReadAsync());
+        await admin.AssertCleanLogsAsync();
+    }
+
+    /// <summary>長訊息測試只在臨時的 ntfy 進行，正式的 ntfy 不會收到通知，結束後不留下容器。</summary>
+    [Fact]
+    public async Task 手冊的長訊息測試能分辨上限與模板()
+    {
+        await StartAsync(portainer: false);
+        ntfy.InstallTemplate("ce-cloudflare", File.ReadAllBytes(Path.Combine(LabBase.Root, "examples/notifications/ce-cloudflare.yml")));
+        ntfy.InstallTemplate("ce-longer", "title: 'Cloudflare'\nmessage: '固定說明：{{ .text }}'\n"u8.ToArray());
+        ntfy.InstallTemplate("ce-double", "title: 'Cloudflare'\nmessage: '{{ .text }} {{ .text }}'\n"u8.ToArray());
+
+        foreach (var (limit, template, expected) in new[]
+        {
+            (2048, "", "停止，變成附件"), (2048, "ce-cloudflare", "停止，ntfy 拒絕"),
+            (4096, "", null), (4096, "ce-cloudflare", null), (4096, "ce-longer", "停止，ntfy 拒絕"), (4096, "ce-double", "停止，ntfy 拒絕"),
+            (8192, "", null), (8192, "ce-cloudflare", null),
+        })
+        {
+            var output = await admin.RunCommandAsync(LimitCommand(1).Replace("limit=4096 ", $"limit={limit} ").Replace(CurrentTemplate, $"template={template}"));
+            Assert.StartsWith($"模式：{(template.Length > 0 ? template : "純文字")}，ntfy 上限：{limit}\n", output);
+            if (expected is null)
+                Assert.Matches(Passed, output);
+            else
+                Assert.Contains($"沒有政策名稱：{expected}\n", output);
+        }
+
+        // 找不到模板時在發送之前結束，不會誤判為通過。
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => admin.RunCommandAsync(LimitCommand(1).Replace(CurrentTemplate, "template=missing")));
+        Assert.Contains("missing.yml", failure.Message);
+        Assert.Equal("", await admin.RunCommandAsync("docker ps -aq --filter name=cueechoes-limit-check-"));
+        Assert.Empty(await ReadAsync());
+    }
+
+    /// <summary>上限寫在哪裡都要讀得出來，讀不到時也要看得出來，不能誤以為是預設值。</summary>
+    [Fact]
+    public async Task 手冊能讀出ntfy有效上限的各種來源()
+    {
+        await StartAsync(portainer: false);
+        var name = ntfy.ContainerName + "-settings";
+        // 第二項是 ntfy 啟動前的準備，第三項是 docker 的參數，第四項是 ntfy 的參數。
+        foreach (var (expected, prepare, docker, serve) in new[]
+        {
+            (new[] { "啟動參數：", "環境變數：", "設定檔：grep: /etc/ntfy/server.yml: No such file or directory" }, "", "", ""),
+            (["啟動參數：", "環境變數：NTFY_MESSAGE_SIZE_LIMIT=2048", "設定檔：message-size-limit: 2K"],
+                "echo message-size-limit: 2K > /etc/ntfy/server.yml", "-e NTFY_MESSAGE_SIZE_LIMIT=2048", ""),
+            (["啟動參數：--message-size-limit 8192", "環境變數：", "設定檔：grep: /etc/ntfy/server.yml: No such file or directory"], "", "--init", "--message-size-limit 8192"),
+            // 等號寫法的下一個參數與這次核對無關，可能是秘密。
+            (["啟動參數：--config=/tmp/other.yml", "環境變數：", "設定檔：grep: /etc/ntfy/server.yml: Permission denied"],
+                "echo message-size-limit: 2K > /tmp/other.yml; touch /etc/ntfy/server.yml; chmod 0 /etc/ntfy/server.yml", "--cap-drop ALL", "--config=/tmp/other.yml --smtp-sender-pass=synthetic"),
+        })
+        {
+            // 沒有準備步驟時沿用映像的進入點，第一個程序才會和實際部署相同。
+            var (entry, command) = prepare.Length == 0 ? ("", $"serve {serve}") : ("--entrypoint sh", $"-c 'mkdir -p /etc/ntfy; {prepare}; exec ntfy serve {serve}'");
+            await admin.RunCommandAsync($"image=$(docker inspect -f '{{{{.Image}}}}' {ntfy.ContainerName}); docker run -d --name {name} --network none {docker} {entry} $image {command}");
+            try
+            {
+                await admin.RunCommandAsync($"for _ in $(seq 50); do docker exec {name} wget -Y off -q -O /dev/null http://127.0.0.1/v1/health && exit; sleep 0.2; done; exit 1");
+                var output = await admin.RunCommandAsync(LimitCommand(0).Replace(ntfy.ContainerName, name));
+                Assert.Equal(["版本：ntfy version 2.41.0", .. expected, ""], output.Split('\n').Select(line => line.TrimEnd()));
+            }
+            finally
+            {
+                await admin.RunCommandAsync($"docker rm -f {name}");
+            }
+        }
+    }
+
     [Fact]
     public async Task 手冊的五種觀察可以從後台分辨()
     {
@@ -346,6 +458,18 @@ public sealed class RelayDeploymentTests(LabImage image) : IClassFixture<LabImag
         Assert.Equal(("listening", null, true), ((string?)status["deployment"], (string?)status["problem"], (bool)status["paused"]!));
         return secret;
     }
+
+    /// <summary>執行手冊核對專用身分的兩段指令，傳回 Token 的帳號與 ntfy 列出的權限。</summary>
+    private async Task<(string Identity, string Access)> CheckIdentityAsync()
+    {
+        var access = "";
+        foreach (var line in PortainerGuide.Block("專用身分", 1, file: "cloudflare-relay.md").Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            access += await ntfy.RunCliAsync(line.Split(' ')[1..]);
+        return ((await admin.RunCommandAsync(admin.RelayCommand("專用身分"))).TrimEnd(), access.TrimEnd());
+    }
+
+    /// <summary>手冊核對訊息上限的指令，只換掉 ntfy 的容器名稱。</summary>
+    private string LimitCommand(int index) => admin.RelayCommand("訊息上限", index).Replace("shared-ntfy-ntfy-1", ntfy.ContainerName);
 
     /// <summary>等同重新部署，並等到健康檢查通過。</summary>
     private Task UpAsync() => admin.ComposeAsync("up", "-d", "--no-build", "--wait", "--wait-timeout", "90");

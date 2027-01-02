@@ -223,7 +223,7 @@ docker compose exec -T cueechoes cat /keys/https/cueechoes.crt > cueechoes.crt
 
 ## 開放修改功能
 
-在 `.env` 逐項開啟 `Writes__*`，例如 `Writes__CreateUser=true`。`Writes__ReadOnly=true` 會暫停 ntfy 寫入、測試通知與 Webhook 轉送（解除後要在「Webhook 轉送」手動恢復），本機主題、Token 備註與模板草稿仍可編輯。修改設定後執行 `docker compose up -d --no-build --wait`。
+在 `.env` 逐項開啟 `Writes__*`，例如 `Writes__CreateUser=true`。`Writes__ReadOnly=true` 會暫停 ntfy 寫入、測試通知與 Webhook 轉送（解除後要先[核對](cloudflare-relay.md#6-恢復前核對)，再到「Webhook 轉送」手動恢復），本機主題、Token 備註與模板草稿仍可編輯。修改設定後執行 `docker compose up -d --no-build --wait`。
 
 測試通知預設關閉。可選下列兩種來源，管理 Token 只用來管理資源。
 
@@ -415,7 +415,7 @@ git checkout v1.0.0      # 換成升級前的版本
 2. 比對 ntfy 的差異。備份之後做過的帳號、規則與 Token 變更仍在 ntfy，但不在回復後的操作紀錄中。回復前的資料在腳本列出的 `replaced-*` 目錄。
 3. 執行腳本列出的 `docker tag` 與 `docker compose up`，恢復原本的映像名稱與修改設定。不要把 `CUEECHOES_IMAGE` 改成 `cueechoes:backup-*`，下次建置會覆寫這份備份的映像。
 
-有使用 [Webhook 轉送](cloudflare-relay.md)時，回復後會改為暫停，恢復修改設定後要手動恢復。
+有使用 [Webhook 轉送](cloudflare-relay.md)時，回復後會改為暫停。恢復修改設定並完成[恢復前核對](cloudflare-relay.md#6-恢復前核對)後，再手動恢復。
 
 執行第 3 步之前，其他 `docker compose up` 會換回升級失敗的映像，也會解除唯讀。
 

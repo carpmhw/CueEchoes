@@ -143,7 +143,10 @@ const marks = {
   連結: ['[', '](https://)', '說明文字'],
 } as const
 
-/** 在選取範圍套用語法，並選取接下來要改的部分：連結選取網址，其餘選取文字。清單以整行為單位。 */
+/**
+ * 在選取範圍套用語法，並選取接下來要改的部分：連結選取網址，其餘選取文字。
+ * 清單以整行為單位，選取停在下一行行首時不含下一行。行內程式碼依內容調整包覆的符號，不更動選取的文字。
+ */
 function applyMark(label: keyof typeof marks | '清單') {
   const field = editor.value!
   const text = field.value
@@ -151,14 +154,21 @@ function applyMark(label: keyof typeof marks | '清單') {
   let inserted: string
   let selection: [number, number]
   if (label === '清單') {
-    start = text.lastIndexOf('\n', start - 1) + 1
-    const next = text.indexOf('\n', end)
+    // 有選取時從最後一個字元找行尾，它可能就是換行。起點為零時不能往前找，負的位置會被當成零。
+    const next = text.indexOf('\n', end > start ? end - 1 : end)
+    start = start && text.lastIndexOf('\n', start - 1) + 1
     end = next < 0 ? text.length : next
     inserted = text.slice(start, end).replace(/^/gm, '- ')
     selection = [start, start + inserted.length]
   } else {
-    const [before, after, sample] = marks[label]
+    let [before, after, sample]: readonly [string, string, string] = marks[label]
     const content = text.slice(start, end) || sample
+    if (label === '行內程式碼') {
+      // 包覆的反引號要比內容中最長的一串多一個。CommonMark 會去掉兩側各一個空格，因此這類內容先補上。
+      const fence = '`'.repeat(Math.max(0, ...Array.from(content.matchAll(/`+/g), ([run]) => run.length)) + 1)
+      const pad = /^`|`$|^ .*[^ ].* $/.test(content) ? ' ' : ''
+      ;[before, after] = [fence + pad, pad + fence]
+    }
     inserted = before + content + after
     const from = label === '連結' ? start + inserted.length - 'https://)'.length : start + before.length
     selection = [from, from + (label === '連結' ? 'https://'.length : content.length)]
