@@ -1,7 +1,7 @@
 namespace CueEchoes.ContractTests.Lab;
 
 /// <summary>
-/// 部署指南中的指令與設定，預設取自 Portainer 指南。測試直接取用文件內容，不另外抄寫一份，指令改動或寫錯時才會一起發現。
+/// 部署指南與範例說明中的指令與設定，預設取自 Portainer 指南。測試直接取用文件內容，不另外抄寫一份，指令改動或寫錯時才會一起發現。
 /// </summary>
 public static class PortainerGuide
 {

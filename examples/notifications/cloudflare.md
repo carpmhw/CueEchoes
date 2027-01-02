@@ -1,38 +1,84 @@
 # Cloudflare
 
-Cloudflare Notifications 的通用 Webhook 不能加上 `Authorization` 標頭，也不能指定 ntfy 主題，因此由 CueEchoes 的 Webhook 轉送代為驗證與發送。這是唯一會經過後台的來源。
+Cloudflare Notifications 的通用 Webhook 可以加上自訂標頭，因此和其他服務一樣直接向 ntfy 發送，不經過 CueEchoes。
 
-**後台、轉送或它使用的 Tunnel 停機時，這個來源的通知會中斷，恢復後也不會補送。** 請在 Cloudflare 另外保留電子郵件通知。要監控的 Tunnel 若正好承載轉送，它中斷時通知也送不出來。
+## 設定
 
-## 三種內容
+Cloudflare 只會送到可從網際網路連線的位址，而且限 80 或 443 埠。ntfy 只在內網時，要先以 Cloudflare Tunnel 等方式公開。
 
-| 階段 | 送到哪裡 | 內容 |
-| --- | --- | --- |
-| Cloudflare 送出 | `https://hooks.example.com/v1/webhooks/cloudflare` | [cloudflare-webhook.json](cloudflare-webhook.json)，以 `cf-webhook-auth` 標頭驗證 |
-| 純文字模式（預設） | ntfy 根路徑 | `cloudflare-root`：`topic`、`title`、`message`、`priority` |
-| 命名模板 | ntfy 的 `/主題?template=ce-cloudflare` | `cloudflare-test`、`cloudflare-alert`：只有 `text` 與 `policy_name` |
+1. 為 Cloudflare 建立專用的一般帳號（例如 `svc-cloudflare`）與 Token，只給一個主題唯寫權限，步驟見[服務憑證](README.md#服務憑證)。Token 會存在 Cloudflare，不要和其他服務共用。
+2. 在 Cloudflare 的 **Alerts → Destinations → Webhooks** 按 **Create**，新增通用 Webhook：
+   - **URL**：`https://ntfy.example.com/cueechoes-test`
+   - **Secret**：留空。它會以 `cf-webhook-auth` 標頭送出，ntfy 不使用。
+   - **自訂標頭**：見下方。
+3. ntfy 的網域經過 Cloudflare 代理時，先完成[放行設定](#放行設定)。
+4. 按 **Save and Test**，確認手機收到標題是 `Cloudflare` 的通知，再把通知政策改用這個目的地。
 
-兩種模式擇一，由部署設定決定，失敗時不會改用另一種。標題是 `Cloudflare`，有政策名稱時是 `Cloudflare · 政策名稱`，優先度固定 3。
+請另外保留電子郵件通知。ntfy 或它使用的 Tunnel 中斷時，這裡的通知也送不出來。
 
-- `text` 必填，空白或不是文字會被拒絕；`cloudflare-invalid` 是缺少 `text` 的反例。
-- `policy_name` 選填。`data` 與其他欄位一律不採用，事件不能改變主題、優先度、網址或附件。
-- 過長的內容會截斷並加上 `…（已截斷）`，送往 ntfy 的整份 JSON 最多 4096 位元組。這和後台的收件上限（`Relay__MaxBodyBytes`，預設 65536）是兩回事，調低收件上限不會讓內容提早截斷。
-- ntfy 的 `message-size-limit` 必須至少 4096（v2.41.0 的預設值）。上限較低時，長通知會被拒絕或變成附件，短通知卻照常成功。低於 4096 或無法確認時不要恢復轉送，核對方式見[訊息上限](../../deploy/cloudflare-relay.md#訊息上限)。
+### 自訂標頭
 
-## 命名模板
+逐行新增，冒號前是名稱，後面是值。`Authorization` 必須標為秘密：
 
-先由管理員把 [ce-cloudflare.yml](ce-cloudflare.yml) 裝到 ntfy 的 `template-dir`，試送成功並通過[長訊息測試](../../deploy/cloudflare-relay.md#訊息上限)後，才把 `Relay__Cloudflare__Template` 改成 `ce-cloudflare` 並重新部署。在後台儲存草稿不等於安裝；沒有安裝時 ntfy 會拒絕，轉送紀錄會顯示 HTTP 400。
+```text
+Authorization: Bearer $NTFY_TOKEN
+X-Template: yes
+X-Title: Cloudflare{{ with .policy_name }} - {{ . }}{{ end }}
+X-Message: {{ trunc 3900 .text }}
+```
 
-模板使用 `with`，後台顯示「本機無法完整預覽」，請以 ntfy 的實際結果為準。使用模板時，ntfy 會把內容中的 `\n`（反斜線加 n）換成換行；純文字模式會原樣保留。
+把 `$NTFY_TOKEN` 換成實際的 Token，雙大括號原樣填入，由 ntfy 處理。不需要在 ntfy 安裝任何檔案。
 
-ntfy 以展開後的長度計算上限。這份模板的本文只有 `{{ .text }}`，最長的事件也放得下。加上固定文字或重複使用 `{{ .text }}` 之後，最長的事件會被拒絕（40041），而且不會改送純文字。模板放進 ntfy 就會生效，因此修改時依序暫停轉送、安裝模板、重做[長訊息測試](../../deploy/cloudflare-relay.md#訊息上限)，再恢復。
+- 標題是 `Cloudflare`，有政策名稱時是 `Cloudflare - 政策名稱`。沒有設定優先度，ntfy 使用預設的 3。要改變時加上 `X-Priority`，例如 `4`。
+- 本文只取 `text`，其他欄位不採用。
+- ntfy 的本文上限是 4096 位元組，超過會整則拒絕（`40041`），因此先截斷成 3900 位元組。截斷處剛好在中文字中間時，最後一個字會變成亂碼。
 
-## 確認
+## 改用命名模板
 
-1. 在後台試送 `cloudflare-alert` 或 `cloudflare-root`，只能確認 ntfy、模板與手機。
-2. 啟用轉送並在 Cloudflare 按 Save and Test，才能確認公開網址、Secret 與 Tunnel。
-3. 在「Webhook 轉送」以追蹤碼與訊息 ID 對照，再看手機。
+想把模板放在 ntfy 主機時，由管理員把 [ce-cloudflare.yml](ce-cloudflare.yml) 裝到 `template-dir`，已經裝過舊版時要覆蓋，URL 改成 `https://ntfy.example.com/cueechoes-test?template=ce-cloudflare`，自訂標頭只留 `Authorization`。
 
-Secret 是自己產生的專用值，不要留空，也不要填 ntfy Token。網路、憑證、上線與排查步驟見[Cloudflare Webhook 轉送](../../deploy/cloudflare-relay.md)。
+優先度固定 3，截斷方式相同。模板使用 `with`，後台顯示「本機無法完整預覽」，請以 ntfy 的實際結果為準。在後台儲存草稿不等於安裝，沒有安裝時 ntfy 會拒絕。
 
-事件內容依 Cloudflare 的公開文件合成，沒有收過真實的 Cloudflare 事件。
+## 放行設定
+
+ntfy 的網域經過 Cloudflare 代理時，Cloudflare 自己的 Webhook 也會受到該網域的防護限制。以下設定只放行這一個路徑，不要關閉整個網域的防護，也不要開放 ntfy 匿名寫入。
+
+**沒有 User-Agent**：Webhook 不帶 `User-Agent`，會被「不允許空白 User-Agent」的自訂規則與預設開啟的 Browser Integrity Check 擋下，而且自訂標頭不能補上它。在 **Security rules** 新增一條自訂規則，排在最前面：
+
+```text
+(http.host eq "ntfy.example.com" and http.request.uri.path eq "/cueechoes-test" and http.request.method eq "POST")
+```
+
+動作選 **Skip**，勾選 **All remaining custom rules** 與 **Browser Integrity Check**。前者也會略過國家或 IP 限制等其他自訂規則；想保留那些規則時不要勾選，改為在原本的規則排除這個路徑。
+
+**Access**：ntfy 由 Access 保護時，建立專用的 Service Token，在該應用程式新增動作為 **Service Auth** 的政策，只允許這個 Token，再加上兩個自訂標頭：
+
+- `CF-Access-Client-Id`
+- `CF-Access-Client-Secret`，必須標為秘密
+
+**Bot Fight Mode**：免費版無法針對單一路徑略過，Skip 規則對它無效。它擋下 Webhook 時，只能關閉，或改用沒有開啟的網域。
+
+## 403 的原因
+
+先到網域的 **Security → Analytics**，開啟 **Events** 頁籤，以測試時間與主機名稱查詢：
+
+| 看到的情況 | 原因 |
+| --- | --- |
+| 有事件，服務是自訂規則或 Browser Integrity Check | 缺少上面的 Skip 規則，或沒有排在最前面 |
+| 有事件，服務是 Bot Fight Mode | Skip 規則無效，見上方說明 |
+| 沒有事件，ntfy 由 Access 保護 | Service Token、標頭或政策不符，見下方說明 |
+| 沒有事件，ntfy 的回應含 `40301` | 沒有帶 Token，或帳號沒有這個主題的寫入權限。Token 錯誤或過期時是 401 |
+
+Access 的登入紀錄預設隱藏這類驗證，要把 **Service auth logs** 改成 **Show service auth logs**。即使如此，被拒絕的請求也不一定會出現，例如 Client ID 或標頭寫錯時。沒有紀錄不代表 Access 已經放行。
+
+curl 會自動帶上 `User-Agent`，所以 curl 成功不代表 Webhook 能通過。要重現時加上 `-H 'User-Agent:'`。
+
+## 範例與驗證狀態
+
+- `cloudflare-test`：最小的事件，只有 `text`。
+- `cloudflare-alert`：完整的告警事件。
+- `cloudflare-invalid`：缺少 `text` 的反例。
+
+自訂標頭與命名模板都以隔離的 ntfy 測試，請求不帶 `User-Agent`。事件內容依 Cloudflare 的公開文件合成，放行設定沒有自動測試。
+
+管理員於 2027-01-02 確認，真實的 Cloudflare 可以直接送到 ntfy，手機也收到通知。這次確認不包含上面每一筆範例與每一種放行設定，你的環境仍要以 **Save and Test** 確認。

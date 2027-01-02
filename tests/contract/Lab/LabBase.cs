@@ -47,7 +47,7 @@ public abstract class LabBase : IAsyncDisposable
     public abstract ValueTask DisposeAsync();
 
     /// <summary>登記不得外洩的內容，供日誌與報告檢查及錯誤訊息遮罩使用。</summary>
-    protected string Protect(string secret)
+    public string Protect(string secret)
     {
         secrets.TryAdd(secret, 0);
         return secret;

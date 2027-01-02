@@ -156,15 +156,14 @@ ntfy 恢復後，後台會自動重新連線，不必重啟。離線期間發送
 |---|---|
 | 開放修改 ntfy | `Writes__CreateUser=true` 等，見[開放修改功能](../README.md#開放修改功能) |
 | 停用模板草稿編輯 | `NotificationTemplates__Enabled=false`，草稿仍可查看與匯出，見[安裝通知模板](../README.md#安裝通知模板) |
-| 暫停 ntfy 寫入、測試通知與 Webhook 轉送 | `Writes__ReadOnly=true`，本機資料仍可修改。解除後 Webhook 轉送要先[核對](../cloudflare-relay.md#6-恢復前核對)再手動恢復 |
-| 接收 Cloudflare 的 Webhook | 改用 [`compose.relay.yaml`](compose.relay.yaml)，先完成 [Cloudflare Webhook 轉送](../cloudflare-relay.md)的準備步驟 |
+| 暫停 ntfy 寫入與測試通知 | `Writes__ReadOnly=true`，本機資料仍可修改 |
 | 限制或加入來源 | `CUEECHOES_ALLOWED_SOURCES`，見[直接 HTTPS](../README.md#直接-https) |
 | 使用自己的憑證 | `CUEECHOES_TLS_CERTIFICATE` 與 `CUEECHOES_TLS_KEY`，見[直接 HTTPS](../README.md#直接-https) |
 | 由其他主機的 Nginx 轉送 | `CUEECHOES_TRUSTED_PROXY`，見[其他主機的 Nginx](../README.md#其他主機的-nginx) |
 
 測試通知預設關閉。用精靈時在 Stack 設定 `Writes__ReadOnly=false`、`Writes__SendTest=true`、`Writes__CreateToken=true`；新建帳號才開 `Writes__CreateUser=true`，補權限才開 `Writes__SetAccess=true`。按 **Update the stack** 後到「測試通知」確認差異，逐主題驗證後啟用。既有檔案模式可繼續使用，參閱[開放修改功能](../README.md#開放修改功能)。
 
-模板測試另需 `TestNotifications__AllowTemplates=true`，自訂通知另需 `TestNotifications__AllowCustom=true`。「通知範例」不需要任何開關。正式服務使用自己的唯寫 Token 直接向 ntfy 發送，見[接上正式服務](../README.md#接上正式服務)；只有 Cloudflare 要經由後台轉送。
+模板測試另需 `TestNotifications__AllowTemplates=true`，自訂通知另需 `TestNotifications__AllowCustom=true`。「通知範例」不需要任何開關。正式服務使用自己的唯寫 Token 直接向 ntfy 發送，見[接上正式服務](../README.md#接上正式服務)。
 
 其他應用程式設定見 [`.env.example`](../.env.example)。略過 `COMPOSE_FILE` 和 `PROXY_NETWORK`。一般部署的 `secrets/cueechoes/` 對應 `/srv/cueechoes/secrets/`；`docker compose exec -T cueechoes` 改用 `docker exec cueechoes-cueechoes-1`。
 
@@ -332,7 +331,7 @@ backup=~/cueechoes-backup-20270101-120000
 1. 在 Stack 的環境變數將 `CUEECHOES_IMAGE` 設為指令列出的映像，並加入 `Writes__ReadOnly=true`。已有這一項時改成 `true`。
 2. 按 **Update the stack**，以備份版本啟動並暫停 ntfy 寫入。核對前請勿修改本機資料。
 3. 登入並核對總覽、帳號與操作紀錄。備份之後對 ntfy 做過的變更仍在 ntfy，但不在還原後的操作紀錄中。
-4. 將 `Writes__ReadOnly` 改回原本的設定，並再次更新 Stack。有使用 [Webhook 轉送](../cloudflare-relay.md)時，還原後會改為暫停，完成[恢復前核對](../cloudflare-relay.md#6-恢復前核對)後再手動恢復。
+4. 將 `Writes__ReadOnly` 改回原本的設定，並再次更新 Stack。
 
 還原會帶回備份當時的管理員密碼。中途失敗時，排除原因後重新執行相同的指令。`replaced-*` 也是完整的備份，還原錯了可以用同樣的方式找回。
 
@@ -341,17 +340,36 @@ backup=~/cueechoes-backup-20270101-120000
 ### 升級與回退
 
 1. 查看版本說明，[備份](#備份)並保持停止。
-2. 將 `CUEECHOES_IMAGE` 改成新版本。此目錄的 `compose.yaml`（使用 Webhook 轉送時是 `compose.relay.yaml`）有變更時，也一併更新編輯器的內容。
+2. 將 `CUEECHOES_IMAGE` 改成新版本。此目錄的 `compose.yaml` 有變更時，也一併更新編輯器的內容。
 3. 按下 **Update the stack**，確認可以登入、總覽的「後台版本」正確，而且操作紀錄還在。
 
 升級後無法使用時，以升級前的備份執行[還原](#還原)，並把編輯器的內容改回舊版本。舊版可能無法讀取新版的資料，不要只改映像版本。
+
+### 從 v1.5.0 移除 Webhook 轉送
+
+`v1.5.0` 的 Cloudflare Webhook 轉送已經移除，改由 Cloudflare 直接向 ntfy 發送。沒有啟用過轉送時略過這一節。
+
+1. 依 [Cloudflare 的說明](../../examples/notifications/cloudflare.md)新增直送的目的地，按 **Save and Test** 確認手機收到，再把通知政策改過去。
+   - ntfy 必須能從網際網路連線。目前只在內網時，先決定如何公開，再開始升級。
+   - 可以沿用 `svc-cloudflare` 帳號與主題，但要建立新的 Token，不要拿轉送用的那一枚。
+   - 使用 `ce-cloudflare` 模板時，先以新版檔案覆蓋 ntfy 主機上的舊檔。舊檔不會截斷，過長的通知會被 ntfy 拒絕，而 **Save and Test** 的短訊息測不出來。
+2. 在「Webhook 轉送」按「暫停轉送」，再到 Cloudflare 刪除舊的目的地與轉送用的 Published application。
+3. 把編輯器的內容換成此目錄的 [`compose.yaml`](compose.yaml)，刪除環境變數中的 `HOOKS_NETWORK` 與 `Relay__*`，按 **Update the stack**。
+4. 依[升級與回退](#升級與回退)備份並更新。升級時會刪除轉送的暫停狀態與投遞紀錄，只有升級前的備份還有；操作紀錄會保留。
+5. 確認正常後清理。先撤銷轉送使用的 Token（依原手冊建立時，標籤是 `cueechoes-relay`），保留直送的那一枚。讓 cloudflared 離開轉送網路後再執行，網路用過其他名稱時自行替換：
+
+```bash
+sudo rm /srv/cueechoes/secrets/relay_cloudflare /srv/cueechoes/secrets/relay_ntfy_token
+docker network rm cueechoes_hooks
+```
+
+要退回 `v1.5.0` 時，以升級前的備份[還原](#還原)，不要只改映像版本。Cloudflare 直送不受影響。
 
 ### 更換秘密
 
 | 秘密 | 步驟 |
 |---|---|
 | ntfy 管理 Token | 建立新的 Token，重新執行[步驟 5](#5-連接-ntfy)。在總覽確認正常後，以 `docker exec <ntfy 容器> ntfy token remove <管理員帳號> <舊 Token>` 撤銷舊的 |
-| Cloudflare 轉送的 Secret 與 Token | 見[輪替憑證](../cloudflare-relay.md#輪替憑證) |
 | 自備憑證 | **先**取代 `secrets/tls.key`，**再**取代 `secrets/tls.crt`，擁有者與權限和 `ntfy-token` 相同。不必重新啟動 |
 | 自簽憑證 | 只在啟動時檢查，請在到期前 30 天內重啟。懷疑私鑰外洩時執行下方指令，再核對指紋 |
 | 管理員密碼 | 登入後在「設定」更換 |

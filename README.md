@@ -14,7 +14,7 @@
 
 </div>
 
-CueEchoes 是自架 [ntfy](https://ntfy.sh) 的管理後台，供一位管理員在內網或 VPN 管理單一實例。各服務直接向 ntfy 發送通知，後台停機或升級不影響收發；只有選配的 [Cloudflare Webhook 轉送](#cloudflare-webhook-轉送)依賴後台。
+CueEchoes 是自架 [ntfy](https://ntfy.sh) 的管理後台，供一位管理員在內網或 VPN 管理單一實例。各服務直接向 ntfy 發送通知，後台停機或升級不影響收發。
 
 ## 部署
 
@@ -43,7 +43,6 @@ ntfy 寫入與測試通知預設關閉，需[逐項開放](deploy/README.md#開�
 | 主題與規則 | 登錄用途、服務、環境、標籤與預期收發帳號，核對登錄與同名精確規則的差異 |
 | Token | 查詢一般帳號的 Token，篩選 7、14、30 天內到期的項目，例如 `/tokens?days=30`。部分查詢失敗時只統計成功的帳號 |
 | 測試通知 | [設定收發帳號](deploy/README.md#開放修改功能)、核對權限與換發專用憑證，向允許主題發送基本、自訂或命名模板通知並確認收件 |
-| Webhook 轉送 | 查看 Cloudflare 轉送的部署狀態、拒絕次數與投遞紀錄，暫停或恢復轉送。[預設關閉](deploy/cloudflare-relay.md) |
 | 操作紀錄 | 依台北日期、帳號、主題、動作、結果或追蹤碼查詢、核對及匯出 |
 | 設定 | 查看最近成功登入時間、更換管理員密碼。改密後所有裝置須重新登入 |
 
@@ -96,23 +95,6 @@ ntfy 寫入與測試通知預設關閉，需[逐項開放](deploy/README.md#開�
 
 有效範例都在隔離的 ntfy v2.41.0 以專用唯寫 Token 直送並確認收件，**沒有接過真實的 PVE、NAS、UPS、Cloudflare 或其他服務**。各來源的設定與驗證層級見[範例說明](examples/notifications/README.md)，接上正式服務見[部署手冊](deploy/README.md#接上正式服務)。
 
-### Cloudflare Webhook 轉送
-
-Cloudflare Notifications 不能加上 `Authorization` 標頭，因此由後台代為驗證與發送。選配功能，預設不監聽，也不需要額外的憑證。
-
-- 使用獨立的埠（8081），只接受 `POST /v1/webhooks/cloudflare`，以 `cf-webhook-auth` 驗證。管理頁面與 API 不會出現在這個埠。
-- 只送到部署指定的一個主題，使用專用的唯寫 Token。事件不能改變主題、優先度、網址或附件。
-- 首次啟用、還原備份或以唯讀方式啟動後都是暫停，[核對專用身分與 ntfy 的訊息上限](deploy/cloudflare-relay.md#6-恢復前核對)後再手動恢復。
-- 每個事件只送一次，不排隊也不重送。**後台、Tunnel 或 ntfy 停機時通知會中斷，不會補送，請保留電子郵件通知。**
-- 紀錄不含通知內容。「已接受」只代表 ntfy 收下，手機需另外確認。
-
-| 來源 | 後台停機時 | 結果在哪裡看 |
-|---|---|---|
-| 直接向 ntfy 發送的服務 | 不受影響 | 各服務與 ntfy |
-| 經由轉送的 Cloudflare | 中斷，不會補送 | 「Webhook 轉送」的追蹤碼與 ntfy 訊息 ID |
-
-轉送以隔離的 ntfy v2.41.0 和模擬事件測試，**沒有收過真實的 Cloudflare 事件**。準備、上線、排查與回復見[上線手冊](deploy/cloudflare-relay.md)。
-
 ### Token 換發
 
 1. 同時開放建立與撤銷，在帳號的 Token 頁按「換發」。先建立新 Token，舊的仍有效。已達 60 枚上限時，先撤銷不再使用的 Token。
@@ -140,8 +122,6 @@ flowchart LR
     後台 --- 資料[(SQLite)]
     後台 --- 金鑰[(Data Protection 金鑰)]
     服務[各服務] -->|各自的 Token| ntfy
-    Cloudflare -.->|選配，Tunnel| 轉送[後台的 8081 埠]
-    轉送 -.->|專用唯寫 Token| ntfy
     ntfy --> 手機
 ```
 

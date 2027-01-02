@@ -425,6 +425,19 @@ test('只寫入本機的表單沒有 ntfy 的變更結果，也能完成並關�
   app.unmount()
 })
 
+test('已移除的轉送功能仍以原本的名稱顯示過去的操作', async () => {
+  const server = useFakeServer({ authenticated: true })
+  const row = { username: 'cloudflare', topic: 'cloudflare', permission: null, token: null, actor: 'admin', outcome: 'succeeded',
+    startedAt: '2026-12-25T06:03:00Z', completedAt: '2026-12-25T06:03:00Z', received: null, unresolved: false, review: null }
+  server.content['/api/audit?unresolved=false'] = { entries: [
+    { ...row, id: 2, action: 'relay.resume', trackingId: 'AB02' }, { ...row, id: 1, action: 'relay.pause', trackingId: 'AB01' },
+  ], next: null, retentionDays: 90 }
+  const { app } = await open('/audit')
+  expect(app.findAll('.record .font-bold').map((name) => name.text())).toEqual(['恢復 Webhook 轉送', '暫停 Webhook 轉送'])
+  expect(app.findAll('.record a').map((link) => link.attributes('href'))).toEqual(['/audit/2', '/audit/1'])
+  expect(app.findAll('a[href^="/relay"]')).toHaveLength(0)
+})
+
 test('從待核對網址進入本機事件，詳情重載與返回仍保留條件', async () => {
   const server = useFakeServer({ authenticated: true })
   const row = { id: 42, action: 'admin.password.recover', username: 'admin', actor: 'local-host', outcome: 'unknown',

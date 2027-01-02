@@ -150,21 +150,16 @@ describe('範例頁', () => {
     vi.unstubAllGlobals()
   })
 
-  test('Cloudflare 範例分開說明收件網址與模板測試，並提醒停機會中斷', async () => {
+  test('Cloudflare 範例和其他服務一樣直接送到 ntfy', async () => {
     const server = openTests()
     const { app } = await open('/examples')
     await press(app, '載入 Cloudflare：告警（含政策名稱）')
     const shown = text(app)
-    for (const part of ['cf-webhook-auth', '不會補送', '電子郵件', 'Relay__Cloudflare__Template', '優先度 3，由模板固定', '真實來源：未驗證']) expect(shown).toContain(part)
-    // 收件網址屬於轉送入口，curl 只用來測試 ntfy 上的模板，兩者的憑證不同。
-    expect(shown).toContain('https://hooks.example.com/v1/webhooks/cloudflare')
+    for (const part of ['自訂標頭', 'User-Agent', '電子郵件', '優先度 3，由模板固定', '該服務的秘密欄位', '真實來源：未驗證']) expect(shown).toContain(part)
+    expect(shown).toContain('https://ntfy.example.com/cueechoes-test?template=ce-cloudflare')
     expect(shown).toContain('curl -H "Authorization: Bearer $NTFY_TOKEN"')
-    expect(shown).not.toContain('severity')
-    expect(links(app)).toContain('/relay')
-
-    await press(app, '載入 Cloudflare：Relay 送到 ntfy 的內容（純文字）')
-    expect(text(app)).toContain('優先度 3，固定值')
-    expect(text(app)).not.toContain('Relay__Cloudflare__Template')
+    expect(shown).not.toContain('依 severity')
+    expect(shown).not.toMatch(/Webhook 轉送|hooks\.example|Relay/)
     expect(server.changes).toEqual([])
   })
 
@@ -329,10 +324,25 @@ describe('載入至測試通知', () => {
 
   test('沒有標籤的根路徑範例也能帶入', async () => {
     openTests()
+    const item = examples.find(({ id }) => id === 'pve-root')!.payload as { tags?: string[] }
+    const { tags } = item
+    delete item.tags
+    try {
+      const { app } = await open('/test?example=pve-root')
+      expect(app.get<HTMLInputElement>('input[value=custom]').element.checked).toBe(true)
+      expect(app.get<HTMLInputElement>('[name=message]').element.value).toBe(payload('pve-root').message)
+      expect(app.get<HTMLInputElement>('[name=tags]').element.value).toBe('')
+    } finally {
+      item.tags = tags
+    }
+  })
+
+  test('已移除的 Cloudflare 根路徑範例顯示找不到，不帶入內容', async () => {
+    const server = openTests()
     const { app } = await open('/test?example=cloudflare-root')
-    expect(app.get<HTMLInputElement>('input[value=custom]').element.checked).toBe(true)
-    expect(app.get<HTMLInputElement>('[name=message]').element.value).toBe(payload('cloudflare-root').message)
-    expect(app.get<HTMLInputElement>('[name=tags]').element.value).toBe('')
+    expect(text(app)).toContain('找不到這個範例')
+    expect(app.find('[name=message]').exists() && app.get<HTMLInputElement>('[name=message]').element.value).toBeFalsy()
+    expect(published(server.calls)).toEqual([])
   })
 
   test.each([

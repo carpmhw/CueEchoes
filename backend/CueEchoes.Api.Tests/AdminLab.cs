@@ -70,7 +70,7 @@ public sealed class AdminLab : IAsyncDisposable
     public IServiceProvider Services => app!.Services;
     public Action<IServiceCollection>? Configure { get; set; }
 
-    /// <summary>改用真正的 Kestrel 監聽設定指定的位址，用來驗證不同埠之間的隔離。</summary>
+    /// <summary>改用真正的 Kestrel 監聽設定指定的位址，用來驗證測試伺服器不會解析的原始請求。</summary>
     public bool RealServer { get; init; }
 
     /// <summary>保留資料卷，供升級及離線復原測試使用。</summary>
