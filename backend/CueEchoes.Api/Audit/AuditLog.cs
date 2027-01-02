@@ -5,8 +5,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace CueEchoes.Api.Audit;
 
-/// <summary>異動的對象。Token 是遮罩後的識別或用途，不可放明文。</summary>
-public sealed record AuditTarget(string Username, string? Topic = null, string? Permission = null, string? Token = null);
+/// <summary>異動的對象。Token 是遮罩後的識別或用途，不可放明文。Markdown 與 HasIcon 只用於可以指定格式與圖示的通知，不可放網址。</summary>
+public sealed record AuditTarget(
+    string Username, string? Topic = null, string? Permission = null, string? Token = null, bool? Markdown = null, bool? HasIcon = null);
 
 /// <summary>一頁紀錄，由新到舊。Next 是下一頁的起點，沒有更多時為 null。</summary>
 public sealed record AuditPage(IReadOnlyList<AuditEntry> Entries, long? Next, int RetentionDays);
@@ -106,6 +107,8 @@ public sealed class AuditLog(IDbContextFactory<AdminDbContext> databases, IConfi
         Topic = target.Topic,
         Permission = target.Permission,
         Token = target.Token,
+        Markdown = target.Markdown,
+        HasIcon = target.HasIcon,
         StartedAt = time.GetUtcNow(),
     };
 

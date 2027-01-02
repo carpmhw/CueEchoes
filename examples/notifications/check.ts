@@ -60,6 +60,17 @@ for (const { id, source, label, template, payload, expected } of cases) {
   assert.equal(expected.priority, template === 'ce-proxmox' ? ({ info: 3, warning: 4, error: 5 } as Record<string, number>)[payload.severity] : template === 'ce-cloudflare' ? 3 : payload.priority, `${id}：預期優先度`)
 }
 
+// 格式與圖示的示範：首行直接說出事件與結果，不支援 Markdown 的客戶端也看得懂。
+for (const [id, first] of [['pve-root-markdown', '**備份成功**'], ['grafana-root-markdown', '**節點離線，告警中**']] as const) {
+  const item = cases.find((item) => item.id === id)!
+  assert.equal(item.template, null, id)
+  assert.equal(item.payload.markdown, true, id)
+  assert.match(item.payload.icon, /^https:\/\/cdn\.example\.com\/icons\/[a-z]+\.png$/, id)
+  assert.equal(item.payload.message.split('\n')[0], first, id)
+}
+for (const { id, template, payload } of cases)
+  if (template) assert.ok(!('markdown' in payload) && !('icon' in payload), `${id}：模板事件不含格式與圖示`)
+
 // PVE 的兩種 Body 展開後必須就是範例的資料，說明與實測才不會各走各的。
 const { payload } = cases.find(({ id }) => id === 'pve-warning')!
 assert.deepEqual(expand(read('pve-root-body.json'), payload), cases.find(({ id }) => id === 'pve-root')!.payload)

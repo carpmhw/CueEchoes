@@ -35,10 +35,12 @@ export async function startFakeNtfy() {
     refusal: 0,
     /** 收到的變更，格式為「方法 路徑」。 */
     writes: [] as string[],
-    requests: [] as { path: string; authorization?: string; userAgent?: string }[],
+    /** 以根路徑發布的內容，供核對格式與圖示。 */
+    messages: [] as Record<string, unknown>[],
+    requests: [] as { path: string; authorization?: string; userAgent?: string; options: unknown[] }[],
     /** 還原成正常狀態，供下一項測試使用。 */
     reset() {
-      Object.assign(ntfy, { healthy: true, version: '2.41.0', offline: false, silent: false, refusal: 0, delivering: true, users, tokens: [], writes: [], requests: [] })
+      Object.assign(ntfy, { healthy: true, version: '2.41.0', offline: false, silent: false, refusal: 0, delivering: true, users, tokens: [], writes: [], messages: [], requests: [] })
     },
     /** 結束監聽；後台會保留連線，因此主動切斷。 */
     stop: () => new Promise<void>((resolve) => {
@@ -77,13 +79,15 @@ export async function startFakeNtfy() {
 
   const server = createServer(async (request, response) => {
     if (ntfy.offline) return void request.socket.destroy()
-    ntfy.requests.push({ path: request.url!, authorization: request.headers.authorization, userAgent: request.headers['user-agent'] })
+    ntfy.requests.push({ path: request.url!, authorization: request.headers.authorization, userAgent: request.headers['user-agent'],
+      options: ['x-template', 'x-markdown', 'x-icon'].map((name) => request.headers[name]) })
     if (request.method !== 'GET') {
       const call = `${request.method} ${request.url}`
       ntfy.writes.push(call)
       if (ntfy.silent) return
       if (ntfy.refusal && request.url === '/') return void response.writeHead(ntfy.refusal).end()
       const body = JSON.parse(Buffer.concat(await request.toArray()).toString())
+      if (request.url === '/') ntfy.messages.push(body)
       const reply = ['grafana', 'ce-proxmox'].includes(request.headers['x-template'] as string)
         ? publish({ topic: request.url!.slice(1), message: 'CE_TEMPLATE_OUTPUT' })
         : request.url === '/' ? publish(body) : request.url === '/v1/users/tokens' ? applyToken(call, body) : apply(call, body)

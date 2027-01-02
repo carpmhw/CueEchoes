@@ -44,6 +44,11 @@ public static class CapabilityEvaluator
         manifest.Templates is { Method: "POST", Path: "/{topic}", Header: "X-Template", MediaType: "application/json",
             VerifiedNames: ["github", "grafana", "alertmanager", "ce-proxmox"] };
 
+    /// <summary>試送表單可以指定的選項。清單與程式使用的標頭必須一致，沒有實測證據的選項不開放。</summary>
+    public static string[] TemplateOptions(CapabilityManifest manifest) =>
+        [.. new[] { ("markdown", "X-Markdown"), ("icon", "X-Icon") }
+            .Where(o => manifest.Templates?.OptionHeaders.GetValueOrDefault(o.Item1) == o.Item2).Select(o => o.Item1)];
+
     /// <summary>
     /// 以實測清單為上限，依實際連線結果逐項縮減，不會開放清單以外的操作。
     /// 寫入無法安全試探，因此要求版本與實測基準完全相同，且對應的讀取項目通過；

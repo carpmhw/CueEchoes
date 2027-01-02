@@ -13,6 +13,10 @@
     <ProjectReference Include="../CueEchoes.Api/CueEchoes.Api.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- 圖示網址的測例與前端共用，兩端判定才不會分歧。 -->
+    <None Include="../../frontend/src/testing/iconUrls.json" Link="iconUrls.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>

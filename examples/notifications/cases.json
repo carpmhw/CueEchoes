@@ -68,6 +68,28 @@
     }
   },
   {
+    "id": "pve-root-markdown",
+    "source": "Proxmox",
+    "label": "備份完成（自訂通知，Markdown 與圖示）",
+    "template": null,
+    "payload": {
+      "topic": "cueechoes-test",
+      "title": "Proxmox VE",
+      "message": "**備份成功**\n\n- 主機：`pve01`\n- VM：`101`\n- 耗時：3 分 12 秒",
+      "priority": 3,
+      "tags": [
+        "white_check_mark"
+      ],
+      "markdown": true,
+      "icon": "https://cdn.example.com/icons/proxmox.png"
+    },
+    "expected": {
+      "titleIncludes": "Proxmox VE",
+      "messageIncludes": "**備份成功**",
+      "priority": 3
+    }
+  },
+  {
     "id": "pve-invalid",
     "source": "Proxmox",
     "label": "反例：缺少 message",
@@ -108,6 +130,28 @@
     "expected": {
       "titleIncludes": "[RESOLVED] 監控節點",
       "messageIncludes": "測試節點連線恢復"
+    }
+  },
+  {
+    "id": "grafana-root-markdown",
+    "source": "Grafana",
+    "label": "節點告警（自訂通知，Markdown 與圖示）",
+    "template": null,
+    "payload": {
+      "topic": "cueechoes-test",
+      "title": "Grafana",
+      "message": "**節點離線，告警中**\n\n- 節點：`node01`\n- 持續時間：5 分鐘\n- 面板：[查看節點狀態](https://grafana.example.com/d/node)",
+      "priority": 4,
+      "tags": [
+        "warning"
+      ],
+      "markdown": true,
+      "icon": "https://cdn.example.com/icons/grafana.png"
+    },
+    "expected": {
+      "titleIncludes": "Grafana",
+      "messageIncludes": "**節點離線，告警中**",
+      "priority": 4
     }
   },
   {

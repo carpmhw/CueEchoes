@@ -27,11 +27,14 @@ const url = `https://ntfy.example.com/${template ? `cueechoes-test?template=${te
 // 反例不提供發送指令，換上真實網址後就會直接送出。
 /** Cloudflare 送到轉送入口，再由後台送到 ntfy；curl 直接送到 ntfy，只用來確認模板。 */
 const relayed = example.source === 'Cloudflare'
+/** 示範格式與圖示的根路徑範例。服務本身不會送出這種內容，不能當成 Webhook 設定。 */
+const options = template ? {} : example.payload as { markdown?: boolean; icon?: string }
 const usages = [
   { label: 'Webhook 網址', text: relayed ? 'https://hooks.example.com/v1/webhooks/cloudflare' : url },
   { label: relayed ? '直接送到 ntfy 的 curl 指令' : ' curl 指令', text: `curl -H "Authorization: Bearer $NTFY_TOKEN" -H "Content-Type: application/json" --data-binary @${file} "${url}"` },
-].slice(0, problem ? 1 : 2)
-const body = example.source === 'Proxmox' ? (template ? templateBody : rootBody).trim() : ''
+].slice(options.markdown ? 1 : 0, problem ? 1 : 2)
+// PVE 沒有跳脫 Markdown 的函式，因此只提供純文字的 Body。
+const body = example.source === 'Proxmox' && !options.markdown ? (template ? templateBody : rootBody).trim() : ''
 /** PVE 與 ntfy 都使用雙大括號，說明哪一層先處理。 */
 const bodyNote = template ? 'ntfy 收到後，才用 ce-proxmox.yml 裡有句點的 {{ .title }} 產生通知。這個方式會把內容中的 \\n（反斜線加 n）換成換行，例如 C:\\temp\\new 會被拆成兩行；根路徑方式會原樣保留。' : '主題請換成自己的。'
 
@@ -81,6 +84,8 @@ const row = 'grid gap-x-4 border-t py-2 @min-[32rem]:grid-cols-[7rem_minmax(0,1f
       <p>標題包含：{{ expected.titleIncludes }}</p>
       <p class="whitespace-pre-wrap">本文包含：{{ expected.messageIncludes }}</p>
       <p>{{ priority }}{{ tags ? `，標籤 ${tags}` : '' }}</p>
+      <p v-if="options.markdown">格式 Markdown，只套用到本文。動態內容若含 * [ ] ` 等符號，可能改變格式或產生連結，正式服務請先確認內容來源。</p>
+      <p v-if="options.icon">圖示 <span translate="no">{{ options.icon }}</span> 是示意網址，使用前請換成自己的 PNG 或 JPEG。</p>
     </div>
 
     <h3 class="mb-1 font-bold">測試資料</h3>
@@ -94,7 +99,7 @@ const row = 'grid gap-x-4 border-t py-2 @min-[32rem]:grid-cols-[7rem_minmax(0,1f
     <h3 class="mb-1 font-bold">範例資訊</h3>
     <dl class="mb-5 border-b">
       <div :class="row"><dt class="text-muted-foreground">資料來源</dt><dd>{{ source.origin }}</dd></div>
-      <div :class="row"><dt class="text-muted-foreground">發送者</dt><dd>{{ source.sender }}</dd></div>
+      <div :class="row"><dt class="text-muted-foreground">發送者</dt><dd>{{ options.markdown ? '後台的自訂通知，或自己的腳本' : source.sender }}</dd></div>
       <div :class="row"><dt class="text-muted-foreground">必要欄位</dt><dd><ul class="flex flex-wrap gap-x-3"><li v-for="field in fieldsOf(example)" :key="field"><code translate="no">{{ field }}</code></li></ul></dd></div>
       <div :class="row"><dt class="text-muted-foreground">模板</dt><dd><code v-if="template" translate="no">{{ template }}</code><template v-else>不使用，直接 POST 到 ntfy 根路徑</template></dd></div>
       <div :class="row"><dt class="text-muted-foreground">安裝需求</dt><dd>{{ install }}</dd></div>
@@ -111,7 +116,8 @@ const row = 'grid gap-x-4 border-t py-2 @min-[32rem]:grid-cols-[7rem_minmax(0,1f
     </dl>
 
     <h3 class="mb-1 font-bold">服務設定</h3>
-    <p v-if="source.note" class="mb-2">{{ source.note }}</p>
+    <p v-if="options.markdown" class="mb-2">這是自訂通知的示範，不是 Proxmox VE 或 Grafana 的設定。正式服務請使用同一來源的其他範例。</p>
+    <p v-else-if="source.note" class="mb-2">{{ source.note }}</p>
     <div v-for="usage in usages" :key="usage.label" class="mb-3">
       <p class="font-medium">{{ usage.label }}</p>
       <code :class="code" translate="no">{{ usage.text }}</code>

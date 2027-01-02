@@ -5,7 +5,7 @@ using CueEchoes.Api.Identity;
 
 namespace CueEchoes.Api.Ntfy;
 
-internal sealed record TemplateProbe(TemplateName Item, string Payload, long Revision);
+internal sealed record TemplateProbe(TemplateName Item, string Payload, long Revision, bool Markdown, string? Icon);
 
 public sealed record TemplateOutput(string Title, string Message, int? Priority, string[]? Tags)
 {
@@ -66,11 +66,15 @@ public sealed partial class TestNotificationService
         if (count > limit) return invalid;
         string topic, id, payload;
         long revision;
+        var markdown = false;
+        string? icon = null;
         try
         {
             using var doc = JsonDocument.Parse(bytes.AsMemory(0, count), new JsonDocumentOptions { MaxDepth = 17, AllowDuplicateProperties = false });
             var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 4 ||
+            if (root.ValueKind != JsonValueKind.Object) return invalid;
+            var options = new[] { "markdown", "icon" }.Where(name => root.TryGetProperty(name, out _)).ToArray();
+            if (root.EnumerateObject().Count() != 4 + options.Length ||
                 !root.TryGetProperty("topic", out var t) || t.ValueKind != JsonValueKind.String ||
                 !root.TryGetProperty("templateId", out var i) || i.ValueKind != JsonValueKind.String ||
                 !root.TryGetProperty("revision", out var r) || r.ValueKind != JsonValueKind.Number || !r.TryGetInt64(out revision) ||
@@ -83,6 +87,17 @@ public sealed partial class TestNotificationService
             var reader = new Utf8JsonReader(bytes.AsSpan(0, count));
             while (reader.Read())
                 if (reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName) _ = reader.GetString();
+            if (options.Except(CapabilityEvaluator.TemplateOptions(manifest)).FirstOrDefault() is { } closed)
+                return Results.BadRequest(new { code = "invalid-input", field = closed, title = "尚未確認這個 ntfy 版本能在模板試送時使用這個選項。" });
+            if (root.TryGetProperty("markdown", out var m))
+            {
+                if (m.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    return Results.BadRequest(new { code = "invalid-input", field = "markdown", title = "請重新選擇是否使用 Markdown。" });
+                markdown = m.GetBoolean();
+            }
+            if (root.TryGetProperty("icon", out var address)
+                && !CustomNotification.TryParseIcon(address.ValueKind == JsonValueKind.String ? address.GetString() : null, out icon))
+                return Results.BadRequest(new { code = "invalid-input", field = "icon", title = CustomNotification.IconHint });
         }
         catch (JsonException e)
         {
@@ -100,11 +115,11 @@ public sealed partial class TestNotificationService
         {
             var example = ntfy.HasVerifiedTemplateVersion ? TemplateCatalog.Examples.FirstOrDefault(e =>
                 e.TemplateId == id && JsonElement.DeepEquals(JsonSerializer.SerializeToElement(e.Payload), JsonSerializer.Deserialize<JsonElement>(payload))) : null;
-            return Results.Ok(new { item.Name, topic, bytes = Encoding.UTF8.GetByteCount(payload),
+            return Results.Ok(new { item.Name, topic, bytes = Encoding.UTF8.GetByteCount(payload), markdown, icon,
                 estimate = example == null ? null : new { example.Title, example.Message, priority = 3 },
                 reason = example == null ? "自訂模板、版本未確認或輸入與內建範例不同，無法可靠預估。" : null });
         }
         var pair = source.Active == null ? await NotificationSources.FilesAsync(client) : sources.Open(source.Active);
-        return await PublishAsync(context, topic, pair, template: new(item, payload, revision));
+        return await PublishAsync(context, topic, pair, template: new(item, payload, revision, markdown, icon));
     }
 }

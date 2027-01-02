@@ -46,7 +46,7 @@ public sealed class NotificationExampleTests : IAsyncLifetime
     [Fact]
     public async Task 有效範例由服務專用帳號直送並由訂閱者收到預期結果()
     {
-        Assert.Equal((26, 19), (Cases.Length, Valid.Length));
+        Assert.Equal((28, 21), (Cases.Length, Valid.Length));
         Assert.Equal(CueEchoes.Api.Ntfy.CapabilityManifest.Load().Baseline.Version, (string?)JsonNode.Parse(Read("evidence.json"))!["ntfy"]);
         var titles = new Dictionary<string, string>();
         foreach (var item in Valid)
@@ -203,6 +203,61 @@ public sealed class NotificationExampleTests : IAsyncLifetime
             Assert.False(audit.Contains(text) || console.Log.Contains(text), "稽核或日誌含有範例內容。");
     }
 
+    [Fact]
+    public async Task 格式與圖示經後台送出後由訂閱者收到相同內容()
+    {
+        await using var console = await StartConsoleAsync();
+        foreach (var id in new[] { "pve-root-markdown", "grafana-root-markdown" })
+        {
+            var item = Example(id);
+            var content = item["payload"]!.DeepClone();
+            content["revision"] = 0;
+            Assert.True((bool)(await PostAsync(console, "/custom", content))["received"]!, id);
+            var received = (await ReadAsync()).Last()!.AsObject();
+            AssertExpected(item, received);
+            Assert.Equal((string?)item["payload"]!["message"], (string?)received["message"]);
+        }
+
+        // 模板的選項只來自試送表單，事件中的同名鍵沒有作用；非 ASCII 網址也要還原成原本的樣子。
+        const string icon = "https://cdn.example.com/圖示.png?size=64";
+        var payload = new { status = "firing", title = "節點", message = "**離線**", markdown = true, icon = "https://event.example.com/a.png" };
+        foreach (var (options, type, expected) in new (object, string?, string?)[] {
+            (new { topic = Topic, revision = 0, templateId = "builtin-grafana", payload }, null, null),
+            (new { topic = Topic, revision = 0, templateId = "builtin-grafana", markdown = true, icon, payload }, "text/markdown", icon) })
+        {
+            Assert.True((bool)(await PostAsync(console, "/template", options))["received"]!);
+            var received = (await ReadAsync()).Last()!;
+            Assert.Equal(("🚨 節點", "**離線**", type, expected), ((string?)received["title"], (string?)received["message"], (string?)received["content_type"], (string?)received["icon"]));
+        }
+        Assert.Equal(4, (await ReadAsync()).Count);
+    }
+
+    /// <summary>
+    /// ntfy 不會跳脫事件內的 Markdown 語法。專案的模板因此都不啟用 Markdown，發送端沒有加標頭時，這些符號只是普通文字；
+    /// 發送端自行加上標頭後，同樣的內容就會成為連結。
+    /// </summary>
+    [Theory]
+    [InlineData("ce-proxmox")]
+    [InlineData("ce-cloudflare")]
+    [InlineData("grafana")]
+    public async Task 動態值中的Markdown語法原樣保留且模板維持純文字(string template)
+    {
+        const string text = "*星號* **粗** [連結](https://evil.example.com) `反引號` [方括號] <https://evil.example.com>";
+        var payload = JsonSerializer.Serialize(new { severity = "info", status = "firing", title = text, message = text, text, policy_name = text });
+        var received = await PublishAsync(template, payload);
+        Assert.Contains(text, (string?)received["title"]);
+        Assert.Equal(text, (string?)received["message"]);
+        Assert.Null(received["content_type"]);
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/{Topic}") { Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json") };
+        request.Headers.Add("X-Template", template);
+        request.Headers.Add("X-Markdown", "true");
+        request.Headers.Add("X-Icon", "https://cdn.example.com/icons/proxmox.png");
+        (await service.SendAsync(request)).EnsureSuccessStatusCode();
+        var marked = (await ReadAsync()).Last()!;
+        Assert.Equal((text, "text/markdown", "https://cdn.example.com/icons/proxmox.png"), ((string?)marked["message"], (string?)marked["content_type"], (string?)marked["icon"]));
+    }
+
     /// <summary>讀取範例目錄的檔案。</summary>
     private static string Read(string name) => File.ReadAllText(Path.Combine(Folder, name));
 
@@ -230,6 +285,8 @@ public sealed class NotificationExampleTests : IAsyncLifetime
         Assert.True(((string?)received["message"])?.Contains((string)expected["messageIncludes"]!), $"{id}：本文不符");
         Assert.True((((int?)received["priority"]) ?? 3) == ((int?)expected["priority"] ?? 3), $"{id}：優先度不符");
         Assert.True((received["tags"]?.ToJsonString() ?? "[]") == (item["payload"]!["tags"]?.ToJsonString() ?? "[]"), $"{id}：標籤不符");
+        Assert.True((string?)received["content_type"] == ((bool?)item["payload"]!["markdown"] == true ? "text/markdown" : null), $"{id}：格式不符");
+        Assert.True((string?)received["icon"] == (string?)item["payload"]!["icon"], $"{id}：圖示不符");
     }
 
     /// <summary>以服務的憑證送出一次，並由訂閱者依識別碼確認收到。template 是 null 時送到根路徑。</summary>

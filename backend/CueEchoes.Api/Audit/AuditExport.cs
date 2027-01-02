@@ -20,20 +20,21 @@ internal static class AuditExport
         {
             e.Id, e.TrackingId, e.Actor, e.Username, e.Topic, e.Permission, e.Action,
             e.StartedAt, e.CompletedAt, Outcome = e.Outcome.ToString().ToLowerInvariant(),
-            e.Received, e.Unresolved, e.Review?.Decision, e.Review?.Reviewer, e.Review?.ReviewedAt
+            e.Received, e.Unresolved, e.Review?.Decision, e.Review?.Reviewer, e.Review?.ReviewedAt, e.Markdown, e.HasIcon
         }).ToArray();
         if (format == "json")
             return Results.File(JsonSerializer.SerializeToUtf8Bytes(rows, JsonSerializerOptions.Web), "application/json; charset=utf-8", "audit.json");
 
         var csv = new StringBuilder();
-        csv.AppendJoin(',', "id trackingId actor username topic permission action startedAt completedAt outcome received unresolved decision reviewer reviewedAt"
+        csv.AppendJoin(',', "id trackingId actor username topic permission action startedAt completedAt outcome received unresolved decision reviewer reviewedAt markdown hasIcon"
             .Split(' ').Select(Quote)).Append("\r\n");
         foreach (var row in rows)
         {
             string?[] fields = [row.Id.ToString(), row.TrackingId, row.Actor, row.Username, row.Topic, row.Permission,
                 row.Action, row.StartedAt.ToString("O"), row.CompletedAt?.ToString("O"), row.Outcome,
                 row.Received?.ToString().ToLowerInvariant(), row.Unresolved ? "true" : "false",
-                row.Decision, row.Reviewer, row.ReviewedAt?.ToString("O")];
+                row.Decision, row.Reviewer, row.ReviewedAt?.ToString("O"),
+                row.Markdown?.ToString().ToLowerInvariant(), row.HasIcon?.ToString().ToLowerInvariant()];
             csv.AppendJoin(',', fields.Select(Quote)).Append("\r\n");
         }
         return Results.File(Encoding.UTF8.GetBytes(csv.ToString()), "text/csv; charset=utf-8", "audit.csv");

@@ -10,6 +10,9 @@ export interface AuditEntry {
   startedAt: string
   completedAt: string | null
   received: boolean | null
+  /** 發送通知時指定的格式與有無圖示。沒有這兩個選項的操作與升級前的紀錄為 null。 */
+  markdown?: boolean | null
+  hasIcon?: boolean | null
   outcome: 'pending' | 'succeeded' | 'failed' | 'unknown'
   unresolved: boolean
   review: { decision: 'applied' | 'notApplied'; reviewer: string; reviewedAt: string } | null

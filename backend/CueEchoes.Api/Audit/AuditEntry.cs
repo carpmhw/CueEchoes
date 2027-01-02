@@ -27,6 +27,12 @@ public sealed class AuditEntry
     /// <summary>建立時是用途，撤銷時是遮罩後的識別與用途。</summary>
     public string? Token { get; init; }
 
+    /// <summary>發送時是否指定 Markdown。沒有這個選項的操作與舊紀錄為 null，不代表手機的呈現方式。</summary>
+    public bool? Markdown { get; init; }
+
+    /// <summary>發送時是否指定圖示，只記有無，不記網址。沒有這個選項的操作與舊紀錄為 null。</summary>
+    public bool? HasIcon { get; init; }
+
     public required DateTimeOffset StartedAt { get; init; }
 
     public DateTimeOffset? CompletedAt { get; set; }

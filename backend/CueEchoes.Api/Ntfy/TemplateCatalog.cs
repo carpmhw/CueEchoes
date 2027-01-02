@@ -36,26 +36,27 @@ internal static class TemplateCatalog
     {
         var group = routes.MapGroup("/api/test-notifications/templates");
         group.MapGet("", ViewAsync);
-        group.MapPost("", (HttpContext c, JsonElement body, AdminDbContext db, AuditLog audit) =>
-            ChangeAsync(c, body, null, db, audit));
-        group.MapDelete("/{id}", (HttpContext c, string id, [FromBody] JsonElement body, AdminDbContext db, AuditLog audit) =>
-            ChangeAsync(c, body, id, db, audit));
+        group.MapPost("", (HttpContext c, JsonElement body, AdminDbContext db, AuditLog audit, CapabilityManifest manifest) =>
+            ChangeAsync(c, body, null, db, audit, manifest));
+        group.MapDelete("/{id}", (HttpContext c, string id, [FromBody] JsonElement body, AdminDbContext db, AuditLog audit, CapabilityManifest manifest) =>
+            ChangeAsync(c, body, id, db, audit, manifest));
     }
 
     // 讀取同一份快照，避免將舊目錄配上新修訂。
-    private static async Task<IResult> ViewAsync(AdminDbContext db)
+    private static async Task<IResult> ViewAsync(AdminDbContext db, CapabilityManifest manifest)
     {
         await using var transaction = await db.Database.BeginTransactionAsync();
         var state = await db.TemplateCatalog.SingleAsync();
-        var result = await ListAsync(db, state);
+        var result = await ListAsync(db, state, manifest);
         await transaction.CommitAsync();
         return result;
     }
 
     // 內建 ID 跨重啟固定；解除再登錄的自訂名稱不可沿用舊 ID。
-    private static async Task<IResult> ListAsync(AdminDbContext db, TemplateCatalogState state) =>
+    private static async Task<IResult> ListAsync(AdminDbContext db, TemplateCatalogState state, CapabilityManifest manifest) =>
         Results.Ok(new { state.Revision, items = Builtins.Concat(await db.TemplateNames.OrderBy(t => t.Name).ToArrayAsync()),
-            examples = Examples.Select(e => new { e.TemplateId, e.Label, e.Payload }) });
+            examples = Examples.Select(e => new { e.TemplateId, e.Label, e.Payload }),
+            options = CapabilityEvaluator.TemplateOptions(manifest) });
 
     // 登錄與草稿共用的檔名規則：不含路徑或副檔名，不覆蓋內建模板，也不會啟動行內模式。
     internal static bool IsAllowed(string name) => Regex.IsMatch(name, @"\A[A-Za-z0-9_-]+\z")
@@ -66,7 +67,7 @@ internal static class TemplateCatalog
         Builtins.FirstOrDefault(t => t.Id == id) ?? await db.TemplateNames.FindAsync(id);
 
     // SQLite 寫入交易將修訂比對、名稱和稽核一起提交；稽核只使用系統產生的識別碼。
-    private static async Task<IResult> ChangeAsync(HttpContext c, JsonElement body, string? id, AdminDbContext db, AuditLog audit)
+    private static async Task<IResult> ChangeAsync(HttpContext c, JsonElement body, string? id, AdminDbContext db, AuditLog audit, CapabilityManifest manifest)
     {
         var invalid = Results.BadRequest(new { code = "invalid-input", title = "請提供有效修訂與不重複的模板名稱，限英數、底線和連字號，不能使用布林保留值。" });
         if (body.ValueKind != JsonValueKind.Object || body.EnumerateObject().Count() != (id == null ? 2 : 1) ||
@@ -95,7 +96,7 @@ internal static class TemplateCatalog
         state.Revision++;
         audit.AddCompleted(db, c.User.Identity!.Name!, id == null ? "template.catalog.add" : "template.catalog.remove", new(item.Id));
         await db.SaveChangesAsync();
-        var result = await ListAsync(db, state);
+        var result = await ListAsync(db, state, manifest);
         await transaction.CommitAsync();
         return result;
     }

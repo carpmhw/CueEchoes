@@ -29,7 +29,9 @@ public sealed record CapabilityManifest(Baseline Baseline, IReadOnlyList<Operati
 /// <summary>清單所依據的發布版本與對應原始碼。</summary>
 public sealed record Baseline(string Image, string Digest, string Version, string Commit, string Source);
 
-public sealed record NamedTemplateContract(string Method, string Path, string Header, string MediaType, string[] VerifiedNames);
+/// <summary>命名模板的實測契約。OptionHeaders 是確認生效的發送選項與對應標頭，沒有列出的選項一律停用。</summary>
+public sealed record NamedTemplateContract(
+    string Method, string Path, string Header, string MediaType, string[] VerifiedNames, IReadOnlyDictionary<string, string> OptionHeaders);
 
 /// <summary>一項上游操作。Access 為各身分的「狀態碼」或「狀態碼/ntfy 錯誤碼」；Requires 為開放前須在實際連線通過的讀取項目。</summary>
 public sealed record Operation(

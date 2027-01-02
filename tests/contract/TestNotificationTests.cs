@@ -186,6 +186,37 @@ public sealed class TestNotificationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task 格式與圖示的四種組合都由訂閱事件證實()
+    {
+        const string path = "/api/test-notifications/custom";
+        const string icon = "https://cdn.example.com/圖示.png?size=64&v=2";
+        const string message = "**備份成功** 🙂\n\n- 主機：`pve01`\n\n```\n  縮排 *不變*\n```\n[說明](https://example.com)";
+        var received = new List<(string Id, string Topic, string Message, string? Type, string? Icon)>();
+        foreach (var (markdown, address) in new (bool, string)[] { (false, ""), (true, ""), (false, icon), (true, icon) })
+        {
+            // 大寫的協定名稱由後台改成小寫，否則 ntfy 會拒絕。
+            var input = new { topic = Topics[0], revision = 0, title = "*標題*", message, markdown, icon = address.Replace("https", "HTTPS") };
+            var response = await console.Browser.PostAsJsonAsync(path, input);
+            var result = (await response.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonNode>())!;
+            Assert.Equal(("accepted", true), ((string?)result["published"], (bool)result["received"]!));
+
+            var events = (await SendAsync(lab.Admin, "GET", $"/{Topics[0]}/json?poll=1&since=all")).Body!.AsArray();
+            Assert.Equal(received.Count + 1, events.Count);
+            var last = events.Last()!;
+            Assert.Equal("*標題*", (string?)last["title"]);
+            received.Add(((string)last["id"]!, (string)last["topic"]!, (string)last["message"]!, (string?)last["content_type"], (string?)last["icon"]));
+        }
+        Assert.Equal(4, received.Select(r => r.Id).Distinct().Count());
+        Assert.All(received, r => Assert.Equal((Topics[0], message), (r.Topic, r.Message)));
+        Assert.Equal([(null, null), ("text/markdown", null), (null, icon), ("text/markdown", icon)], received.Select(r => (r.Type, r.Icon)));
+
+        var audit = await console.Browser.GetStringAsync("/api/audit/export?format=json");
+        Assert.DoesNotContain("cdn.example.com", audit + console.Log);
+        Assert.Equal([(true, true), (false, true), (true, false), (false, false)],
+            JsonNode.Parse(audit)!.AsArray().Select(r => ((bool)r!["markdown"]!, (bool)r["hasIcon"]!)));
+    }
+
+    [Fact]
     public async Task 自訂通知完整四千零九十六位元組不轉附件()
     {
         const string path = "/api/test-notifications/custom";

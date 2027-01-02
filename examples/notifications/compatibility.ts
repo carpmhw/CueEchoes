@@ -41,6 +41,12 @@ export function findIncompatibility(format: ExampleFormat, payload: unknown): st
     const value = read(payload, list)
     if (rest ? !(Array.isArray(value) && value.every((item) => isValid(read(item, rest), type))) : !isValid(value, type)) return `missing-${field}`
   }
+  // 只有根路徑 JSON 的這兩個鍵是 ntfy 的選項；模板事件中的同名鍵只是一般資料。
+  if (format === 'root') {
+    const [markdown, icon] = [read(payload, 'markdown'), read(payload, 'icon')]
+    if (markdown !== undefined && typeof markdown !== 'boolean') return 'invalid-markdown'
+    if (icon !== undefined && !(typeof icon === 'string' && /^https:\/\/[^\s/]/.test(icon))) return 'invalid-icon'
+  }
   const status = read(payload, 'status')
   return (format === 'grafana' || format === 'alertmanager') && !alertStates.includes(status as string) ? 'unsupported-demo-event' : null
 }

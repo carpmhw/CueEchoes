@@ -1,3 +1,4 @@
+import { parseIcon } from '../icon'
 import { vi } from 'vitest'
 import type { AccessList, Capability, Dashboard, NtfyToken, NtfyUser, Reading, Status, TopicNote } from '@/ntfy'
 import type { RelayDelivery, RelayStatus } from '@/relay'
@@ -74,6 +75,7 @@ function healthy() {
     '/api/test-notifications/templates': {
       revision: 0, items: ['github', 'grafana', 'alertmanager'].map(name => ({ id: `builtin-${name}`, name })),
       examples: [{ templateId: 'builtin-grafana', label: '告警', payload: { status: 'firing', title: '節點', message: '離線' } }],
+      options: ['markdown', 'icon'],
     },
     '/api/test-notifications/settings': {
       source: 'files', state: 'files', revision: 0, enabled: true, hasKeys: true, canVerify: true, canCustom: false, canTemplate: false, restrictions: {},
@@ -145,6 +147,13 @@ export function useFakeServer({ authenticated = false, setupRequired = false } =
     generation: 1,
     calls: [] as string[],
     content: healthy(),
+  }
+  const unspecified = server.reply
+  /** 依 CustomNotification 的規則回傳自訂通知的預覽：沒有啟用的格式與圖示不出現在回應中。 */
+  function previewCustom({ revision: _, tags = [], title = '', priority = 3, markdown, icon, ...rest }: Record<string, unknown> & { tags?: string[] }) {
+    const url = typeof icon === 'string' ? parseIcon(icon) : ''
+    if (url === undefined) return Response.json({ field: 'icon', code: 'invalid-input', title: '圖示網址必須是 https:// 開頭的完整網址。' }, { status: 400 })
+    return Response.json({ title, priority, ...rest, tags: [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))], ...(markdown ? { markdown } : {}), ...(url ? { icon: url } : {}) })
   }
   /** 依 TemplateDrafts 的規則維護草稿：修改核對修訂、回復追加新修訂、封存後唯讀。格式檢查與預覽由測試指定結果。 */
   function templates(call: string, path: string, json?: string) {
@@ -291,6 +300,7 @@ export function useFakeServer({ authenticated = false, setupRequired = false } =
         // 保留原文。
       }
       server.changes.push({ call, body })
+      if (path === '/api/test-notifications/custom/preview' && server.reply === unspecified) return previewCustom(body as Record<string, unknown>)
       return server.reply()
     }
     return Response.json(content)

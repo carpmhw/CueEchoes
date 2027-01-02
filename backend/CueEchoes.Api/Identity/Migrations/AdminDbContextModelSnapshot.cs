@@ -34,6 +34,12 @@ namespace CueEchoes.Api.Identity.Migrations
                     b.Property<long?>("CompletedAt")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool?>("HasIcon")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool?>("Markdown")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Outcome")
                         .IsRequired()
                         .HasColumnType("TEXT");

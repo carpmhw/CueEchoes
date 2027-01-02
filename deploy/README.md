@@ -231,7 +231,7 @@ docker compose exec -T cueechoes cat /keys/https/cueechoes.crt > cueechoes.crt
 
 在「測試通知」選兩個不同的一般帳號，核對發送唯寫、接收唯讀與匿名權限，預覽差異後確認。每次選一個主題發送驗證，全部通過再啟用。只用合成資料，手機顯示另行確認。部署清單非空時限制本機範圍；空時只允許精靈保存的主題。換發後確認舊憑證用途，再至帳號頁獨立撤銷。中斷先以追蹤碼核對，勿重複建立。取消、停用或切回檔案不清理上游資源。
 
-**模板測試**：在 Compose 的 `.env` 或 Portainer Stack 的後台環境變數設定 `Writes__ReadOnly=false`、`Writes__SendTest=true`、`TestNotifications__AllowTemplates=true`，重建後台容器。此開關預設關閉，獨立於自訂通知。只在 ntfy 安裝自訂 `.yml`（預設 `/etc/ntfy/templates`），不要掛入後台。v2.41.0 支援 `github`、`grafana`、`alertmanager`；同名檔案會覆蓋內建輸出。後台登錄名稱無法確認檔案存在。請用合成資料在核准主題試送，確認後會真的通知訂閱者。回復時設 `TestNotifications__AllowTemplates=false` 並重建，保留目錄與稽核，重新檢查基本及自訂通知。
+**模板測試**：在 Compose 的 `.env` 或 Portainer Stack 的後台環境變數設定 `Writes__ReadOnly=false`、`Writes__SendTest=true`、`TestNotifications__AllowTemplates=true`，重建後台容器。此開關預設關閉，獨立於自訂通知。只在 ntfy 安裝自訂 `.yml`（預設 `/etc/ntfy/templates`），不要掛入後台。v2.41.0 支援 `github`、`grafana`、`alertmanager`；同名檔案會覆蓋內建輸出。後台登錄名稱無法確認檔案存在。試送時可選填 Markdown 與圖示，只以標頭送出，不需修改 `.yml`；ntfy 會忽略寫在 `.yml` 內的這兩項設定。請用合成資料在核准主題試送，確認後會真的通知訂閱者。回復時設 `TestNotifications__AllowTemplates=false` 並重建，保留目錄與稽核，重新檢查基本及自訂通知。
 
 #### 安裝通知模板
 
@@ -267,7 +267,7 @@ docker compose exec -T cueechoes cat /keys/https/cueechoes.crt > cueechoes.crt
 
 結果和預期不同時，先確認 ntfy 有沒有同名檔案覆蓋內建模板。要停止某個服務，撤銷它的 Token 即可，其他服務與後台測試不受影響。
 
-**自訂通知**：檔案與本機模式都預設關閉自訂。需要時在 Compose 的環境檔或 Portainer Stack 同時設定 `Writes__ReadOnly=false`、`Writes__SendTest=true`、`TestNotifications__AllowCustom=true` 並重建後台容器。確認使用契約支援的 ntfy 版本及預設訊息大小限制（4096 位元組）；若上游限制更小，請保持關閉。預覽只讀本機；實送會通知訂閱者。標題最多 256 位元組、標籤最多 8 個各 32 位元組，完整 UTF-8 JSON 含本文與跳脫字元最多 4096 位元組。設回 `TestNotifications__AllowCustom=false` 並重新套用即可關閉，基本測試與歷史紀錄保留。
+**自訂通知**：檔案與本機模式都預設關閉自訂。需要時在 Compose 的環境檔或 Portainer Stack 同時設定 `Writes__ReadOnly=false`、`Writes__SendTest=true`、`TestNotifications__AllowCustom=true` 並重建後台容器。確認使用契約支援的 ntfy 版本及預設訊息大小限制（4096 位元組）；若上游限制更小，請保持關閉。預覽只讀本機；實送會通知訂閱者。標題最多 256 位元組、標籤最多 8 個各 32 位元組，完整 UTF-8 JSON 含本文、格式、圖示網址與跳脫字元最多 4096 位元組。Markdown 與圖示沿用同一個開關，不需另外設定。設回 `TestNotifications__AllowCustom=false` 並重新套用即可關閉，基本測試與歷史紀錄保留。
 
 **檔案模式**：舊部署有指定主題且從未切換時沿用原檔，更新檔案無須重啟。啟用 `Writes__SendTest` 前，在 ntfy 的部署目錄建立兩個一般帳號。將 `example-test` 換成專用測試主題：
 
@@ -358,6 +358,8 @@ docker compose up -d --no-build --wait
 ```
 
 確認可以登入、總覽的「後台版本」與部署檔的版本相同，而且操作紀錄還在。
+
+新增通知格式與圖示的版本會在操作紀錄加入兩個可留空的欄位，升級時自動處理，既有紀錄不變。下載的 CSV 在最後多出 `markdown` 與 `hasIcon` 兩欄，JSON 也有同名欄位。
 
 ### 固定版本
 

@@ -55,5 +55,6 @@ export function describeIncompatibility({ template }: NotificationExample, text:
   if (!reason) return ''
   if (reason === 'empty-alerts') return 'alerts 沒有任何告警'
   if (reason === 'unsupported-demo-event') return template === 'github' ? '只支援 issue 事件' : 'status 只支援 firing 與 resolved'
+  if (reason.startsWith('invalid-')) return `選填欄位 ${reason.slice('invalid-'.length)} 的型別或格式不符`
   return `必要欄位 ${reason.slice('missing-'.length)} 缺少或型別不符`
 }

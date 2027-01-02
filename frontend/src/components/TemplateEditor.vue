@@ -296,7 +296,7 @@ const area = 'w-full min-w-0 overflow-x-auto rounded-md border border-input bg-c
       <div class="grid min-w-0 gap-4" :class="{ '@min-[56rem]:grid-cols-[3fr_2fr]': !readonly }">
         <div class="grid min-w-0 content-start gap-1.5">
           <Label for="template-yaml">YAML</Label>
-          <p id="template-yaml-hint" class="text-sm text-muted-foreground">只使用 title、message 與 priority，值須為字串，最多 32 KiB。請勿寫入憑證。</p>
+          <p id="template-yaml-hint" class="text-sm text-muted-foreground">只使用 title、message 與 priority，值須為字串，最多 32 KiB。請勿寫入憑證。Markdown 與圖示由發送端以 X-Markdown、X-Icon 標頭指定，寫在這裡沒有作用。</p>
           <textarea id="template-yaml" v-model="fields.yaml" name="yaml" required rows="14" wrap="off" autocapitalize="off" spellcheck="false" translate="no" :class="area" @keyup.tab="reveal" :readonly="readonly || busy" :aria-invalid="invalid?.field === 'yaml'" :aria-describedby="describedBy('yaml')" />
           <p v-if="invalid?.field === 'yaml'" id="template-error" role="alert" class="text-destructive">{{ invalid.text }}</p>
         </div>

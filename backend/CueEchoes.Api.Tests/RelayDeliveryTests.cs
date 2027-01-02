@@ -102,7 +102,7 @@ public sealed class RelayDeliveryTests : IAsyncLifetime
         Assert.Null(await lab.Admin.StartAsync());
         await using (var db = await lab.Admin.Services.GetRequiredService<IDbContextFactory<AdminDbContext>>().CreateDbContextAsync())
         {
-            var previous = db.Database.GetMigrations().Last(name => !name.EndsWith("_AddRelay"));
+            var previous = db.Database.GetMigrations().TakeWhile(name => !name.EndsWith("_AddRelay")).Last();
             await db.GetService<IMigrator>().MigrateAsync(previous);
         }
         Assert.Equal(0L, lab.Admin.Scalar("SELECT count(*) FROM sqlite_master WHERE name LIKE 'Relay%'"));

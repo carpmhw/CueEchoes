@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "ntfy": "2.41.0",
   "verifiedAt": "2027-01-02",
   "layers": {
@@ -8,7 +8,7 @@
     "device": false
   },
   "sha256": {
-    "cases.json": "6858478e821ca2be5d480dcf01568fa7575768fb9a294033c75932650e6410ad",
+    "cases.json": "4820042122b214bba5f5c04ee6701dd08bebcfda2ae295b06179b381e3c498e9",
     "ce-proxmox.yml": "0f4bcdd4b8a7cbe1386720a95362ce9a9fbc6e8269c1d9d8825c7a019b42af6a",
     "ce-cloudflare.yml": "4c2ccd2952e5c94a62ff8d8ad9012247c2e9b216be296d7a629b8544146a1de1",
     "cloudflare-webhook.json": "ca8b083b8e36aa6ab6aaf31ed8446abbca6dc10b6ba211debbde6eb7fdad6e5a",

@@ -18,6 +18,8 @@ internal sealed partial record TemplateFormat(string Yaml, string? Title, string
 
     private const string TooLarge = "YAML 最多 32 KiB，包含為優先度補上的引號。";
     private const string Fields = "只能使用 title、message 與 priority 欄位。";
+    // 契約測試確認 v2.41.0 會接受卻忽略這兩個欄位，存下來只會讓人誤以為已經生效。
+    private const string HeaderOnly = "格式與圖示不能寫在模板：ntfy 會忽略，只讀取發送端的標頭。請移除這個欄位，改由發送端加上 X-Markdown 或 X-Icon。";
 
     /// <summary>
     /// 逐一讀取解析事件，遇到第一個不允許的結構就停止，不先建立物件，巢狀內容與別名因此無法放大。
@@ -87,7 +89,7 @@ internal sealed partial record TemplateFormat(string Yaml, string? Title, string
         {
             if (Inspect(parser.Current!) is { } invalid) return invalid;
             if (!parser.TryConsume<Scalar>(out var key) || key.Value is not ("title" or "message" or "priority"))
-                return At(key ?? parser.Current!, Fields);
+                return At(key ?? parser.Current!, key?.Value is "markdown" or "icon" ? HeaderOnly : Fields);
             if (fields.ContainsKey(key.Value))
                 return At(key, "欄位重複。");
             if (Inspect(parser.Current!) is { } problem) return problem;
